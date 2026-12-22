@@ -56,6 +56,9 @@ describe("wire codec", () => {
       -2,
       1.5,
       9007199254740993n,
+      -9223372036854775808n,
+      -1n,
+      18446744073709551615n,
       true,
       false,
       "hey \u{1F600}",
@@ -77,7 +80,10 @@ describe("wire codec", () => {
 
   test("rejects out-of-range values, unknown tags and truncated payloads", () => {
     expect(() => encodeArgs([18446744073709551616n])).toThrow(/out of range/);
-    expect(() => encodeArgs([-1n])).toThrow(/negative bigint/);
+    expect(() => encodeArgs([-9223372036854775809n])).toThrow(/out of range/);
+    expect(() => decodeValue(new Uint8Array([TAG_BOOL]))).toThrow(/truncated/);
+    expect(() => decodeValue(new Uint8Array([TAG_STR, 1, 0, 0, 0, 255]))).toThrow();
+    expect(decodeValue(encodeArgs(["\ufeffhello"]))).toBe("\ufeffhello");
     expect(() => decodeValue(new Uint8Array([255]))).toThrow(/unknown wire value tag/);
     expect(() => decodeValue(new Uint8Array())).toThrow(/truncated wire payload/);
   });
@@ -403,6 +409,10 @@ describe("createApiFromLib", () => {
     expect(api.greet("ada")).toBe("hi ada");
   });
 
+  test("rejects embedded NUL instead of truncating cstrings", () => {
+    expect(() => api.greet("a\0b")).toThrow("without NUL");
+  });
+
   test("throws on null for a non-nullable cstring", () => {
     // The static type is `string`; the runtime guard is what we test.
     const bypass = null as unknown as string;
@@ -522,8 +532,7 @@ describe("createApiFromLib ABI handshake", () => {
     expect(() =>
       createApiFromLib({ ...FIXTURE, exportsHash: HASH }, asLib(lib)),
     ).toThrow(
-      "exports hash mismatch: the loader manifest does not describe this binary " +
-        "(stale .bffi/bffi.api.json vs the built cdylib)",
+      `exports hash mismatch: matrix manifest ${HASH}, binary 999. Run bffi build`,
     );
   });
 

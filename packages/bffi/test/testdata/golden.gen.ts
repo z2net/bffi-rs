@@ -3,7 +3,7 @@
 // Wrapper style: specialized (hoisted symbols and out slots,
 // inline argument encoding and return decoding per ABI kind).
 
-import { dlopen, ptr } from "bun:ffi";
+import { ptr } from "bun:ffi";
 import {
   type ApiOf,
   ErrorCode,
@@ -11,10 +11,12 @@ import {
   type FfiSymbol,
   type ModuleJson,
   type TsOf,
-  buildDeclarations,
   decodeUtf8,
+  encodeNativeArgs,
   encodeValue,
+  initializeLib,
   jsToWire,
+  makeLibDisposer,
   makeReadBuffer,
   makeRelease,
   makeTakeError,
@@ -200,7 +202,7 @@ export type Shape = TsOf<"Shape", typeof moduleJson>;
  * path is a trust decision - the pipeline resolves platform
  * packages by default. */
 export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson> {
-  const lib: FfiLib = dlopen(libraryPath, buildDeclarations(moduleJson)).symbols as FfiLib;
+  const lib: FfiLib = initializeLib(moduleJson, libraryPath);
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib);
   const sym = (name: string): FfiSymbol => {
@@ -236,7 +238,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
     if (arguments.length !== 1) {
       throw new Error("shout: expected 1 argument(s), got " + arguments.length);
     }
-    const status = Number(sym_shout(a0, out_shout));
+    const status = Number(sym_shout(...encodeNativeArgs([{"name":"name","ts":"string","abi":"cstring"}], [a0], "shout", moduleJson), out_shout));
     if (status !== ErrorCode.Ok) {
       const error = takeError(status);
       throw error ?? new Error("bffi_shout failed: " + String(status));
@@ -306,7 +308,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
         throw error ?? new Error("bffi_counter_new failed: " + String(status));
       }
       this.handle = (out_counter_constructor[0] ?? 0n);
-      finalizers_counter.register(this, this.handle);
+      finalizers_counter.register(this, this.handle, this);
     }
     release(): void {
       finalizers_counter.unregister(this);
@@ -333,6 +335,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
     }
   };
   return {
+    ...makeLibDisposer(lib),
     "add": fn_add,
     "shout": fn_shout,
     "compute": fn_compute,

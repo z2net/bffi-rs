@@ -83,10 +83,9 @@
 //! ## Implementation notes
 //!
 //! - Zero runtime dependencies: `std` only.
-//! - **Unsafe is isolated and audited**: the handle table (lock-free cells,
-//!   refcount surgery) and the SIMD string validation in `bffi-types` are
-//!   the only places allowed to use `unsafe`; every block carries a
-//!   `SAFETY:` justification and all public API is 100% safe.
+//! - Document unsafe operations with a `SAFETY:` justification. Core
+//!   handles hide internal pointer management. Raw FFI callback addresses
+//!   require explicit caller guarantees in the corresponding modules.
 //! - Release builds require unwinding (`panic = "unwind"`, the workspace
 //!   default) so [`catch_panic`] can convert panics; abort-on-panic would
 //!   kill the whole Bun host process.

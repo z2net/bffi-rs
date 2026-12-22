@@ -54,7 +54,7 @@ These are invariants, not implementation details:
 | Generational handles + type tags. | A stale or mistyped handle can never reach a reused slot or the wrong type. |
 | Every `extern "C"` body runs under the boundary policy: bare in debug (for debuggability), `catch_unwind` in release. | The artifact is a cdylib loaded **into** the Bun process - an abort kills the host. Panics become JS errors in production and never cross as undefined behavior. |
 | UTF-8 is the canonical boundary encoding. | One string contract; `bun:ffi` cstrings stay well-defined. |
-| The public Rust API is 100% safe. | `unsafe` exists only inside the crates, behind reviewed doors. |
+| Ordinary Rust APIs are safe; raw callback addresses require explicit `unsafe`. | A raw trampoline cannot be validated by Rust; callers must guarantee its ABI, owning thread and lifetime. |
 | Errors are values: `BffiError` = code + message + source; domain errors convert losslessly. | The JS side drains them into `Error` with `cause` - failures are structured, never silent. |
 | Stable E-codes for macro diagnostics. | Macros must fail with readable, greppable errors, not token soup. |
 
@@ -68,11 +68,39 @@ JavaScript runs on one thread **per isolate**. Three roles cooperate around it:
 
 Task resolution and callback invocations that originate off a JS thread are **delivered, not executed**: they are enqueued and run on a JS thread while it drains. A call made from the wrong thread is rejected (marshalled through the queue), never smuggled onto JavaScript. Deliveries whose target is a specific isolate (its `JSCallback` trampolines: JS-bound callbacks, stream wakes, async resolvers) are **targeted** to the owning thread's slot queue - a job never crosses an isolate boundary.
 
+**Stream wake lifetime.** Every wake registration is an owner-thread
+revocable token. Replacement, explicit drop, and observed terminal
+results invalidate any queued deliveries before a JS trampoline can
+be closed. The C ABI advertises this guarantee with the additive
+`bffi_stream_set_wake_v2` export; older native binaries use the existing
+bounded polling fallback. Terminal stream slots are reclaimed rather
+than retaining tombstones indefinitely. JS iterators keep their own
+completion state.
+
 The drain is an **explicit contract**: the embedding code pumps (or runs the loop) when it chooses - typically on a documented periodic pattern. The framework never installs hidden timers or pumps implicitly. Cancellation is cooperative - a cancelled task is dropped at its next poll - and timeouts are first-class combinators. Tokio is an opt-in executor choice, not a requirement.
+
+The executor serializes ready/parked/polling transitions under one scheduler lock: a wake during polling stays recorded until the pending future is published, and cancellation removes the entry so a pending return cannot republish it. Future polling and destruction occur outside that lock. An attached task's handle is retired when its terminal outcome is transferred to a one-shot delivery job, while an unattached outcome remains available for late attachment. A Rust caller that will not attach must call `discard(handle)` to retire the handle and cancel a running task. A raw resolver attachment is unsafe on Rust's side; the JS loader keeps the trampoline pair alive until delivery has returned, then closes both at a subsequent macrotask. Disposing an API requests cancellation for attached tasks; callers must still drain the event loop until outstanding promises settle. Stopped loops and departed isolates cannot deliver queued results.
 
 ## 6. TypeScript & codegen model
 
 **Descriptors are the single source of truth.** One aggregation per crate flows into a canonical, deterministic loader JSON (schema v1), from which a deterministic renderer produces the typed TypeScript module with exact types. Generated files are byte-stable: safe to commit, safe to diff.
+
+For CLI-scaffolded crates, `crate.emitJsonBin` names a Cargo binary
+that writes the aggregation to the output path passed by the pipeline.
+Cargo selects the configured manifest explicitly, and the same target
+directory is used for compilation and artifact lookup. Loader JSON
+belongs under the project's `.bffi/`, even if the Rust crate is nested.
+The runtime ABI macro and descriptor emitter use the same `ModuleDef`,
+so the exports-hash handshake verifies the generated pair. Existing
+crates can omit the emitter field and retain their own build script.
+
+Both factories call `initializeLib` before exposing functions. Task and
+stream descriptors select their ABI groups, including class methods.
+Explicitly disabling a required group fails before a native call. The
+hash detects drift between trusted build outputs. It does not authenticate
+the binary. Dispose cancels attached tasks and releases streams and
+registered callbacks. The library remains mapped. Release individual
+class instances separately with `using` or `release()`.
 
 There are no hand-written bindings. When descriptors and generated files disagree, `bffi check` fails - drift is a build error, not a runtime surprise.
 
@@ -84,7 +112,7 @@ Distribution is **platform npm packages**, napi-rs style:
 - Every artifact follows one naming convention, and `resolvePlatformBinary` maps platform -> package -> binary path. `bffi pack` assembles a platform package from a built cdylib.
 - Platform packages are published **first** (or together with) the base package; a partial matrix is visible at install time, not discovered at runtime.
 
-Supported targets are seven 64-bit triples: `win32-x64-msvc`, `linux-x64-gnu`, `linux-x64-musl`, `linux-arm64-gnu`, `linux-arm64-musl`, `darwin-x64`, `darwin-aarch64`. There are no 32-bit targets.
+Supported targets are eight 64-bit triples: `win32-x64-msvc`, `win32-arm64-msvc`, `linux-x64-gnu`, `linux-x64-musl`, `linux-arm64-gnu`, `linux-arm64-musl`, `darwin-x64`, `darwin-aarch64`. There are no 32-bit targets.
 
 ## 8. Examples as executable specifications
 
@@ -117,8 +145,8 @@ Accepted decisions, one line each:
 | Event loop | Explicit pump/run contract; deliveries execute on the JS thread. |
 | TypeScript | Descriptors are the single source of truth; deterministic generation; schema v1. |
 | Distribution | Platform npm packages over a monolithic binary; exact pins. |
-| Toolchain | Bun >= 1.4.2 (enforced); Rust 1.98.0 (pinned). |
-| Targets | 64-bit only (seven triples); no 32-bit for now. |
+| Toolchain | Bun >= 1.4.2 (runtime); Bun 1.5.0 (development/release); Rust 1.98.0 (pinned). |
+| Targets | 64-bit only (eight triples); no 32-bit for now. |
 | Diagnostics | Stable E-codes for macro errors. |
 | Native-thread callbacks | `invoke_wait` marshals a callback onto the JS thread and waits with a mandatory timeout (`Timeout = 15`); the JS thread must pump. |
 | Option values | `Option` crosses the wire as `TAG_UNIT` (fields, returns, async); nested `Option<Option<T>>` is rejected. |
@@ -138,3 +166,14 @@ Accepted decisions, one line each:
 
 - GitHub Issues / Discussions
 - Email: **contact@z2net.com**
+
+## Native error diagnostics
+
+The JS type `BffiNativeError` extends `Error` structurally. Check the
+optional `code`, variant `name`, `payload` and `nativeStack` after narrowing
+the caught value. Native status takes priority over an optional user code.
+The optional `stage` identifies `async.attach`, `async.reject` or `stream.next`.
+Async rejection carries text only in this ABI. Synchronous rich error fields
+are read independently when their accessors exist. The JS metadata adds
+no required C symbols. Payloads can contain bigint and application data.
+Avoid logging them wholesale.

@@ -5,12 +5,13 @@
  * {@link makeLibDisposer} - attached to every `Api` as
  * `[Symbol.dispose]` - runs all of them. This is the JS half of the
  * `using` contract (Bun 1.4 executes it natively): `await using api =
- * await bffi({...})` leaves no JSCallback trampoline behind.
+ * await bffi({...})` requests cancellation. Keep pumping until delivery.
  */
 import type { FfiLib } from "#bffi/runtime/error.ts";
 
 /** The closer sets, keyed by the dlopen'ed symbol table object. */
 const REGISTRY = new WeakMap<FfiLib, Set<() => void>>();
+const DISPOSING = new WeakSet<FfiLib>();
 
 /** Registers a closer for `lib`; returns the live set (removing the
  * closer from it unregisters - an explicitly revoked callback no
@@ -29,20 +30,31 @@ export function registerDisposer(lib: FfiLib, closer: () => void): Set<() => voi
  * Idempotent per close: the closers themselves are idempotent. */
 export function disposeLib(lib: FfiLib): void {
   const set = REGISTRY.get(lib);
-  if (set === undefined) {
-    return;
+  if (set === undefined || DISPOSING.has(lib)) return;
+  DISPOSING.add(lib);
+  const errors: unknown[] = [];
+  try {
+    const pending = Array.from(set);
+    for (const closer of pending) {
+      if (!set.has(closer)) continue;
+      try {
+        closer();
+        set.delete(closer);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  } finally {
+    DISPOSING.delete(lib);
+    if (set.size === 0) REGISTRY.delete(lib);
   }
-  REGISTRY.delete(lib);
-  for (const closer of set) {
-    closer();
-  }
+  if (errors.length > 0) throw new AggregateError(errors, "bffi disposal failed");
 }
 
 /**
  * The `[Symbol.dispose]` implementation every Api carries: retires
  * the JS-side trampolines created against this library. The dlopen'ed
- * library itself stays loaded (bun:ffi has no dlclose) - dispose
- * claims the CALLBACK surface, not the code.
+ * library stays loaded because pending deliveries can still call into it.
  */
 export function makeLibDisposer(lib: FfiLib): { [Symbol.dispose](): void } {
   return {

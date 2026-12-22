@@ -23,7 +23,7 @@ use quote::ToTokens;
 const PARAM_TYPES: &str = "supported: i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|bool|&str|&[u8]|Option<&str|&[u8]|prim|i64|u64|record|Vec<T>>|()";
 /// The accepted return set: parameters plus the P2 buffer payloads and
 /// the `Result` error channel.
-const RETURN_TYPES: &str = "supported returns: parameters|String|Vec<u8>|CopiedBuf|Option<buffer>|Result<T, E: Error + Send + Sync>";
+const RETURN_TYPES: &str = "supported returns: primitives, owned buffers, records, enums, sequences or Result<T, E: Into<BffiError>>";
 
 /// Adds the help/note lines shared by all shape-style diagnostics.
 fn shape_guidance(diag: MacroDiagnostic) -> MacroDiagnostic {
@@ -35,6 +35,12 @@ fn shape_guidance(diag: MacroDiagnostic) -> MacroDiagnostic {
 /// generic, `unsafe`, method receiver, variadic, `extern`, `const`).
 /// `what` names the shape; anchored at the offending tokens' span.
 pub(crate) fn fn_shape(span: Span, what: &str) -> syn::Error {
+    if what == "async function" {
+        return MacroDiagnostic::new("E001", "unsupported function shape: async function")
+            .with_help("replace #[bffi] with #[bffi_async] or remove async")
+            .with_note("async exports require bffi_async_abi!() and an event-loop pump")
+            .to_compile_error(span);
+    }
     shape_guidance(MacroDiagnostic::new(
         "E001",
         format!("unsupported function shape: {what}"),
@@ -91,7 +97,7 @@ pub(crate) fn return_type<T: ToTokens>(span: Span, ty_tokens: &T) -> syn::Error 
         ),
     )
     .with_help(RETURN_TYPES)
-    .with_note("Option covers buffer payloads only; `E` in `Result` must impl `std::error::Error + Send + Sync`")
+    .with_note("for a nullable scalar, return a BffiRecord with an Option field. Direct Option returns require a buffer, record or sequence")
     .with_note(
         "a bare path is a record/enum: it must derive `BffiRecord`/`BffiEnum` (otherwise the `BffiWire` trait bound fails)",
     )
@@ -188,10 +194,10 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains("bffi[E003]: unsupported type `Option < i32 >` for the return type"));
         assert!(text.contains(
-            "  = help: supported returns: parameters|String|Vec<u8>|CopiedBuf|Option<buffer>|Result<T, E: Error + Send + Sync>"
+            "  = help: supported returns: primitives, owned buffers, records, enums, sequences or Result<T, E: Into<BffiError>>"
         ));
         assert!(text.contains(
-            "  = note: Option covers buffer payloads only; `E` in `Result` must impl `std::error::Error + Send + Sync`"
+            "  = note: for a nullable scalar, return a BffiRecord with an Option field. Direct Option returns require a buffer, record or sequence"
         ));
         // The shared renderer stays usable directly (documented
         // contract: code + message + help/notes).

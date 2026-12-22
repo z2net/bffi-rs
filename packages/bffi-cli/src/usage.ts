@@ -4,9 +4,9 @@ export const USAGE = `bffi - CLI for bffi-rs native modules (Bun-only)
 Usage:
   bffi init     [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]
   bffi build    [--config <p>] [--skip-build] [--debug]
-  bffi check    [--config <p>] [--root <d>]
+  bffi check    [--config <p>] [--root <d>] [--json] [--diff]
   bffi codegen  <input.json> -o <out.ts> [--runtime <module>]
-  bffi doctor   [--config <p>] [--root <d>]
+  bffi doctor   [--config <p>] [--root <d>] [--json] [--diff]
   bffi pack     --src <binary> --triple <t> [--name <base>] [--out <dir>]
   bffi fetch    --repo <owner/repo> --tag <v> --asset <file> [--out <dir>]
 

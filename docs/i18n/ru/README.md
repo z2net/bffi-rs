@@ -12,6 +12,10 @@
 
 </div>
 
+**Экспериментальная версия 0.x для разработчиков.** Минимальная версия Bun обозначает цель совместимости. Загружайте только доверенный код. См. [план развития](../../../ROADMAP.md) и [проверки CI](../../CI-CD.md).
+
+После обновления загрузчика заново сгенерируйте привязки. Обе фабрики проверяют ABI и подключают группы task и stream по описанию модуля. Используйте `using` для классов, потоков и API. Освобождение API запрашивает отмену задач. Вызывайте pump в потоке владельца до завершения обещаний. Символ `bffi_stream_set_wake_v2` гарантирует отзыв уведомлений при закрытии. Для старых библиотек используется опрос. CLI собирает вложенный крейт через его Cargo.toml, а check обнаруживает устаревшие привязки.
+
 Фреймворк привязок для Bun - аналог `napi-rs` для [Bun](https://bun.sh), построенный на `bun:ffi` и тонком C ABI. Написан на Rust, снизу вверх, из небольших специализированных крейтов.
 
 Архитектура описана в [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md), инженерные правила проекта - в [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md).
@@ -31,9 +35,11 @@
 
 ## Требования
 
-- [Bun](https://bun.sh) >= 1.4.2 (проверяется в рантайме `@z2net/bffi` и CLI `bffi`)
+- [Bun](https://bun.sh) >= 1.4.2 (минимальная версия рантайма; разработка, CI и сборка релизов используют **Bun 1.5.0**).
 - Rust 1.98.0 (закреплён через `rust-toolchain.toml`; rustup установит его сам)
 - bash (для хука commit-msg; предустановлен на macOS/Linux, на Windows - Git Bash)
+
+`bun:ffi` остаётся экспериментальным API самого Bun. Загружайте только доверенные нативные библиотеки. См. [CI/CD](../../CI-CD.md).
 
 ## Состав
 
@@ -61,14 +67,16 @@ bun run ci           # полный CI-паритет: lint, typecheck, fmt, cli
 
 Дескрипторы `#[bffi]` - единственный источник истины: бинарник `emit-json` внутри крейта пишет `.bffi/bffi.api.json` (схема v1) из агрегированного `ModuleDef`, а пайплайн `@z2net/bffi` делает остальное - валидирует, генерирует `.bffi/api.gen.ts`, находит и `dlopen`-ит библиотеку. Байты детерминированы: файл можно коммитить и спокойно смотреть в diff.
 
+В этом примере модуль экспортирует собственную обёртку pump над `bffi::pump()`.
+
 ```ts
-import { bffi } from "@z2net/bffi";
+import { bffi, pumpUntil } from "@z2net/bffi";
 import type { Api } from "./.bffi/api.gen.ts";
 
-const api: Api = await bffi();       // один вызов: build -> json -> gen -> dlopen
+using api: Api = await bffi();       // один вызов: build -> json -> gen -> dlopen
 api.add(1, 2);                       // number, типизировано; ошибки бросают JS Error
-const counter = new api.counter(10); // классы: FinalizationRegistry + release()
-await api.compute(21);               // `#[bffi_async]` -> Promise
+using counter = new api.counter(10); // классы: FinalizationRegistry + release()
+await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_async]` -> Promise
 ```
 
 Пайплайн, его конфигурация (`.bffi/bffi.json`) и все тонкости описаны в [`packages/bffi`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi); разобранные примеры живут в отдельном репозитории [bffi-examples](https://github.com/z2net/bffi-examples) - каждый пример это самостоятельный крейт и набор e2e-тестов против опубликованных пакетов (входной пример - [sqlite](https://github.com/z2net/bffi-examples/tree/main/sqlite), полный пайплайн поверх rusqlite).
@@ -83,3 +91,7 @@ await api.compute(21);               // `#[bffi_async]` -> Promise
 ## Лицензия
 
 [MIT](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
+
+## Диагностика
+
+Команда `bffi check --json --diff` покажет расхождения без загрузки библиотеки. В доверенном проекте `bffi doctor` проверит также Bun и Cargo. См. [описание диагностики](../../../packages/bffi-cli/README.md#diagnostic-contract).

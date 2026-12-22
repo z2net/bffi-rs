@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       # Nightly is required by cargo-fuzz (-Zsanitizer). Installed with
       # plain rustup commands - the repository's rust-toolchain.toml

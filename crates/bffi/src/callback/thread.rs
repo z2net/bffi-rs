@@ -156,7 +156,6 @@ pub fn ensure_js_thread() -> Result<(), CallbackError> {
 }
 
 /// Whether `id` is currently a registered JS thread.
-#[cfg(feature = "event-loop")]
 pub(crate) fn is_js_thread(id: u64) -> bool {
     with_threads(|set| set.contains(&id))
 }
@@ -360,7 +359,8 @@ mod tests {
         // The entry is bound by the (still unregistered) test thread,
         // so it records the legacy untargeted sentinel - irrelevant:
         // the gate fires before any queue interaction.
-        let handle = bind_js_callback(CallbackSig::new(ValueType::Bool, &[]), 0)
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        let handle = unsafe { bind_js_callback(CallbackSig::new(ValueType::Bool, &[]), 0) }
             .expect("callback table has room");
 
         let started = Instant::now();

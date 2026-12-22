@@ -15,19 +15,18 @@ import { readPointer, sym } from "#bffi/runtime/error.ts";
  */
 export function makeReadBuffer(lib: FfiLib): (handle: bigint) => Uint8Array {
   return (handle: bigint) => {
-    const len = Number(sym(lib, "bffi_buffer_length")(handle));
-    const raw = sym(lib, "bffi_buffer")(handle);
-    // The loose symbol typing unions every return shape; a "ptr"
-    // return is a number when non-null, null when NULL.
-    const dataPtr = typeof raw === "number" ? raw : null;
-    if (dataPtr === null || len === 0) {
+    if (handle === 0n) return new Uint8Array(0);
+    try {
+      const len = Number(sym(lib, "bffi_buffer_length")(handle));
+      if (!Number.isSafeInteger(len) || len < 0) throw new RangeError("invalid native buffer length");
+      const raw = sym(lib, "bffi_buffer")(handle);
+      if (len === 0) return new Uint8Array(0);
+      if (typeof raw !== "number" || raw === 0) throw new Error("null native buffer pointer");
+      // Copy before freeing even if decoding will happen later.
+      return new Uint8Array(readPointer(raw, len));
+    } finally {
       sym(lib, "bffi_types_free")(handle);
-      return new Uint8Array(0);
     }
-    // Copy the bytes out before the free releases the memory.
-    const copy = new Uint8Array(readPointer(dataPtr, len));
-    sym(lib, "bffi_types_free")(handle);
-    return copy;
   };
 }
 

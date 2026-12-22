@@ -12,6 +12,10 @@
 
 </div>
 
+**Experimental 0.x developer preview.** The declared Bun floor is a compatibility target. Only load trusted code. See the [roadmap](ROADMAP.md) and [CI checks](docs/CI-CD.md).
+
+Regenerate bindings after updating the loader. Both API factories check the ABI. Use `using` for classes, streams and the API. Dispose requests cancellation, so pump the owning loop until pending promises settle. Older binaries without revocable v2 wakes use polling.
+
 Binding framework for Bun - a napi-rs-equivalent for [Bun](https://bun.sh), built on `bun:ffi` and a thin C ABI. Written in Rust, bottom-up from small focused crates.
 
 See [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) for architecture and [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) for the project's engineering rules.
@@ -32,9 +36,11 @@ See [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) 
 
 ## Requirements
 
-- [Bun](https://bun.sh) >= 1.4.2 (enforced at runtime by `@z2net/bffi` and the `bffi` CLI)
+- [Bun](https://bun.sh) >= 1.4.2 (runtime floor; development, CI and release builds use **Bun 1.5.0**).
 - Rust 1.98.0 (pinned via `rust-toolchain.toml`; rustup installs it automatically)
 - bash (for the commit-msg hook; preinstalled on macOS/Linux, Git Bash on Windows)
+
+`bun:ffi` is experimental in Bun itself. Load only native libraries you trust; a native ABI violation can terminate the host process. See [CI & releases](docs/CI-CD.md) and [the Bun 1.5 release notes](https://bun.com/blog/bun-v1.5).
 
 ## Components
 
@@ -80,15 +86,17 @@ argument encoding and result decoding are inlined, and every
 signature is annotated against the embedded schema so `tsc` checks
 the generated file with the exact types you consume.
 
+This illustrative module exports a pump wrapper around `bffi::pump()` in addition to its application functions.
+
 ```ts
-import { bffi } from "@z2net/bffi";
+import { bffi, pumpUntil } from "@z2net/bffi";
 import type { Api } from "./.bffi/api.gen.ts";
 
-const api: Api = await bffi();       // one call: build -> json -> gen -> dlopen
+using api: Api = await bffi();       // one call: build -> json -> gen -> dlopen
 api.add(1, 2);                       // number, typed; errors throw JS Errors
-const counter = new api.counter(10); // classes: FinalizationRegistry + release()
-await api.compute(21);               // `#[bffi_async]` -> Promise
-const sample = await api.report(7n); // records: Promise<Report> / Sample / Sample[] | null
+using counter = new api.counter(10); // classes: FinalizationRegistry + release()
+await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_async]` -> Promise
+const sample = await pumpUntil(api.report(7n), () => api.pump()); // records: Promise<Report> / Sample / Sample[] | null
 
 // The dispose protocol (Bun executes `using` natively):
 {
@@ -177,3 +185,7 @@ never from a maintainer's machine.
 ## License
 
 [MIT](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
+
+## Diagnostics
+
+Run `bffi check --json --diff` to locate stale bindings without loading native code. In a trusted project, `bffi doctor` also checks Bun and Cargo. See [diagnostics](packages/bffi-cli/README.md#diagnostic-contract).

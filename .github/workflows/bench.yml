@@ -15,16 +15,21 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: "1.5.0"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@1.98.0
 
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
       - name: Build the reference library (release)
-        run: cargo build --release -p bffi-native
+        run: cargo build --locked --release -p bffi-native
 
       - name: Run the boundary benchmark
         run: bun scripts/bench/bench.ts

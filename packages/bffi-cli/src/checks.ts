@@ -8,15 +8,23 @@
  */
 import {
   bunVersionProblem,
+  BFFI_ABI_VERSION,
+  buildDeclarations,
+  resolveFeatures,
+  type ModuleJson,
   joinOut,
   localArtifactPath,
   loadConfigFile,
   validateModule,
+  renderModule,
   type BffiConfig,
 } from "@z2net/bffi";
+import { driftSummary } from "#cli/drift.ts";
+import { describeError } from "#cli/output.ts";
 
 /** The outcome of one diagnostic. */
 export interface CheckResult {
+  id: "bun" | "cargo" | "config" | "manifest" | "generated" | "artifact" | "project";
   /** Human-readable check name. */
   name: string;
   ok: boolean;
@@ -31,16 +39,16 @@ export interface CheckRun {
   allOk: boolean;
 }
 
-function result(name: string, ok: boolean, detail = ""): CheckResult {
-  return { name, ok, detail };
+function result(id: CheckResult["id"], name: string, ok: boolean, detail = ""): CheckResult {
+  return { id, name, ok, detail };
 }
 
 /** Bun runtime satisfies the 1.4.2 floor. */
 export function checkBunRuntime(): CheckResult {
   const problem = bunVersionProblem(Bun.version);
   return problem === undefined
-    ? result(`bun runtime (${String(Bun.version)})`, true, ">= 1.4.2")
-    : result("bun runtime", false, problem);
+    ? result("bun", `bun runtime (${String(Bun.version)})`, true, ">= 1.4.2")
+    : result("bun", "bun runtime", false, problem);
 }
 
 /** The configured cargo executable responds to `--version`. Uses
@@ -48,7 +56,7 @@ export function checkBunRuntime(): CheckResult {
  * caps the spawn with a timeout. */
 export function checkCargo(rust: string): CheckResult {
   if (Bun.which(rust) === null) {
-    return result(`cargo (${rust})`, false, "not found in PATH");
+    return result("cargo", `cargo (${rust})`, false, "not found in PATH. Install Rust or set rust in .bffi/bffi.json");
   }
   try {
     const proc = Bun.spawnSync([rust, "--version"], {
@@ -56,15 +64,15 @@ export function checkCargo(rust: string): CheckResult {
       stderr: "pipe",
       timeout: 15000,
     });
-    const out = proc.stdout.toString().trim();
-    if (proc.exitCode === null) {
-      return result(`cargo (${rust})`, false, "spawn timed out");
+    const out = proc.stdout.toString().match(/^cargo [0-9.]+/)?.[0] ?? "version probe completed";
+    if (proc.exitCode === null || proc.signalCode) {
+      return result("cargo", `cargo (${rust})`, false, proc.signalCode ? `terminated by ${proc.signalCode}. Check cargo --version` : "spawn timed out after 15s");
     }
     return proc.exitCode === 0
-      ? result(`cargo (${rust})`, true, out)
-      : result(`cargo (${rust})`, false, `exit code ${String(proc.exitCode)}`);
+      ? result("cargo", `cargo (${rust})`, true, out)
+      : result("cargo", `cargo (${rust})`, false, `exit code ${String(proc.exitCode)}`);
   } catch (error) {
-    return result(`cargo (${rust})`, false, String(error));
+    return result("cargo", `cargo (${rust})`, false, describeError(error));
   }
 }
 
@@ -77,14 +85,14 @@ export async function checkConfig(
     const config = await loadConfigFile(root);
     return {
       ...result(
-        "config (.bffi/bffi.json)",
+        "config", "config (.bffi/bffi.json)",
         true,
         `module "${config.module}", v${config.version}`,
       ),
       config,
     };
   } catch (error) {
-    return result("config (.bffi/bffi.json)", false, String(error).split("\n")[0] ?? "");
+    return result("config", "config (.bffi/bffi.json)", false, `${root}/.bffi/bffi.json - ${describeError(error)}. Fix config or run bffi init in a new project`);
   }
 }
 
@@ -96,28 +104,44 @@ export async function checkLoaderJson(
   const path = joinOut(root, ".bffi", config.files[0] ?? "bffi.api.json");
   const file = Bun.file(path);
   if (!(await file.exists())) {
-    return result("loader JSON", false, `missing: ${path}`);
+    return result("manifest", "loader JSON", false, `missing: ${path}. Run bffi build and check crate.emitJsonBin`);
   }
   try {
-    const module = validateModule(JSON.parse(await file.text()));
-    return result("loader JSON", true, `module "${module.module}"`);
+    const module = validateModule(await file.json()) as unknown as ModuleJson;
+    if ((module.abiVersion ?? 1) !== BFFI_ABI_VERSION) {
+      throw new Error(`ABI version mismatch: expected ${BFFI_ABI_VERSION}, got ${module.abiVersion}`);
+    }
+    buildDeclarations(module, resolveFeatures(module, config.features));
+    return result("manifest", "loader JSON", true, `module "${module.module}"`);
   } catch (error) {
-    return result("loader JSON", false, String(error).split("\n")[0] ?? "");
+    return result("manifest", "loader JSON", false, `${path} - ${describeError(error)}. Fix descriptors and run bffi build`);
   }
 }
 
-/** The generated api.gen.ts exists (when generation is enabled). */
+/** The generated api.gen.ts matches the manifest (when generation is enabled). */
 export async function checkGenerated(
   root: string,
   config: BffiConfig,
+  diff = false,
 ): Promise<CheckResult> {
   if (config.generate.apiGen === false) {
-    return result("api.gen.ts", true, "generation disabled in config");
+    return result("generated", "api.gen.ts", true, "generation disabled in config");
   }
   const path = joinOut(root, ".bffi", config.generate.outFile);
-  return (await Bun.file(path).exists())
-    ? result("api.gen.ts", true, path)
-    : result("api.gen.ts", false, `missing: ${path} (run bffi build or bffiGenerate)`);
+  const file = Bun.file(path);
+  if (!(await file.exists())) {
+    return result("generated", "api.gen.ts", false, `missing: ${path} (run bffi build or bffiGenerate)`);
+  }
+  try {
+    const input = joinOut(root, ".bffi", config.files[0] ?? "bffi.api.json");
+    const rendered = renderModule(await Bun.file(input).json());
+    const actual = (await file.text()).replaceAll("\r\n", "\n");
+    const matches = actual === rendered;
+    const extra = !matches && diff ? `. ${driftSummary(actual, rendered)}` : "";
+    return result("generated", "api.gen.ts", matches, matches ? path : `stale: ${path} (run bffi build)${extra}`);
+  } catch (error) {
+    return result("generated", "api.gen.ts", false, `${path}: ${describeError(error)}. Check permissions and run bffi build`);
+  }
 }
 
 /** The native artifact exists at the resolved local path. */
@@ -127,47 +151,38 @@ export async function checkArtifact(
 ): Promise<CheckResult> {
   if (config.libraryPath !== null) {
     return (await Bun.file(config.libraryPath).exists())
-      ? result("artifact", true, config.libraryPath)
-      : result("artifact", false, `missing: ${config.libraryPath}`);
+      ? result("artifact", "artifact", true, config.libraryPath)
+      : result("artifact", "artifact", false, `missing: ${config.libraryPath}. Check libraryPath`);
   }
   const path = localArtifactPath(config, root);
   return (await Bun.file(path).exists())
-    ? result("artifact", true, path)
+    ? result("artifact", "artifact", true, path)
     : result(
-        "artifact",
+        "artifact", "artifact",
         false,
-        `missing: ${path} (run cargo build --release -p ${config.crate.name})`,
+        `missing: ${path} (run bffi build for ${config.crate.name})`,
       );
 }
 
-/** Runs config + derived-file checks (the `check` command core). */
-export async function runProjectChecks(root: string): Promise<CheckRun> {
-  const results: CheckResult[] = [];
-  const configCheck = await checkConfig(root);
-  results.push(configCheck);
-  if (configCheck.ok && configCheck.config !== undefined) {
-    const config = configCheck.config;
-    results.push(await checkLoaderJson(root, config));
-    results.push(await checkGenerated(root, config));
+/** Only compare generated output against a valid manifest. */
+async function runChecks(root: string, doctor: boolean, diff: boolean): Promise<CheckRun> {
+  const results: CheckResult[] = doctor ? [checkBunRuntime()] : [];
+  const { config, ...status } = await checkConfig(root);
+  results.push(status);
+  if (config !== undefined) {
+    if (doctor) results.push(checkCargo(config.rust));
+    const loader = await checkLoaderJson(root, config);
+    results.push(loader);
+    if (loader.ok) results.push(await checkGenerated(root, config, diff));
     results.push(await checkArtifact(root, config));
   }
   return { results, allOk: results.every((r) => r.ok) };
 }
 
-/** Runs project checks PLUS the environment checks (the `doctor`
- * command core). */
-export async function runDoctorChecks(root: string): Promise<CheckRun> {
-  const results: CheckResult[] = [checkBunRuntime()];
+export function runProjectChecks(root: string, diff = false): Promise<CheckRun> {
+  return runChecks(root, false, diff);
+}
 
-  const configCheck = await checkConfig(root);
-  results.push(configCheck);
-  const config = configCheck.config;
-  if (config !== undefined) {
-    results.push(checkCargo(config.rust));
-    results.push(await checkLoaderJson(root, config));
-    results.push(await checkGenerated(root, config));
-    results.push(await checkArtifact(root, config));
-  }
-
-  return { results, allOk: results.every((r) => r.ok) };
+export function runDoctorChecks(root: string, diff = false): Promise<CheckRun> {
+  return runChecks(root, true, diff);
 }

@@ -15,7 +15,7 @@ const MISSING = "Z:/bffi-pipeline-test-missing/.bffi/bffi.json";
 
 describe("bffi() trust gate", () => {
   test("libraryPath without trust: 'explicit' throws before any pipeline work", async () => {
-    expect(
+    await expect(
       bffi({ libraryPath: "Z:/bffi-pipeline-test-missing/fake.dll", config: MISSING }),
     ).rejects.toThrow(
       'libraryPath is an explicit trust decision - pass trust: "explicit" to load ' +
@@ -26,7 +26,7 @@ describe("bffi() trust gate", () => {
   test("trust: 'explicit' passes the gate and proceeds to the pipeline", async () => {
     // The gate passes; the pipeline then fails on the missing config -
     // a DIFFERENT error, proving the gate is not what threw.
-    expect(
+    await expect(
       bffi({
         libraryPath: "Z:/bffi-pipeline-test-missing/fake.dll",
         trust: "explicit",
@@ -36,6 +36,6 @@ describe("bffi() trust gate", () => {
   });
 
   test("no libraryPath: the gate does not apply", async () => {
-    expect(bffi({ config: MISSING })).rejects.toThrow(/bffi config not found/);
+    await expect(bffi({ config: MISSING })).rejects.toThrow(/bffi config not found/);
   });
 });

@@ -35,6 +35,7 @@ describe("bffi init", () => {
       dir: "crate",
       name: "bffi-demo",
       binary: "bffi_demo",
+      emitJsonBin: "bffi_demo_emit_json",
     });
 
     // The crate skeleton: entry, aggregation, emit-json, cargo file.
@@ -43,7 +44,7 @@ describe("bffi init", () => {
     expect(await Bun.file(`${ROOT}/crate/src/module_def.rs`).exists()).toBeTrue();
     expect(await Bun.file(`${ROOT}/crate/src/bin/emit_json.rs`).exists()).toBeTrue();
     const lib = await Bun.file(`${ROOT}/crate/src/lib.rs`).text();
-    expect(lib).toContain("bffi::bffi_runtime_abi!()");
+    expect(lib).toContain("bffi::bffi_runtime_abi!(module = crate::module_def::MODULE)");
     expect(lib).toContain("#[bffi::bffi]");
   });
 

@@ -5,6 +5,61 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the versioning is [SemVer](https://semver.org/) (`0.x` may break at
 any minor).
 
+## [Unreleased]
+
+### Diagnostics
+
+- Add opt-in `check` and `doctor` JSON v1 and bounded `--diff` locations.
+  Validate explicit config paths and improve CLI stage and recovery hints.
+- Report module and binary disagreements, expose `BffiNativeError` and
+  `resolveFeatures`, and improve E001 and E003 macro help.
+- Exercise split Bun 1.5 declaration output in JS CI. Runtime floor stays
+  at 1.4.2 and package publication formats are unchanged.
+- Keep the disposal registry shared across the five public entry points
+  in the Bun declaration smoke test. Verify both API factories against a
+  native typed error and retain the first changed line on Bun 1.4.2.
+
+### Changed
+
+- Development, CI and release tools use Bun 1.5.0 and `@types/bun`
+  1.5.0; the existing Bun 1.4.2 runtime floor is retained.
+- CI plans checks from the change set with a single required status;
+  the CD pipeline validates annotated tags on main and version pins,
+  builds all eight platform packages before publication, and publishes
+  the dependency families in order.
+- Raw Rust callback/resolver/wake-address APIs explicitly require
+  `unsafe`. Callers must uphold the ABI, owning thread and lifetime
+  contracts; ordinary JS APIs keep their existing signatures.
+
+### Fixed
+
+- Generated factories now run the runtime handshake, infer task and stream
+  declarations and expose disposal. Regenerate TypeScript with the matching loader.
+- Encode optional ABI slots consistently, preserve non-null empty strings and
+  bytes, reject NUL in cstrings and diagnose mismatched return slots.
+- Revoke queued stream wakes before closing JS trampolines, release terminal
+  handles and surface native producer errors. Older libraries use polling
+  without the additive `bffi_stream_set_wake_v2` capability.
+- Build nested CLI scaffolds via their own manifest and descriptor emitter.
+  Preserve existing files and diagnose stale generated output in `check`.
+
+
+- Atomically claim a live handle generation before removal; stale
+  handles cannot unlink a recycled object. Retire-list reclamation
+  never runs user destructors while its mutex is held.
+- Preserve async wakes during polling, prevent cancelled tasks from
+  republishing, retire attached terminal tasks, and settle Promise
+  rejection when a Rust error contains NUL. Keep resolver trampolines
+  alive until delivery and close outside the native callback stack.
+- Validate callback ownership and raw arguments; failed binds and
+  repeated disposal no longer leak trampolines or close an active one.
+- Preserve transient buffer/error ownership on JS exceptions and
+  finish remaining resource disposal even if one closer fails.
+- Support negative i64 wire values without weakening native u64 checks;
+  reject truncated boolean and invalid UTF-8 records.
+- Correct Bun 1.5 subprocess exit-code typing and await asynchronous
+  test assertions.
+
 ## [0.2.3] - 2026-09-21
 
 A release-pipeline hotfix: 0.2.2 shipped the loader and the CLI at

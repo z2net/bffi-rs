@@ -50,9 +50,22 @@ export async function pack(argv: string[]): Promise<number> {
     return EXIT.fail;
   }
 
-  const main = JSON.parse(
-    await Bun.file(joinOut(process.cwd(), "package.json")).text(),
-  ) as { name: string; version: string; license?: string };
+  if (!(await Bun.file(src).exists())) {
+    writeErr(`pack: missing binary ${src} for ${triple}. Run bffi build or correct --src`);
+    return EXIT.fail;
+  }
+  const manifestPath = joinOut(process.cwd(), "package.json");
+  let main: { version: string; license?: string };
+  try {
+    main = await Bun.file(manifestPath).json();
+    if (!main || typeof main.version !== "string" || !main.version.trim()) {
+      writeErr(`pack: ${manifestPath} needs a non-empty version string`);
+      return EXIT.fail;
+    }
+  } catch {
+    writeErr(`pack: cannot read or parse ${manifestPath}. Run from the package directory with valid JSON`);
+    return EXIT.fail;
+  }
   const parts = base.split("/");
   const scopeless = parts.length > 1 ? parts[parts.length - 1] ?? base : base;
   // The cdylib base name (`bffi_mylib`): defaults to the package base

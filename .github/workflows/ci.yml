@@ -6,23 +6,59 @@ name: CI
 on:
   # every pull request is checked regardless of its target branch (stacked
   # feature PRs must be validated too); pushes are limited to the mainlines
+  workflow_call:
+    inputs:
+      force-full:
+        type: boolean
+        default: true
   pull_request:
   push:
     branches: [main, dev/main]
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.paths.outputs.rust }}
+      js: ${{ steps.paths.outputs.js }}
+      native: ${{ steps.paths.outputs.native }}
+      supply: ${{ steps.paths.outputs.supply }}
+      rust-os: ${{ steps.paths.outputs.rust-os }}
+      native-os: ${{ steps.paths.outputs.native-os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan checks from the diff
+        id: paths
+        env:
+          FORCE_FULL: ${{ inputs.force-full }}
+        run: |
+          python3 .github/scripts/test-ci-plan.py
+          python3 .github/scripts/ci-plan.py
+
   rust:
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.plan.outputs.rust-os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@1.98.0
         with:
@@ -34,24 +70,24 @@ jobs:
         run: cargo fmt --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: cargo test (debug)
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
       # release configuration on one OS keeps the matrix cheap while still
       # covering the optimized build of the lock-free and SIMD code
       - name: cargo test (release)
         if: matrix.os == 'ubuntu-latest'
-        run: cargo test --workspace --release
+        run: cargo test --locked --workspace --release
 
       # the tokio opt-in feature of the async module: keep the gated code
       # compiling and tested (one OS keeps the matrix cheap)
       - name: cargo test bffi-async (tokio feature)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          cargo clippy -p bffi --features tokio --all-targets -- -D warnings
-          cargo test -p bffi --features tokio
+          cargo clippy --locked -p bffi --features tokio --all-targets -- -D warnings
+          cargo test --locked -p bffi --features tokio
 
       # minimal feature slices must compile: the facade re-exports are
       # feature-gated, and this step keeps them from rotting (one OS,
@@ -61,31 +97,34 @@ jobs:
       - name: cargo check bffi (feature slices)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          cargo check -p bffi --no-default-features
-          cargo check -p bffi --no-default-features --features core
-          cargo check -p bffi --no-default-features --features types
-          cargo check -p bffi --no-default-features --features error
-          cargo check -p bffi --no-default-features --features dts
-          cargo check -p bffi --no-default-features --features object
-          cargo check -p bffi --no-default-features --features build
-          cargo check -p bffi --no-default-features --features callback
-          cargo check -p bffi --no-default-features --features event-loop
-          cargo check -p bffi --no-default-features --features stream
-          cargo check -p bffi --no-default-features --features class
-          cargo check -p bffi --no-default-features --features macros,async
+          cargo check --locked -p bffi --no-default-features
+          cargo check --locked -p bffi --no-default-features --features core
+          cargo check --locked -p bffi --no-default-features --features types
+          cargo check --locked -p bffi --no-default-features --features error
+          cargo check --locked -p bffi --no-default-features --features dts
+          cargo check --locked -p bffi --no-default-features --features object
+          cargo check --locked -p bffi --no-default-features --features build
+          cargo check --locked -p bffi --no-default-features --features callback
+          cargo check --locked -p bffi --no-default-features --features event-loop
+          cargo check --locked -p bffi --no-default-features --features stream
+          cargo check --locked -p bffi --no-default-features --features class
+          cargo check --locked -p bffi --no-default-features --features macros,async
 
   js:
+    needs: plan
+    if: needs.plan.outputs.js == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: "1.5.0"
 
-      # the unit-test suite is mock-based: lint, typecheck and
-      # `bun test packages` never invoke cargo, so no Rust toolchain
-      # is installed in this job
+      # The mock unit tests run independently of the real native E2E matrix.
       - name: bun install
         run: bun install --frozen-lockfile
 
@@ -95,18 +134,90 @@ jobs:
       - name: tsc
         run: bun run typecheck
 
+      - name: Check Bun declaration outputs and shared runtime state
+        run: bun run check:library
+
       - name: bun unit tests (packages)
         run: bun test packages
+
+  native-e2e:
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    name: native E2E (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.native-os) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      BFFI_E2E: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@1.98.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build the release cdylib
+        run: cargo build --locked --release -p bffi-native
+
+      - name: Verify native descriptor and generated API copies
+        shell: bash
+        run: |
+          cargo run --locked --release -p bffi-native --bin emit-json
+          bun run codegen crates/bffi-native/.bffi/bffi.api.json -o target/reference.gen.ts
+          git diff --exit-code -- crates/bffi-native/.bffi/bffi.api.json
+          diff -b target/reference.gen.ts packages/native/src/api.gen.ts
+          diff -b target/reference.gen.ts crates/bffi-native/.bffi/api.gen.ts
+
+      # Both E2E tests otherwise skip when the library is missing. Fail
+      # explicitly instead of accepting a green run with skipped tests.
+      - name: Verify native library is present
+        run: >-
+          bun -e "const f = process.platform === 'win32' ? 'bffi_native.dll' : process.platform === 'darwin' ? 'libbffi_native.dylib' : 'libbffi_native.so'; if (!(await Bun.file('target/release/' + f).exists())) throw Error('missing release cdylib: ' + f)"
+
+      # Separate processes keep the process-global Rust callback state
+      # in one test suite from leaking into the next.
+      - name: E2E real callback string round trip
+        run: bun test packages/bffi/test/e2e-string-return.test.ts
+
+      - name: E2E real cross-worker callback delivery
+        run: bun test packages/bffi/test/e2e-workers.test.ts
+
+      - name: Build mixed async and stream fixture
+        run: cargo build --locked --release --manifest-path packages/bffi/test/testdata/async-fixture/Cargo.toml --target-dir target/async-fixture
+
+      - name: E2E real generated and generic mixed module
+        run: bun test packages/bffi/test/e2e-async.test.ts
+
+      - name: E2E CLI init, build, import and check
+        run: bun test packages/bffi-cli/test/scaffold-e2e.test.ts
+
+      - name: Smoke-test generated and generic loaders
+        run: bun scripts/bench/bench.ts
 
   # supply-chain policy: license/ban/source checks are strict, the
   # RUSTSEC advisory scan is informational until 1.0 (known advisories
   # in dependencies must not block CI). One OS, no compilation -
   # cargo-deny/cargo-audit only resolve the dependency graph.
   supply-chain:
+    needs: plan
+    if: needs.plan.outputs.supply == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       # match the rust/js jobs: the pinned toolchain, installed once
       - uses: dtolnay/rust-toolchain@1.98.0
@@ -124,3 +235,35 @@ jobs:
       - name: cargo audit
         continue-on-error: true
         run: cargo audit
+
+
+  # Require this stable check in branch protection. Skips are only valid
+  # when the planner explicitly marked that component unnecessary.
+  gate:
+    name: CI gate
+    if: always()
+    needs: [plan, rust, js, native-e2e, supply-chain]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PLAN_RESULT: ${{ needs.plan.result }}
+      RUST_EXPECTED: ${{ needs.plan.outputs.rust }}
+      JS_EXPECTED: ${{ needs.plan.outputs.js }}
+      NATIVE_EXPECTED: ${{ needs.plan.outputs.native }}
+      SUPPLY_EXPECTED: ${{ needs.plan.outputs.supply }}
+      RUST_RESULT: ${{ needs.rust.result }}
+      JS_RESULT: ${{ needs.js.result }}
+      NATIVE_RESULT: ${{ needs.native-e2e.result }}
+      SUPPLY_RESULT: ${{ needs.supply-chain.result }}
+    steps:
+      - name: Check that every planned job succeeded
+        run: |
+          test "$PLAN_RESULT" = success
+          for job in RUST JS NATIVE SUPPLY; do
+            expected="${job}_EXPECTED"
+            result="${job}_RESULT"
+            case "${!expected}:${!result}" in
+              true:success|false:skipped) ;;
+              *) echo "Unexpected status: $job ${!expected}:${!result}"; exit 1 ;;
+            esac
+          done

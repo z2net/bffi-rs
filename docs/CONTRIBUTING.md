@@ -20,7 +20,7 @@ Please also read:
 ### Requirements
 
 - **Rust / Cargo 1.98.0** (pinned)
-- **Bun >= 1.4.2**
+- **Bun 1.5.0** for development and CI (runtime floor: 1.4.2)
 - Git
 
 ```bash
@@ -35,6 +35,8 @@ cd bffi-rs
 # JS tooling
 bun install
 ```
+
+Read [CI & releases](CI-CD.md) for change-aware checks, the stable required gate and publication order.
 
 ### Useful commands
 

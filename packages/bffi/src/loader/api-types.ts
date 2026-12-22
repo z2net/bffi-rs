@@ -198,22 +198,22 @@ export type TsOf<S extends TsName, M extends ModuleJson = ModuleJson> =
                                         : S
                                     : S
                                   : S extends "AsyncIterableIterator<number>"
-                            ? AsyncIterableIterator<number>
+                            ? Disposable & AsyncIterableIterator<number>
                             : S extends "AsyncIterableIterator<bigint>"
-                              ? AsyncIterableIterator<bigint>
+                              ? Disposable & AsyncIterableIterator<bigint>
                               : S extends "AsyncIterableIterator<boolean>"
-                                ? AsyncIterableIterator<boolean>
+                                ? Disposable & AsyncIterableIterator<boolean>
                                 : S extends "AsyncIterableIterator<string>"
-                                  ? AsyncIterableIterator<string>
+                                  ? Disposable & AsyncIterableIterator<string>
                                   : S extends "AsyncIterableIterator<Uint8Array>"
-                                    ? AsyncIterableIterator<Uint8Array>
+                                    ? Disposable & AsyncIterableIterator<Uint8Array>
                                     : S extends `AsyncIterableIterator<${infer N2} | Error>`
                                       ? N2 extends TsName
-                                        ? AsyncIterableIterator<TsOf<N2, M> | Error>
+                                        ? Disposable & AsyncIterableIterator<TsOf<N2, M> | Error>
                                         : S
                                       : S extends `AsyncIterableIterator<${infer N}>`
                                         ? N extends TsName
-                                          ? AsyncIterableIterator<TsOf<N, M>>
+                                          ? Disposable & AsyncIterableIterator<TsOf<N, M>>
                                           : S
                                         : S extends `${infer N}[]`
                             ? N extends TsName
@@ -256,7 +256,7 @@ export type FnOf<J extends FunctionJson, M extends ModuleJson = ModuleJson> = (
 ) => TsOf<J["ret"]["ts"], M>;
 
 /** The typed API object for a module literal. */
-export type ApiOf<J extends ModuleJson> = {
+export type ApiOf<J extends ModuleJson> = Disposable & {
   [F in J["functions"][number] as F["name"]]: FnOf<F, J>;
 } & {
   [C in J["classes"][number] as C["name"]]: ClassOf<C, J>;
@@ -273,5 +273,6 @@ export type ClassOf<C extends ModuleJson["classes"][number], M extends ModuleJso
   } & {
     /** Releases the native handle early (also runs on GC). */
     release(): void;
+    [Symbol.dispose](): void;
   };
 };

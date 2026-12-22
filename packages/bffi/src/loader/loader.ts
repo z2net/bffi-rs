@@ -44,9 +44,7 @@ export type AbiName =
   | "opt_ptr_len";
 
 /** The out-slot name: a primitive width or the shared handle slot. */
-export type OutName =
-  | AbiName
-  | "handle";
+export type OutName = Exclude<AbiName, "cstring" | "ptr_len" | `opt_${string}`> | "handle";
 
 /** The return transport: a primitive width, a transient-buffer
  * handle, an async task handle, a stream handle, or the unit
@@ -103,8 +101,20 @@ export const ABI_NAMES: ReadonlySet<string> = new Set([
   "opt_ptr_len",
 ]);
 
-const OUT_NAMES_MUTABLE = new Set(ABI_NAMES);
-OUT_NAMES_MUTABLE.add("handle");
+const OUT_NAMES_MUTABLE = new Set<string>([
+  "i8", "i16", "i32", "u8", "u16", "u32", "i64", "u64", "f32", "f64", "bool", "handle",
+]);
+
+/** The slot must have exactly the width the Rust shim writes. */
+export function expectedOut(abi: RetAbiName): OutName | undefined {
+  switch (abi) {
+    case "void": return undefined;
+    case "buffer":
+    case "stream":
+    case "task": return "handle";
+    default: return abi;
+  }
+}
 
 /** Every valid out-slot name (primitive widths + the handle slot). */
 export const OUT_NAMES: ReadonlySet<string> = OUT_NAMES_MUTABLE;
@@ -281,6 +291,22 @@ export function assertSchema(json: ModuleJson): void {
     throw new Error(
       `unsupported bffi loader schema: ${String(json.bffi)} (expected ${SCHEMA_VERSION})`,
     );
+  }
+  const check = (fn: FunctionJson): void => {
+    if (!RET_ABI_NAMES.has(fn.ret.abi) || fn.out !== expectedOut(fn.ret.abi)) {
+      throw new Error(`invalid out slot for ${fn.export} (${fn.ret.abi})`);
+    }
+    for (const param of fn.params) {
+      if (!ABI_NAMES.has(param.abi)) throw new Error(`invalid parameter ABI for ${fn.export}`);
+    }
+  };
+  for (const fn of json.functions) check(fn);
+  for (const cls of json.classes) {
+    check(cls.constructor);
+    for (const method of cls.methods) check(method);
+    for (const field of cls.fields) {
+      if (!OUT_NAMES.has(field.out)) throw new Error(`invalid field slot for ${field.export}`);
+    }
   }
   if (json.abiVersion !== undefined && typeof json.abiVersion !== "number") {
     throw new Error(
@@ -462,13 +488,9 @@ export function buildDeclarations(
   for (const cls of json.classes) {
     // Class members receive the instance handle first: one `u64`
     // argument prepended by the caller (CALLING-CONVENTION.md §7).
+    if (cls.release in declarations) throw new Error(`duplicate export symbol: ${cls.release}`);
     declarations[cls.release] = { args: ["u64"], returns: "u32" };
-    declarations[cls.constructor.export] = {
-      args: cls.constructor.params.flatMap((param) => ffiArg(param.abi)).concat(
-        cls.constructor.out === undefined ? [] : ["pointer"],
-      ),
-      returns: "u32",
-    };
+    add(cls.constructor.export, cls.constructor, cls.constructor.out);
     for (const field of cls.fields) {
       if (field.export in declarations) {
         throw new Error(`duplicate export symbol: ${field.export}`);
@@ -487,9 +509,8 @@ export function buildDeclarations(
     }
   }
   for (const [name, declaration] of Object.entries(builtinDeclarations(features))) {
-    if (!(name in declarations)) {
-      declarations[name] = declaration;
-    }
+    if (name in declarations) throw new Error(`duplicate export symbol: ${name}`);
+    declarations[name] = declaration;
   }
   return declarations;
 }

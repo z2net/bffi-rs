@@ -102,6 +102,26 @@ pub unsafe fn arg_slice<'a>(ptr: *const u8, len: u64) -> &'a [u8] {
     }
 }
 
+/// Validates the representable range of a raw input slice before borrowing.
+/// # Errors
+/// Returns NullPointer for nonempty null slices or InvalidArgument for oversized lengths.
+#[doc(hidden)]
+pub fn check_input(ptr: *const u8, len: u64) -> Result<(), ErrorCode> {
+    if len != 0 && ptr.is_null() {
+        return Err(store(BffiError::new(
+            ErrorCode::NullPointer,
+            "input pointer is null",
+        )));
+    }
+    if len > isize::MAX as u64 {
+        return Err(store(BffiError::new(
+            ErrorCode::InvalidArgument,
+            "input length exceeds isize::MAX",
+        )));
+    }
+    Ok(())
+}
+
 /// Decodes the concatenated `[tag][payload]` argument records into
 /// values. An unknown tag or a truncated payload is `InvalidArgument`
 /// with the exact byte position.
@@ -229,14 +249,13 @@ pub fn unset_thread_body() -> ErrorCode {
 }
 
 /// The body behind `bffi_callback_bind`: decodes the signature bytes,
-/// stores the opaque JS pointer, writes the fresh handle.
-/// The body behind `bffi_callback_bind`: decodes the signature bytes,
 /// stores the opaque JS pointer, writes the fresh handle. The raw-
 /// pointer write is guarded by `out_ok` (a null `__ret` reports
-/// `NullPointer`, never UB); the lint allowance mirrors the generated
-/// shims.
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -> ErrorCode {
+/// `NullPointer`, never dereferenced).
+/// # Safety
+/// A non-null output pointer must be writable and aligned for one u64.
+/// The trampoline must satisfy the lifetime and ABI contract of bind_js_callback.
+pub unsafe fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -> ErrorCode {
     if !out_ok(__ret) {
         return ErrorCode::NullPointer;
     }
@@ -261,7 +280,17 @@ pub fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -
             }
         }
     }
-    match bind_js_callback(CallbackSig::new(ret, &params), js_ptr as usize) {
+    if js_ptr != 0 && !super::thread::is_js_thread(super::thread::current_thread_id()) {
+        return store_callback(CallbackError::WrongThread);
+    }
+    let Ok(js_ptr) = usize::try_from(js_ptr) else {
+        return store(BffiError::new(
+            ErrorCode::InvalidArgument,
+            "callback pointer does not fit usize",
+        ));
+    };
+    // SAFETY: caller provides a trampoline with the declared ABI and lifetime.
+    match unsafe { bind_js_callback(CallbackSig::new(ret, &params), js_ptr) } {
         Ok(handle) => {
             // SAFETY: `__ret` is non-null (checked above) and valid for
             // one `u64` write per the bun:ffi out-parameter contract.
@@ -275,12 +304,9 @@ pub fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -
 /// The body behind `bffi_callback_invoke`: decodes the arguments,
 /// invokes the native body, stores the encoded result in the
 /// transient-buffer table and writes its handle.
-/// The body behind `bffi_callback_invoke`: decodes the arguments,
-/// invokes the native body, stores the encoded result in the
-/// transient-buffer table and writes its handle. Same `out_ok` guard
-/// and lint allowance as [`bind_body`].
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub fn invoke_body(handle: u64, args: &[u8], __ret: *mut u64) -> ErrorCode {
+/// # Safety
+/// A non-null output pointer must be writable and aligned for one u64.
+pub unsafe fn invoke_body(handle: u64, args: &[u8], __ret: *mut u64) -> ErrorCode {
     if !out_ok(__ret) {
         return ErrorCode::NullPointer;
     }
@@ -385,9 +411,11 @@ macro_rules! bffi_callback_abi {
         /// `sig_params` is the parameter tag bytes, `js_ptr` is the
         /// opaque JSCallback pointer token; `__ret` receives the fresh
         /// callback handle.
+        /// # Safety
+        /// Non-null buffers must satisfy the pointer/length and alignment
+        /// contracts; js_ptr must satisfy bind_js_callback's lifetime/ABI contract.
         #[unsafe(no_mangle)]
-        #[allow(clippy::not_unsafe_ptr_arg_deref)]
-        pub extern "C" fn bffi_callback_bind(
+        pub unsafe extern "C" fn bffi_callback_bind(
             sig_ret: u8,
             sig_params_ptr: *const u8,
             sig_params_len: u64,
@@ -396,23 +424,37 @@ macro_rules! bffi_callback_abi {
         ) -> $crate::bffi_core::ErrorCode {
             #[cfg(debug_assertions)]
             {
+                if let Err(code) =
+                    $crate::bffi_callback::abi::check_input(sig_params_ptr, sig_params_len)
+                {
+                    return code;
+                }
                 // SAFETY: bun:ffi keeps the TypedArray pointer valid for
                 // the duration of the call; `len == 0` takes the empty
                 // slice branch (CALLING-CONVENTION.md §3).
                 let params = unsafe {
                     $crate::bffi_callback::abi::arg_slice(sig_params_ptr, sig_params_len)
                 };
-                $crate::bffi_callback::abi::bind_body(sig_ret, params, js_ptr, __ret)
+                // SAFETY: caller provides valid output and callback contracts.
+                unsafe { $crate::bffi_callback::abi::bind_body(sig_ret, params, js_ptr, __ret) }
             }
             #[cfg(not(debug_assertions))]
             {
                 $crate::bffi_core::boundary::run_extern_body_or(
                     || {
+                        if let Err(code) =
+                            $crate::bffi_callback::abi::check_input(sig_params_ptr, sig_params_len)
+                        {
+                            return code;
+                        }
                         // SAFETY: see the debug branch.
                         let params = unsafe {
                             $crate::bffi_callback::abi::arg_slice(sig_params_ptr, sig_params_len)
                         };
-                        $crate::bffi_callback::abi::bind_body(sig_ret, params, js_ptr, __ret)
+                        // SAFETY: caller provides valid output and callback contracts.
+                        unsafe {
+                            $crate::bffi_callback::abi::bind_body(sig_ret, params, js_ptr, __ret)
+                        }
                     },
                     $crate::bffi_core::ErrorCode::Panic,
                 )
@@ -423,9 +465,10 @@ macro_rules! bffi_callback_abi {
         /// JS -> Rust invocation. `args` are the concatenated wire
         /// records; on success `__ret` receives the transient-buffer
         /// handle of the encoded result.
+        /// # Safety
+        /// Non-null buffers must satisfy their pointer/length and alignment contracts.
         #[unsafe(no_mangle)]
-        #[allow(clippy::not_unsafe_ptr_arg_deref)]
-        pub extern "C" fn bffi_callback_invoke(
+        pub unsafe extern "C" fn bffi_callback_invoke(
             handle: u64,
             args_ptr: *const u8,
             args_len: u64,
@@ -433,20 +476,30 @@ macro_rules! bffi_callback_abi {
         ) -> $crate::bffi_core::ErrorCode {
             #[cfg(debug_assertions)]
             {
+                if let Err(code) = $crate::bffi_callback::abi::check_input(args_ptr, args_len) {
+                    return code;
+                }
                 // SAFETY: bun:ffi keeps the TypedArray pointer valid for
                 // the duration of the call; `len == 0` takes the empty
                 // slice branch (CALLING-CONVENTION.md §3).
                 let args = unsafe { $crate::bffi_callback::abi::arg_slice(args_ptr, args_len) };
-                $crate::bffi_callback::abi::invoke_body(handle, args, __ret)
+                // SAFETY: caller provides valid output and callback contracts.
+                unsafe { $crate::bffi_callback::abi::invoke_body(handle, args, __ret) }
             }
             #[cfg(not(debug_assertions))]
             {
                 $crate::bffi_core::boundary::run_extern_body_or(
                     || {
+                        if let Err(code) =
+                            $crate::bffi_callback::abi::check_input(args_ptr, args_len)
+                        {
+                            return code;
+                        }
                         // SAFETY: see the debug branch.
                         let args =
                             unsafe { $crate::bffi_callback::abi::arg_slice(args_ptr, args_len) };
-                        $crate::bffi_callback::abi::invoke_body(handle, args, __ret)
+                        // SAFETY: caller provides a valid output slot.
+                        unsafe { $crate::bffi_callback::abi::invoke_body(handle, args, __ret) }
                     },
                     $crate::bffi_core::ErrorCode::Panic,
                 )

@@ -35,19 +35,73 @@ pub(crate) type BoxFuture =
 const MAX_WORKERS: usize = 4;
 
 struct Executor {
-    ready: Mutex<VecDeque<Handle>>,
+    state: Mutex<Scheduler>,
     signal: Condvar,
-    parked: Mutex<HashMap<Handle, BoxFuture>>,
     live_tasks: AtomicUsize,
+}
+
+// A task remains in this map while a worker polls outside the lock.
+// Its notification bit records any wake during that poll; a pending
+// return publishes its future and queues another poll atomically.
+#[derive(Default)]
+struct Scheduler {
+    ready: VecDeque<Handle>,
+    tasks: HashMap<Handle, Scheduled>,
+}
+
+struct Scheduled {
+    future: Option<BoxFuture>,
+    notified: bool,
+}
+
+impl Scheduler {
+    fn notify(&mut self, handle: Handle) -> bool {
+        let Some(task) = self.tasks.get_mut(&handle) else {
+            return false; // a stale wake is harmless
+        };
+        if task.notified {
+            return false; // coalesce repeated wakes
+        }
+        task.notified = true;
+        if task.future.is_some() {
+            self.ready.push_back(handle);
+            true
+        } else {
+            false // worker will requeue on Pending
+        }
+    }
+
+    fn take_ready(&mut self) -> Option<(Handle, BoxFuture)> {
+        while let Some(handle) = self.ready.pop_front() {
+            if let Some(task) = self.tasks.get_mut(&handle)
+                && let Some(future) = task.future.take()
+            {
+                task.notified = false;
+                return Some((handle, future));
+            }
+        }
+        None
+    }
+
+    // Returns a rejected future to be dropped OUTSIDE the lock.
+    fn park(&mut self, handle: Handle, future: BoxFuture) -> (bool, Option<BoxFuture>) {
+        let Some(task) = self.tasks.get_mut(&handle) else {
+            return (false, Some(future)); // cancel removed the entry
+        };
+        task.future = Some(future);
+        if task.notified {
+            self.ready.push_back(handle);
+        }
+        (task.notified, None)
+    }
 }
 
 fn executor() -> &'static Executor {
     static EXECUTOR: OnceLock<Executor> = OnceLock::new();
     EXECUTOR.get_or_init(|| {
         let executor = Executor {
-            ready: Mutex::new(VecDeque::new()),
+            state: Mutex::new(Scheduler::default()),
             signal: Condvar::new(),
-            parked: Mutex::new(HashMap::new()),
             live_tasks: AtomicUsize::new(0),
         };
         let workers = std::thread::available_parallelism()
@@ -79,21 +133,24 @@ impl Wake for TaskWake {
 
 fn schedule(handle: Handle) {
     let executor = executor();
-    executor
-        .ready
+    let queued = executor
+        .state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push_back(handle);
-    executor.signal.notify_one();
+        .notify(handle);
+    if queued {
+        executor.signal.notify_one();
+    }
 }
 
-/// Removes a parked future without polling it (cancellation): the
-/// `drop` that follows is the cancellation.
+/// Remove the task under the scheduler lock, dropping any parked
+/// future after releasing it (a future's Drop can itself wake tasks).
 fn drop_parked(handle: Handle) {
     let _dropped = executor()
-        .parked
+        .state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .tasks
         .remove(&handle);
 }
 
@@ -104,60 +161,55 @@ pub(crate) fn live_tasks() -> u64 {
 /// Registers and schedules a task; returns its handle.
 pub(crate) fn launch(future: BoxFuture) -> Result<Handle, bffi_core::RegistryError> {
     let handle = task::register()?;
-    executor();
-    executor().live_tasks.fetch_add(1, Ordering::AcqRel);
-    executor()
-        .parked
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(handle, future);
-    schedule(handle);
+    let executor = executor();
+    executor.live_tasks.fetch_add(1, Ordering::AcqRel);
+    {
+        let mut state = executor
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.tasks.insert(
+            handle,
+            Scheduled {
+                future: Some(future),
+                notified: false,
+            },
+        );
+        state.notify(handle);
+    }
+    executor.signal.notify_one();
     Ok(handle)
 }
 
 fn worker_loop() {
     loop {
-        let handle = {
+        let (handle, future) = {
             let executor = executor();
-            let mut ready = executor
-                .ready
+            let mut state = executor
+                .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             loop {
-                if let Some(handle) = ready.pop_front() {
-                    break handle;
+                if let Some(job) = state.take_ready() {
+                    break job;
                 }
-                ready = executor
+                state = executor
                     .signal
-                    .wait(ready)
+                    .wait(state)
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
-        poll_task(handle);
+        poll_task(handle, future);
     }
 }
 
-/// Takes the parked future (if it is still parked and not cancelled),
-/// polls it once, and records the outcome.
-fn poll_task(handle: Handle) {
+fn poll_task(handle: Handle, mut future: BoxFuture) {
     let Some(record) = task::record(handle) else {
-        drop_parked(handle);
         return;
     };
     if record.cancel_requested() {
-        // `cancel` won the transition and already delivered; the only
-        // thing left here is dropping the future.
-        drop_parked(handle);
         return;
     }
-    let Some(mut future) = executor()
-        .parked
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&handle)
-    else {
-        return; // not parked: cancelled concurrently, future already dropped
-    };
 
     let waker = Waker::from(Arc::new(TaskWake(handle)));
     let mut context = Context::from_waker(&waker);
@@ -172,36 +224,32 @@ fn poll_task(handle: Handle) {
             let error = bffi_core::BffiError::new(ErrorCode::Panic, panic_message(&*payload));
             if record.mark_failed(error) {
                 task_finished(handle);
-                try_deliver(&record);
+                try_deliver(handle, &record);
             }
         }
         Ok(Poll::Ready(Ok(value))) => {
             if record.mark_completed(value) {
                 task_finished(handle);
-                try_deliver(&record);
+                try_deliver(handle, &record);
             }
         }
         Ok(Poll::Ready(Err(error))) => {
             if record.mark_failed(error) {
                 task_finished(handle);
-                try_deliver(&record);
+                try_deliver(handle, &record);
             }
         }
         Ok(Poll::Pending) => {
-            if record.cancel_requested() {
-                // Cancellation arrived while the future was parked
-                // inside a poll; dropping it here is the cancel.
-                drop(future);
-                if record.mark_cancelled() {
-                    task_finished(handle);
-                    try_deliver(&record);
-                }
-            } else {
-                executor()
-                    .parked
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(handle, future);
+            // Cancellation removes the scheduler entry under the same
+            // lock. It either drops a parked future or prevents this
+            // worker from publishing the pending future again.
+            let (queued, _dropped) = executor()
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .park(handle, future);
+            if queued {
+                executor().signal.notify_one();
             }
         }
     }
@@ -269,7 +317,7 @@ pub(crate) fn task_started() {
 /// documented "do not stop a worker with live tasks" contract).
 /// Pairs attached while the process was unbound keep the legacy
 /// untargeted delivery.
-pub(crate) fn try_deliver(record: &TaskRecord) {
+pub(crate) fn try_deliver(handle: Handle, record: &TaskRecord) {
     // Order matters: the delivery slot is taken ONLY when there is a
     // terminal outcome - an attach-time attempt on a running task
     // must not consume it.
@@ -282,6 +330,7 @@ pub(crate) fn try_deliver(record: &TaskRecord) {
     if !record.take_delivery_slot() {
         return;
     }
+    task::release(handle);
     let job = Box::new(move || {
         deliver_on_js_thread(resolvers.resolve, resolvers.reject, outcome);
     });
@@ -322,8 +371,10 @@ fn deliver_on_js_thread(resolve: usize, reject: usize, outcome: Outcome) {
 }
 
 fn reject_with(reject: usize, message: &str) {
-    let Ok(cstring) = std::ffi::CString::new(message) else {
-        return; // interior NUL in a message is impossible today
+    // A cstring cannot represent an embedded NUL. Escape it rather
+    // than truncate the message or silently leave the promise pending.
+    let Ok(cstring) = std::ffi::CString::new(message.replace('\0', "\\0")) else {
+        return; // replacement above has removed every interior NUL
     };
     // SAFETY: `reject` is a bun:ffi JSCallback trampoline declared as
     // `(cstring) -> void`; this job runs on the JS thread and the
@@ -350,4 +401,64 @@ unsafe fn reject_by_ptr(ptr: usize, message: *const std::os::raw::c_char) {
     // contract is documented above.
     let reject: extern "C" fn(*const std::os::raw::c_char) = unsafe { std::mem::transmute(ptr) };
     reject(message);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task_handle() -> Handle {
+        Handle::new(bffi_core::TypeTag(0x0500), 1, 0)
+    }
+
+    fn future() -> BoxFuture {
+        Box::pin(std::future::pending())
+    }
+
+    #[test]
+    fn wake_during_poll_is_requeued_after_pending() {
+        let handle = task_handle();
+        let mut state = Scheduler::default();
+        state.tasks.insert(
+            handle,
+            Scheduled {
+                future: Some(future()),
+                notified: false,
+            },
+        );
+        assert!(state.notify(handle));
+        let (_, future) = state.take_ready().expect("first poll");
+        // Another worker cannot consume this wake while the first
+        // worker owns the future, and repeated notifications coalesce.
+        assert!(!state.notify(handle));
+        assert!(!state.notify(handle));
+        assert!(state.take_ready().is_none());
+        let (queued, rejected) = state.park(handle, future);
+        assert!(queued);
+        assert!(rejected.is_none());
+        assert_eq!(state.take_ready().expect("second poll").0, handle);
+        assert!(state.take_ready().is_none());
+    }
+
+    #[test]
+    fn pending_return_cannot_resurrect_cancelled_task() {
+        let handle = task_handle();
+        let mut state = Scheduler::default();
+        state.tasks.insert(
+            handle,
+            Scheduled {
+                future: Some(future()),
+                notified: false,
+            },
+        );
+        assert!(state.notify(handle));
+        let (_, future) = state.take_ready().expect("first poll");
+        state.notify(handle);
+        state.tasks.remove(&handle);
+        let (queued, rejected) = state.park(handle, future);
+        assert!(!queued);
+        assert!(rejected.is_some());
+        assert!(!state.notify(handle));
+        assert!(state.take_ready().is_none());
+    }
 }

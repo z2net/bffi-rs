@@ -1,7 +1,10 @@
 /** `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>]
  * [--crate-name <n>] [--binary <b>]`: scaffolds `.bffi/bffi.json`
  * plus a minimal Rust crate (cdylib + emit-json). Refuses to
- * overwrite an existing config. */
+ * overwrite existing configuration or Rust sources. */
+import { mkdir, lstat, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import packageJson from "../../package.json";
 import {
   CONFIG_VERSION,
   defineConfig,
@@ -10,41 +13,71 @@ import {
 import { flagString, parseArgs } from "#cli/args.ts";
 import { EXIT, writeErr, writeOut } from "#cli/output.ts";
 
+// CLI and runtime can be released independently; scaffold the pinned stack.
+const STACK_VERSION = packageJson.dependencies["@z2net/bffi"];
+
 export const usage =
   `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]`;
 
 export async function init(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
-  const root = flagString(args, "root") ?? process.cwd();
+  const root = joinOut(process.cwd(), flagString(args, "root") ?? ".");
   const module = flagString(args, "module") ?? "native";
   const crateDir = flagString(args, "crate-dir") ?? module;
   const crateName = flagString(args, "crate-name") ?? `bffi-${module}`;
   const binary = flagString(args, "binary") ?? crateName.replaceAll("-", "_");
 
+  // These names become Cargo/Rust identifiers or Rust string literals.
+  // Reject invalid input before creating any files.
+  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(module) ||
+      !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(crateName) ||
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(binary) ||
+      /^(?:as|break|const|continue|crate|else|enum|extern|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|Self|static|struct|super|trait|true|type|unsafe|use|where|while|async|await|dyn|abstract|become|box|do|final|macro|override|priv|typeof|unsized|virtual|yield|try|gen|_)$/.test(binary)) {
+    writeErr("init: module, crate-name and binary must be valid names; binary must be a non-keyword Rust identifier");
+    return EXIT.fail;
+  }
+  const emitJsonName = `${binary}_emit_json`;
   const bffiDir = joinOut(root, ".bffi");
   const configPath = joinOut(bffiDir, "bffi.json");
-  const configFile = Bun.file(configPath);
-  if (await configFile.exists()) {
-    writeErr(`init: config already exists: ${configPath} (not overwritten)`);
+  if (await exists(configPath)) {
+    writeErr(`init: config already exists: ${configPath} (not overwritten). Run bffi check or choose another --root`);
     return EXIT.fail;
   }
 
   const config = defineConfig({
     bffi: CONFIG_VERSION,
-    version: "0.1.0",
+    version: STACK_VERSION,
     module,
     os: "auto",
     debug: false,
     bun: "bun",
     rust: "cargo",
-    crate: { dir: crateDir, name: crateName, binary },
+    crate: { dir: crateDir, name: crateName, binary, emitJsonBin: emitJsonName },
     generate: { apiGen: true, outFile: "api.gen.ts" },
     files: ["bffi.api.json", "api.gen.ts"],
     libraryPath: null,
   });
-  await Bun.write(configPath, `${JSON.stringify(config, null, 2)}\n`);
-
-  await scaffoldCrate(root, crateDir, crateName, binary);
+  const files = scaffoldFiles(root, crateDir, crateName, binary, module);
+  // Preflight all sources before writing anything. Existing .gitignore
+  // files are left untouched, including a project's own ignore policy.
+  for (const [path] of files) {
+    if (await exists(path)) {
+      writeErr(`init: file already exists: ${path} (not overwritten). Choose another --root or --crate-dir`);
+      return EXIT.fail;
+    }
+  }
+  for (const [path, content] of files) {
+    await writeNew(path, content);
+  }
+  for (const [path, content] of [
+    [joinOut(root, crateDir, ".gitignore"), "target/\n"],
+    [joinOut(bffiDir, ".gitignore"), "bffi.api.json\napi.gen.ts\n"],
+  ] as const) {
+    if (!(await exists(path))) {
+      await writeNew(path, content);
+    }
+  }
+  await writeNew(configPath, `${JSON.stringify(config, null, 2)}\n`);
 
   writeOut(`init: created ${configPath}`);
   writeOut("init: next - implement your crate surface, then: bun bffi build");
@@ -54,23 +87,25 @@ export async function init(argv: string[]): Promise<number> {
 /** Writes the minimal crate skeleton: Cargo.toml (cdylib), lib.rs
  * with one sample `#[bffi]` function, module_def.rs and the
  * emit-json bin. */
-async function scaffoldCrate(
+function scaffoldFiles(
   root: string,
   crateDir: string,
   crateName: string,
   binary: string,
-): Promise<void> {
+  module: string,
+): [string, string][] {
   const crateRoot = joinOut(root, crateDir);
   const emitJsonName = `${binary}_emit_json`;
-  const libIdent = crateName.replaceAll("-", "_");
+  const libIdent = binary;
 
   const cargoToml = `[package]
 name = "${crateName}"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 
 [lib]
+name = "${binary}"
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
@@ -78,7 +113,7 @@ name = "${emitJsonName}"
 path = "src/bin/emit_json.rs"
 
 [dependencies]
-bffi = "0.1.3"
+bffi = "=${STACK_VERSION}"
 
 # REQUIRED by the bffi boundary policy: release shims wrap every
 # export in catch_unwind, which only works with unwinding panics.
@@ -87,7 +122,6 @@ bffi = "0.1.3"
 [profile.release]
 panic = "unwind"
 `;
-  await Bun.write(joinOut(crateRoot, "Cargo.toml"), cargoToml);
 
   const libRs = `//! Sample crate scaffolded by \`bffi init\`. Replace the sample
 //! function with your real surface, aggregate it in \`module_def\`,
@@ -95,7 +129,7 @@ panic = "unwind"
 
 pub mod module_def;
 
-bffi::bffi_runtime_abi!();
+bffi::bffi_runtime_abi!(module = crate::module_def::MODULE);
 
 /// Sample export: replace with your surface.
 #[bffi::bffi]
@@ -103,14 +137,13 @@ pub fn hello() -> String {
     "hello from bffi".to_owned()
 }
 `;
-  await Bun.write(joinOut(crateRoot, "src", "lib.rs"), libRs);
 
   const moduleDef = `use bffi::{FunctionDef, ModuleDef};
 
 pub const FUNCTIONS: &[FunctionDef] = &[crate::bffi_meta_hello::FUNCTION];
 
 pub const MODULE: ModuleDef = ModuleDef {
-    name: "${moduleNameOf(crateName)}",
+    name: "${module}",
     fns: FUNCTIONS,
     classes: &[],
     records: &[],
@@ -118,10 +151,12 @@ pub const MODULE: ModuleDef = ModuleDef {
     errors: &[],
 };
 `;
-  await Bun.write(joinOut(crateRoot, "src", "module_def.rs"), moduleDef);
 
   const emitJson = `fn main() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".bffi/bffi.api.json");
+    let Some(path) = std::env::args_os().nth(1).map(std::path::PathBuf::from) else {
+        eprintln!("usage: emit-json <output-path>");
+        std::process::exit(2);
+    };
     if let Err(error) =
         bffi::build::loader_json::write_to_file(&${libIdent}::module_def::MODULE, &path)
     {
@@ -131,18 +166,28 @@ pub const MODULE: ModuleDef = ModuleDef {
     println!("written {}", path.display());
 }
 `;
-  await Bun.write(joinOut(crateRoot, "src", "bin", "emit_json.rs"), emitJson);
-
-  // .gitignore for the crate: generated working files stay out of
-  // git if the project chooses; the config itself is committed.
-  const crateIgnore = `.bffi/bffi.api.json
-.bffi/api.gen.ts
-target/
-`;
-  await Bun.write(joinOut(crateRoot, ".gitignore"), crateIgnore);
+  return [
+    [joinOut(crateRoot, "Cargo.toml"), cargoToml],
+    [joinOut(crateRoot, "src", "lib.rs"), libRs],
+    [joinOut(crateRoot, "src", "module_def.rs"), moduleDef],
+    [joinOut(crateRoot, "src", "bin", "emit_json.rs"), emitJson],
+  ];
 }
 
-/** Derives the module name from the crate name (dashes stripped). */
-function moduleNameOf(crateName: string): string {
-  return crateName.replaceAll("-", "_");
+/** lstat detects existing dangling symlinks and directories too. */
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/** Exclusive creation avoids clobbering even concurrent writers. Bun
+ * implements these filesystem primitives; no Node runtime is required. */
+async function writeNew(path: string, content: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content, { flag: "wx" });
 }

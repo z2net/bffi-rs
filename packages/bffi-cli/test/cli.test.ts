@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 
 const ENTRY = `${import.meta.dir}/../bin/bffi.ts`;
 
-function run(args: string[]): { code: number; stderr: string } {
+function run(args: string[]): { code: number | null; stderr: string } {
   const proc = Bun.spawnSync(["bun", ENTRY, ...args]);
   return {
     code: proc.exitCode,

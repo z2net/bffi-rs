@@ -57,9 +57,15 @@ export async function fetchCmd(argv: string[]): Promise<number> {
   }
 
   const baseUrl = `https://github.com/${repo}/releases/download/${tag}`;
-  const response = await fetch(`${baseUrl}/${asset}`);
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/${asset}`);
+  } catch {
+    writeErr("fetch: release download failed. Check network access and --repo, --tag and --asset");
+    return EXIT.fail;
+  }
   if (!response.ok) {
-    writeErr(`fetch: ${baseUrl}/${asset} -> HTTP ${String(response.status)}`);
+    writeErr(`fetch: release asset HTTP ${String(response.status)}. Check --repo, --tag, --asset and access`);
     return EXIT.fail;
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -68,9 +74,15 @@ export async function fetchCmd(argv: string[]): Promise<number> {
   // fetched before the policy check so its absence can fail the
   // default "digest required" mode.
   let sidecarDigest: string | undefined;
-  const hashResponse = await fetch(`${baseUrl}/${asset}.sha256`);
-  if (hashResponse.ok) {
-    sidecarDigest = (await hashResponse.text()).trim().split(/\s+/)[0];
+  const initial = resolveDigestPolicy(args, undefined);
+  if (initial.mode === "required" && !initial.digest) {
+    try {
+      const hashResponse = await fetch(`${baseUrl}/${asset}.sha256`);
+      if (hashResponse.ok) sidecarDigest = (await hashResponse.text()).trim().split(/\s+/)[0];
+    } catch {
+      writeErr("fetch: sidecar unavailable. Verify connectivity or supply a trusted --sha256 digest");
+      return EXIT.fail;
+    }
   }
 
   const policy = resolveDigestPolicy(args, sidecarDigest);
@@ -83,11 +95,15 @@ export async function fetchCmd(argv: string[]): Promise<number> {
       writeErr("fetch: (use --allow-unsigned to skip integrity verification explicitly)");
       return EXIT.fail;
     }
+    if (!/^[a-f0-9]{64}$/.test(policy.digest)) {
+      writeErr("fetch: expected 64 hexadecimal SHA-256 digits. Check --sha256 or the release sidecar");
+      return EXIT.fail;
+    }
     const hasher = new Bun.CryptoHasher("sha256");
     hasher.update(bytes);
     const actual = hasher.digest("hex");
     if (actual !== policy.digest) {
-      writeErr(`fetch: sha256 mismatch (expected ${policy.digest}, got ${actual})`);
+      writeErr(`fetch: sha256 mismatch (expected ${policy.digest}, got ${actual}). Verify the release and trusted digest before retrying`);
       return EXIT.fail;
     }
   }

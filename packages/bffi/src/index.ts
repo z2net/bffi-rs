@@ -12,6 +12,7 @@ export {
   makeTakeError,
   sym,
   type FfiLib,
+  type BffiNativeError,
   type FfiSymbol,
 } from "#bffi/runtime/index.ts";
 export { makeReadBuffer, decodeUtf8 } from "#bffi/runtime/index.ts";
@@ -49,7 +50,7 @@ export {
   type RetJson,
   type TsName,
 } from "#bffi/loader/index.ts";
-export { pumpUntil, wrapTask, wrapStream, streamItemTs } from "#bffi/runtime/index.ts";
+export { pumpUntil, wrapTask, wrapStream, streamItemTs, openStreamLib } from "#bffi/runtime/index.ts";
 export {
   disposeLib,
   installMemoryPressureGC,
@@ -58,6 +59,9 @@ export {
 export {
   createApi,
   createApiFromLib,
+  initializeLib,
+  resolveFeatures,
+  encodeNativeArgs,
   makeRelease,
   isCompositeTs,
   jsToWire,

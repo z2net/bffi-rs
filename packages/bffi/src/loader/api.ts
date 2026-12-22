@@ -9,7 +9,7 @@ import { ErrorCode, symOptional, type FfiLib, makeTakeError, sym } from "#bffi/r
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
 import { assertSchema, BFFI_ABI_VERSION, buildDeclarations, type BuiltinFeatures, type FunctionJson, type ModuleJson, type TsName } from "#bffi/loader/loader.ts";
 import { wrapTask } from "#bffi/runtime/async.ts";
-import { streamItemTs, wrapStream } from "#bffi/runtime/stream.ts";
+import { openStreamLib, streamItemTs, wrapStream } from "#bffi/runtime/stream.ts";
 import { isCompositeTs, jsToWire, tablesOf, wireToJs } from "#bffi/loader/composite.ts";
 import { decodeAt, encodeValue } from "#bffi/runtime/wire.ts";
 import { makeLibDisposer } from "#bffi/runtime/dispose.ts";
@@ -33,9 +33,45 @@ export function createApi<J extends ModuleJson>(
   libraryPath: string,
   features: BuiltinFeatures = {},
 ): ApiOf<J> {
+  return buildApi(json, initializeLib(json, libraryPath, features));
+}
+
+/** Resolve ABI groups without loading or executing native code. */
+export function resolveFeatures(json: ModuleJson, features: BuiltinFeatures = {}): BuiltinFeatures {
+  const functions = [...json.functions, ...json.classes.flatMap((cls) => cls.methods)];
+  const tasks = functions.some((fn) => fn.ret.abi === "task");
+  const streams = functions.some((fn) => fn.ret.abi === "stream");
+  if ((tasks && features.async === false) || (streams && features.stream === false)) {
+    const group = tasks && features.async === false ? "async" : "stream";
+    throw new Error(`disabled ABI group: ${json.module} needs features.${group}. Enable it and expand bffi_${group}_abi!()`);
+  }
+  return {
+    ...features,
+    async: features.async ?? tasks,
+    stream: features.stream ?? streams,
+  };
+}
+
+/** Shared initialization for generic and generated wrappers. */
+export function initializeLib(
+  json: ModuleJson, libraryPath: string, features: BuiltinFeatures = {},
+): FfiLib {
   assertSchema(json);
-  const { symbols } = dlopen(libraryPath, buildDeclarations(json, features));
-  return createApiFromLib(json, symbols as unknown as FfiLib);
+  const selected = resolveFeatures(json, features);
+  const declarations = buildDeclarations(json, selected);
+  let lib: FfiLib;
+  try {
+    lib = selected.stream
+      ? openStreamLib(libraryPath, declarations)
+      : dlopen(libraryPath, declarations).symbols as unknown as FfiLib;
+  } catch (cause) {
+    throw new Error(`dlopen ${libraryPath} (${process.platform}-${process.arch}): ${String(cause)}. Check target and *_abi!() exports`, { cause });
+  }
+  try {
+    return initializeSymbols(json, lib);
+  } catch (cause) {
+    throw new Error(`ABI handshake ${libraryPath}: ${String(cause)}`, { cause });
+  }
 }
 
 /**
@@ -74,9 +110,10 @@ function runHandshake(json: ModuleJson, lib: FfiLib): void {
       "binary predates the ABI handshake exports - rebuild with the current bffi version",
     );
   }
-  if (BigInt(exportsHash) !== binaryHash()) {
+  const actual = binaryHash();
+  if (BigInt(exportsHash) !== actual) {
     throw new Error(
-      "exports hash mismatch: the loader manifest does not describe this binary " +
+      `exports hash mismatch: ${json.module} manifest ${exportsHash}, binary ${String(actual)}. Run bffi build ` +
         "(stale .bffi/bffi.api.json vs the built cdylib)",
     );
   }
@@ -109,8 +146,16 @@ function autoBindJsThread(lib: FfiLib): void {
  */
 export function createApiFromLib<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   assertSchema(json);
+  return buildApi(json, initializeSymbols(json, lib));
+}
+
+function initializeSymbols(json: ModuleJson, lib: FfiLib): FfiLib {
   runHandshake(json, lib);
   autoBindJsThread(lib);
+  return lib;
+}
+
+function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib);
 
@@ -135,7 +180,7 @@ export function createApiFromLib<J extends ModuleJson>(json: J, lib: FfiLib): Ap
 
   const callFunction = (fn: FunctionJson): (...args: unknown[]) => unknown => {
     return (...jsArgs: unknown[]) => {
-      const args = encodeArgs(fn.params, jsArgs, fn.name, json);
+      const args = encodeNativeArgs(fn.params, jsArgs, fn.name, json);
       const raw = call(fn.export, args, fn.out);
       return decodeReturn(fn, raw, readBuffer, lib, json);
     };
@@ -145,7 +190,7 @@ export function createApiFromLib<J extends ModuleJson>(json: J, lib: FfiLib): Ap
    * NOT counted in the descriptor's own parameter list. */
   const callMethod = (method: FunctionJson): ((handle: bigint, ...jsArgs: unknown[]) => unknown) => {
     return (handle, ...jsArgs) => {
-      const args = encodeArgs(method.params, jsArgs, method.name, json);
+      const args = encodeNativeArgs(method.params, jsArgs, method.name, json);
       const raw = call(method.export, [handle, ...args], method.out);
       return decodeReturn(method, raw, readBuffer, lib, json);
     };
@@ -172,7 +217,7 @@ export function createApiFromLib<J extends ModuleJson>(json: J, lib: FfiLib): Ap
  * borrowed `(ptr, len)` pair, everything else passes through
  * (numbers, bigints).
  */
-function encodeArgs(
+export function encodeNativeArgs(
   params: readonly { name: string; ts: TsName; abi: string }[],
   jsArgs: readonly unknown[],
   fnName: string,
@@ -207,6 +252,9 @@ function encodeArgs(
           args.push(null);
           break;
         }
+        if (typeof value !== "string" || value.includes("\0")) {
+          throw new TypeError(`${fnName}(${param.name}): expected a string without NUL`);
+        }
         args.push(value);
         break;
       }
@@ -216,12 +264,13 @@ function encodeArgs(
           args.push(null, 0);
           break;
         }
-        if (isCompositeTs(param.ts, tables)) {
-          const wire = jsToWire(tables, param.ts, value, `${fnName}(${param.name})`);
+        const bare = param.ts.replace(/ \| null$/, "");
+        if (isCompositeTs(bare, tables)) {
+          const wire = jsToWire(tables, bare, value, `${fnName}(${param.name})`);
           const out: number[] = [];
           encodeValue(out, wire);
           const bytes = new Uint8Array(out);
-          args.push(bytes.length > 0 ? ptr(bytes) : null);
+          args.push(bytes.length > 0 ? bytes : null);
           args.push(bytes.length);
           break;
         }
@@ -258,6 +307,8 @@ function encodeArgs(
         if (typeof value !== "bigint") {
           throw new TypeError(`${fnName}(${param.name}): expected ${String(param.ts)}`);
         }
+        const exact = param.abi === "opt_i64" ? BigInt.asIntN(64, value) : BigInt.asUintN(64, value);
+        if (exact !== value) throw new RangeError(`${fnName}(${param.name}): outside ${param.abi} range`);
         args.push(value, 1);
         break;
       }
@@ -341,9 +392,8 @@ function readOut(outName: string | undefined, out: OutSlot | undefined): unknown
 
 /**
  * Transports a successful raw return into the JS-visible value:
- * buffer handles become `Uint8Array`/`string` (or `null` when the
- * type is nullable and the payload is empty - the same
- * empty-vs-None limitation as the reference loader), task handles
+ * nonzero buffer handles become `Uint8Array`/`string` even if empty.
+ * Zero represents None for nullable results. Task handles
  * wrap into promises, primitives pass through.
  */
 function decodeReturn(
@@ -389,14 +439,8 @@ function decodeReturn(
       const ts = fn.ret.ts.endsWith(" | null") ? fn.ret.ts.slice(0, -" | null".length) : fn.ret.ts;
       return wireToJs(tables, ts, decodeAt(bytes, 0).value, `${fn.name}()`);
     }
-    if (fn.ret.ts === "string") {
+    if (fn.ret.ts === "string" || fn.ret.ts === "string | null") {
       return decoder.decode(bytes);
-    }
-    if (fn.ret.ts === "string | null") {
-      return bytes.length === 0 ? null : decoder.decode(bytes);
-    }
-    if (fn.ret.ts === "Uint8Array | null") {
-      return bytes.length === 0 ? null : bytes;
     }
     return bytes;
   }
@@ -455,7 +499,7 @@ function makeClass(
     handle: bigint;
     constructor(...args: unknown[]) {
       this.handle = (ctor(...args) as bigint) ?? 0n;
-      finalizers.register(this, this.handle);
+      finalizers.register(this, this.handle, this);
     }
     release(): void {
       finalizers.unregister(this);

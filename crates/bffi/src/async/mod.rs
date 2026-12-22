@@ -60,6 +60,7 @@
 //! let task = spawn(PendingForever).expect("task table has room");
 //! assert!(bffi::bffi_async::cancel(task));
 //! assert_eq!(bffi::bffi_async::pending_tasks(), 0);
+//! assert!(bffi::bffi_async::discard(task));
 //! ```
 
 // Internal module aliases (the pre-merge crate names).
@@ -182,12 +183,13 @@ pub fn spawn_on_tokio<F>(future: F) -> Result<Handle, AsyncError>
 where
     F: Future<Output = Result<AsyncValue, bffi_core::BffiError>> + Send + 'static,
 {
+    let runtime = runtime::runtime()?;
     let handle = task::register().map_err(|error| match error {
         bffi_core::RegistryError::TableFull(_) => AsyncError::TableFull,
         _ => AsyncError::TagInUse,
     })?;
     executor::task_started();
-    runtime::launch_on_tokio(handle, Box::pin(future));
+    runtime::launch_on_tokio(runtime, handle, Box::pin(future));
     Ok(handle)
 }
 
@@ -227,7 +229,27 @@ pub fn cancel(handle: Handle) -> bool {
     // the delivery is enqueued.
     executor::run_aborter(handle);
     executor::task_finished(handle);
-    executor::try_deliver(&record);
+    executor::try_deliver(handle, &record);
+    true
+}
+
+/// Discards an unattached task, cancelling it if still running and
+/// reclaiming its handle even if it already completed. Returns false
+/// if invalid, already discarded, or a resolver pair is attached.
+/// Raw Rust callers that never attach resolvers must discard their
+/// task handles when no longer needed.
+pub fn discard(handle: Handle) -> bool {
+    let Some(record) = task::record(handle) else {
+        return false;
+    };
+    if !record.discard_unattached() {
+        return false;
+    }
+    if record.mark_cancelled() {
+        executor::run_aborter(handle);
+        executor::task_finished(handle);
+    }
+    task::release(handle);
     true
 }
 
@@ -243,8 +265,19 @@ pub fn cancel(handle: Handle) -> bool {
 /// # Errors
 ///
 /// [`AsyncError::InvalidHandle`] or
-/// [`AsyncError::AlreadyAttached`].
-pub fn attach(handle: Handle, resolve: usize, reject: usize) -> Result<(), AsyncError> {
+/// [`AsyncError::AlreadyAttached`]. Once terminal delivery is queued,
+/// the handle is retired; further operations report an invalid handle.
+///
+/// # Safety
+///
+/// Both addresses must be non-null valid C-callable trampolines with
+/// the documented signatures. They must remain alive until native
+/// delivery has returned (or the owning thread's queue is discarded).
+/// The caller must attach from their owning registered JS thread.
+pub unsafe fn attach(handle: Handle, resolve: usize, reject: usize) -> Result<(), AsyncError> {
+    if resolve == 0 || reject == 0 {
+        return Err(AsyncError::InvalidHandle);
+    }
     let Some(record) = task::record(handle) else {
         return Err(AsyncError::InvalidHandle);
     };
@@ -254,7 +287,7 @@ pub fn attach(handle: Handle, resolve: usize, reject: usize) -> Result<(), Async
             task::AttachError::AlreadyAttached => AsyncError::AlreadyAttached,
             task::AttachError::InvalidHandle => AsyncError::InvalidHandle,
         })?;
-    executor::try_deliver(&record);
+    executor::try_deliver(handle, &record);
     Ok(())
 }
 

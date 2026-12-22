@@ -71,6 +71,8 @@ function jsArgType(ty: CbType): "i32" | "i64" | "u64" | "f64" | "u8" | "cstring"
   return ty;
 }
 
+const boundClosers = new WeakMap<FfiLib, Map<bigint, () => void>>();
+
 /**
  * Binds a JS function for the Rust side (Rust -> JS): the function is
  * wrapped into a JSCallback with `sig`'s shape and stored under a
@@ -87,69 +89,102 @@ export function bindJsCallback(
   [Symbol.dispose](): void;
 } {
   const takeError = makeTakeError(lib);
+  // Snapshot the shape: user code may mutate the caller's signature later.
+  sig = { ret: sig.ret, params: [...sig.params] };
+  let depth = 0;
+  let closed = false;
   const wrapped = new JSCallback(
     (...raw: unknown[]) => {
-      const args = raw.map((value, index) => {
-        const ty = sig.params[index];
-        if (ty === undefined) {
-          return value;
-        }
-        return ty === "bool" ? (value ?? 0) !== 0 : value;
-      });
-      const result = fn(...(args as CbValue[]));
-      return sig.ret === "bool" ? (result === true ? 1 : 0) : result;
+      depth++;
+      try {
+        const args = raw.map((value, index) => {
+          const ty = sig.params[index];
+          if (ty === undefined) {
+            return value;
+          }
+          return ty === "bool" ? (value ?? 0) !== 0 : value;
+        });
+        const result = fn(...(args as CbValue[]));
+        return sig.ret === "bool" ? (result === true ? 1 : 0) : result;
+      } finally {
+        depth--;
+      }
     },
     {
       args: sig.params.map(jsArgType),
       returns: jsArgType(sig.ret),
     },
   );
-  if (wrapped.ptr === null) {
-    throw new Error("bun:ffi produced a null JSCallback pointer");
-  }
-
-  const sigBytes = new Uint8Array(1 + sig.params.length);
-  sigBytes[0] = wireTag(sig.ret);
-  for (const [index, param] of sig.params.entries()) {
-    sigBytes[1 + index] = wireTag(param);
-  }
-  const out = new BigUint64Array(1);
-  const status = sym(lib, "bffi_callback_bind")(
-    sigBytes[0],
-    sigBytes.length > 1 ? ptr(sigBytes.subarray(1)) : null,
-    sig.params.length,
-    BigInt(wrapped.ptr),
-    out,
-  );
-  if (status !== ErrorCode.Ok) {
-    throw takeError() ?? new Error(`bffi_callback_bind failed: ${String(status)}`);
-  }
-  const handle = out[0] ?? 0n;
-  /** The strict path: a second revoke throws (the terminal-revocation
-   * contract). Also closes the JSCallback, which previously leaked
-   * for the bind lifetime. */
-  const revoke = (): void => {
-    revokeCallback(lib, handle);
+  let handle: bigint;
+  try {
+    if (wrapped.ptr === null) {
+      throw new Error("bun:ffi produced a null JSCallback pointer");
+    }
+    const sigBytes = new Uint8Array(1 + sig.params.length);
+    sigBytes[0] = wireTag(sig.ret);
+    for (const [index, param] of sig.params.entries()) {
+      sigBytes[1 + index] = wireTag(param);
+    }
+    const out = new BigUint64Array(1);
+    const status = sym(lib, "bffi_callback_bind")(
+      sigBytes[0],
+      sigBytes.length > 1 ? ptr(sigBytes.subarray(1)) : null,
+      sig.params.length,
+      BigInt(wrapped.ptr),
+      out,
+    );
+    if (status !== ErrorCode.Ok) {
+      throw takeError() ?? new Error(`bffi_callback_bind failed: ${String(status)}`);
+    }
+    handle = out[0] ?? 0n;
+  } catch (error) {
     wrapped.close();
+    throw error;
+  }
+  // Retire the native slot first. If called from its own callback,
+  // keep the trampoline alive through the return into native code.
+  const close = (): void => {
+    if (closed) return;
+    if (depth !== 0) {
+      setTimeout(close, 0);
+      return;
+    }
+    closed = true;
+    wrapped.close();
+  };
+  let retired = false;
+  const retire = (): void => {
+    if (retired) return;
+    retired = true;
     disposers.delete(dispose);
+    boundClosers.get(lib)?.delete(handle);
+    if (depth !== 0) setTimeout(close, 0);
+    else close();
   };
   const dispose = (): void => {
-    revoke();
+    if (retired) return;
+    // A native caller may have already revoked the handle. Its slot
+    // is dead, so the owner can still release the wrapper.
+    const status = sym(lib, "bffi_callback_revoke")(handle);
+    if (status === ErrorCode.InvalidHandle) takeError();
+    else if (status !== ErrorCode.Ok) {
+      throw takeError() ?? new Error(`bffi_callback_revoke failed: ${String(status)}`);
+    }
+    retire();
   };
   const disposers = registerDisposer(lib, dispose);
-  let disposed = false;
+  let closers = boundClosers.get(lib);
+  if (!closers) {
+    closers = new Map();
+    boundClosers.set(lib, closers);
+  }
+  closers.set(handle, retire);
   const result = {
     handle,
-    revoke,
-    /** The dispose protocol half: IDEMPOTENT (a `using` block may
-     * run it once, and a second run must not throw). */
-    [Symbol.dispose](): void {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      revoke();
+    revoke(): void {
+      revokeCallback(lib, handle);
     },
+    [Symbol.dispose]: dispose,
   };
   return result;
 }
@@ -196,6 +231,7 @@ export function revokeCallback(lib: FfiLib, handle: bigint): void {
   if (status !== ErrorCode.Ok) {
     throw takeError() ?? new Error(`bffi_callback_revoke failed: ${String(status)}`);
   }
+  boundClosers.get(lib)?.get(handle)?.();
 }
 
 /**

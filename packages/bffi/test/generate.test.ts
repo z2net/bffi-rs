@@ -113,7 +113,7 @@ describe("renderModule", () => {
     // wire helpers; the generated module imports the PUBLIC package
     // name (the internal `#bffi` aliases are for this repo's own
     // sources).
-    expect(rendered).toContain('import { dlopen, ptr } from "bun:ffi";');
+    expect(rendered).toContain('import { ptr } from "bun:ffi";');
     expect(rendered).toContain('} from "@z2net/bffi";');
     expect(rendered).toContain("const moduleJson = {");
     expect(rendered).toContain("as const satisfies ModuleJson;");
@@ -304,4 +304,14 @@ describe("golden", () => {
     const committed = await Bun.file(GOLDEN_PATH).text();
     expect(rendered).toBe(committed.replace(/\r\n/g, "\n"));
   });
+});
+
+test("codegen pinpoints out-of-range hash metadata", () => {
+  expect(() => renderModule({ ...FIXTURE, exportsHash: "18446744073709551616" }))
+    .toThrow("$.exportsHash: expected a decimal u64 string");
+});
+
+test("codegen rejects an out slot narrower than the shim write", () => {
+  const functions = [{ ...FIXTURE.functions[0], out: "u8" }];
+  expect(() => renderModule({ ...FIXTURE, functions })).toThrow("$.functions[0].out");
 });

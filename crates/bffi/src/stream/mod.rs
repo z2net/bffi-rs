@@ -139,18 +139,8 @@ impl<T: BffiStreamItem, E: std::fmt::Display> BffiStreamItem for Result<T, E> {
 /// terminal in `Done`/`Errored`.
 pub(crate) struct StreamEntry {
     state: Mutex<StreamState>,
-    /// The JS wake trampoline registered by the typed wrapper (the
-    /// `bffi_stream_set_wake` ABI): fired through the event loop
-    /// when the buffer transitions empty -> non-empty or the stream
-    /// completes/fails, so a waiting pull resumes without polling.
-    wake: Mutex<Option<usize>>,
-    /// The JS thread that registered the wake (see
-    /// `bffi::callback::thread`): the trampoline belongs to that
-    /// isolate, so the wake job is delivered there. `0` = the
-    /// process was unbound (pure-Rust usage) - legacy untargeted
-    /// delivery.
     #[cfg(feature = "event-loop")]
-    wake_thread: std::sync::atomic::AtomicU64,
+    wake: Mutex<Option<Arc<WakeRegistration>>>,
 }
 
 enum StreamState {
@@ -202,7 +192,7 @@ pub enum StreamError {
     /// The handle is null, stale or foreign.
     InvalidHandle,
     /// The iterator panicked on an earlier pull, or a `Result` item
-    /// carried an `Err`: the message reports it. Sticky.
+    /// carried an `Err`: the message reports it.
     Errored(String),
     /// The buffer is empty while the producer is still alive: retry
     /// after a tick (the JS wrapper drives the retry).
@@ -263,90 +253,125 @@ fn tables() -> Result<(), bffi_core::RegistryError> {
     })
 }
 
-/// Registers the JS wake trampoline for a stream: the raw pointer of
-/// a `(u64) -> void` bun:ffi `JSCallback` the typed wrapper created.
-/// `false` for unknown/stale/foreign handles.
-///
-/// The CALLING thread is recorded as the wake's owner: the
-/// trampoline belongs to that isolate, and [`fire_wake`] delivers the
-/// wake job there (never across an isolate boundary).
+/// A queued job retains this registration token, not an irrevocable
+/// pointer. Revoking the token makes every outstanding job inert.
 #[cfg(feature = "event-loop")]
-pub fn set_wake(handle: Handle, ptr: usize) -> bool {
-    use std::sync::atomic::Ordering;
-    match Registry::global().get_typed::<StreamEntry>(handle) {
-        Some(entry) => {
-            *entry
-                .wake
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ptr);
-            entry
-                .wake_thread
-                .store(crate::bffi_callback::binding_thread(), Ordering::Release);
-            true
-        }
-        None => false,
+struct WakeRegistration {
+    ptr: usize,
+    owner: u64,
+    active: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(feature = "event-loop")]
+impl WakeRegistration {
+    fn revoke(&self) {
+        self.active
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 }
 
-/// Without an event loop there is no wake delivery: the JS pull
-/// relies on its polling timer (the documented contract).
-#[cfg(not(feature = "event-loop"))]
-pub fn set_wake(handle: Handle, ptr: usize) -> bool {
-    match Registry::global().get_typed::<StreamEntry>(handle) {
-        Some(entry) => {
-            *entry
-                .wake
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ptr);
-            true
-        }
-        None => false,
-    }
-}
-
-/// Fires the wake trampoline through the event loop: the queued job
-/// runs on the JS thread and resolves the pull that is waiting on
-/// the stream. Best-effort - a stopped loop (or an unregistered
-/// trampoline) simply keeps the poll-retry contract working.
+/// Registers a wake trampoline on its calling JS thread.
 ///
-/// TARGETED delivery: when the wake has an owning isolate (its
-/// `set_wake` ran on a registered JS thread), the job is queued on
-/// that thread's slot queue; a departed worker leaves the wake
-/// undeliverable and the JS pull falls back to its bounded timer.
+/// # Safety
+///
+/// `ptr` must denote a valid `extern "C" fn(u64)` trampoline belonging
+/// to the calling thread. The caller must revoke it by dropping the
+/// stream, observing exhaustion/error, or replacing the registration
+/// before closing it. Closing must occur on its owner thread, outside
+/// the callback itself. The callback must not reentrantly close itself.
 #[cfg(feature = "event-loop")]
-fn fire_wake(entry: &StreamEntry) {
-    use std::sync::atomic::Ordering;
-    let ptr = *entry
+pub unsafe fn set_wake(handle: Handle, ptr: usize) -> bool {
+    if ptr == 0 || crate::bffi_callback::set_js_thread().is_err() {
+        return false;
+    }
+    let Some(entry) = Registry::global().get_typed::<StreamEntry>(handle) else {
+        return false;
+    };
+    // Same lock order as fire_wake and drop, so registration cannot
+    // race terminal removal and revive a retired token.
+    let state = entry
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if matches!(*state, StreamState::Done | StreamState::Errored(_)) {
+        return false;
+    }
+    let mut slot = entry
         .wake
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(ptr) = ptr else {
-        return;
-    };
-    let thread = entry.wake_thread.load(Ordering::Acquire);
-    let job = Box::new(move || {
-        // SAFETY: `ptr` is the bun:ffi JSCallback trampoline the JS
-        // wrapper registered for this stream (`(u64) -> void`); the
-        // wrapper never closes it while the stream can still fire
-        // (the callback outlives the stream by contract), and the
-        // call runs on the OWNING JS thread inside its loop drain.
-        let wake: extern "C" fn(u64) = unsafe { std::mem::transmute(ptr) };
-        wake(0);
-    });
-    let queued = if thread == 0 {
-        crate::bffi_event_loop::enqueue(job)
-    } else {
-        crate::bffi_event_loop::enqueue_to(thread, job)
-    };
-    if queued.is_err() {
-        // The loop was stopped, or the owning isolate is gone: the
-        // wake is undeliverable and the JS pull falls back to its
-        // bounded timer (documented).
+    let owner = crate::bffi_callback::binding_thread();
+    if owner == 0 || slot.as_ref().is_some_and(|current| current.owner != owner) {
+        return false;
+    }
+    if let Some(old) = slot.replace(Arc::new(WakeRegistration {
+        ptr,
+        owner,
+        active: std::sync::atomic::AtomicBool::new(true),
+    })) {
+        old.revoke();
+    }
+    true
+}
+
+/// Without an event loop the caller uses its polling timer.
+///
+/// # Safety
+///
+/// Same contract as the event-loop implementation; this build does
+/// not retain or execute the pointer.
+#[cfg(not(feature = "event-loop"))]
+pub unsafe fn set_wake(_handle: Handle, _ptr: usize) -> bool {
+    false
+}
+
+#[cfg(feature = "event-loop")]
+fn revoke_wake(entry: &StreamEntry) {
+    if let Some(wake) = entry
+        .wake
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
+        wake.revoke();
     }
 }
 
-/// Without an event loop there is no wake delivery: the JS pull
-/// relies on its polling timer (the documented contract).
+#[cfg(not(feature = "event-loop"))]
+fn revoke_wake(_entry: &StreamEntry) {}
+
+/// Queues a targeted wake. Registration replacement and terminal
+/// removal invalidate already queued work. Invocation and closing are
+/// restricted to the owning JS thread, so they cannot race between
+/// the final active check and the synchronous trampoline invocation.
+#[cfg(feature = "event-loop")]
+fn fire_wake(entry: &StreamEntry) {
+    use std::sync::atomic::Ordering;
+    let registration = entry
+        .wake
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let Some(registration) = registration else {
+        return;
+    };
+    let owner = registration.owner;
+    let job = Box::new(move || {
+        if !registration.active.load(Ordering::Acquire)
+            || crate::bffi_callback::binding_thread() != owner
+        {
+            return;
+        }
+        // SAFETY: set_wake's unsafe contract guarantees the trampoline
+        // is live until revocation and closing only happens on this
+        // owner thread, outside the synchronous call. The token is
+        // checked at execution, not just enqueue time.
+        let wake: extern "C" fn(u64) = unsafe { std::mem::transmute(registration.ptr) };
+        wake(0);
+    });
+    let _ = crate::bffi_event_loop::enqueue_to(owner, job);
+}
+
 #[cfg(not(feature = "event-loop"))]
 fn fire_wake(_entry: &StreamEntry) {}
 
@@ -368,9 +393,8 @@ pub fn spawn(
             STREAM_TAG,
             Arc::new(StreamEntry {
                 state: Mutex::new(StreamState::Items(iter)),
-                wake: Mutex::new(None),
                 #[cfg(feature = "event-loop")]
-                wake_thread: std::sync::atomic::AtomicU64::new(0),
+                wake: Mutex::new(None),
             }),
         )
         .map_err(|_| StreamError::TableFull)
@@ -391,9 +415,8 @@ pub fn spawn_push<T: BffiStreamItem>() -> Result<(Handle, Ctx<T>), StreamError> 
             STREAM_TAG,
             Arc::new(StreamEntry {
                 state: Mutex::new(StreamState::Buffer(PushState::new())),
-                wake: Mutex::new(None),
                 #[cfg(feature = "event-loop")]
-                wake_thread: std::sync::atomic::AtomicU64::new(0),
+                wake: Mutex::new(None),
             }),
         )
         .map_err(|_| StreamError::TableFull)?;
@@ -413,8 +436,7 @@ pub fn spawn_push<T: BffiStreamItem>() -> Result<(Handle, Ctx<T>), StreamError> 
 ///
 /// [`StreamError::InvalidHandle`] for null/stale/foreign handles,
 /// [`StreamError::Errored`] when the iterator panicked on an earlier
-/// pull (or this one - the panic is caught here, the stream is
-/// marked errored and stays dead).
+/// pull (the panic is caught here). Terminal results retire the handle.
 pub fn next_chunk(handle: Handle, max: usize) -> Result<Chunk, StreamError> {
     let entry = Registry::global()
         .get_typed::<StreamEntry>(handle)
@@ -423,15 +445,27 @@ pub fn next_chunk(handle: Handle, max: usize) -> Result<Chunk, StreamError> {
         .state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match &mut *state {
+    let result = pull_chunk(&mut state, max);
+    if matches!(result, Ok(Chunk::Done) | Err(StreamError::Errored(_))) {
+        // Keep the terminal entry only until the consumer observes the
+        // final result (a partial final chunk must still be delivered).
+        *state = StreamState::Done;
+        revoke_wake(&entry);
+        let _ = Registry::global().remove_typed::<StreamEntry>(handle);
+    }
+    result
+}
+
+fn pull_chunk(state: &mut StreamState, max: usize) -> Result<Chunk, StreamError> {
+    match state {
         StreamState::Done => Ok(Chunk::Done),
         StreamState::Errored(message) => Err(StreamError::Errored(message.clone())),
         StreamState::Items(iter) => {
             let mut items = Vec::new();
             for _ in 0..max {
                 // Catch the panic so the entry mutex never stays
-                // poisoned and the stream reports a clean, sticky
-                // error instead of taking down the host.
+                // poisoned and the stream reports a terminal error
+                // instead of taking down the host.
                 let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| iter.next()));
                 match next {
                     Ok(Some(Ok(record))) => items.push(record),
@@ -452,7 +486,11 @@ pub fn next_chunk(handle: Handle, max: usize) -> Result<Chunk, StreamError> {
                     }
                 }
             }
-            Ok(Chunk::Items(items))
+            if items.is_empty() && matches!(state, StreamState::Done) {
+                Ok(Chunk::Done)
+            } else {
+                Ok(Chunk::Items(items))
+            }
         }
         StreamState::Buffer(push) => {
             let mut items = Vec::new();
@@ -480,34 +518,28 @@ pub fn next_chunk(handle: Handle, max: usize) -> Result<Chunk, StreamError> {
 }
 
 /// Releases the stream behind `handle` (an early exit before the
-/// iterator is exhausted); `true` when a live stream was dropped.
+/// iterator is exhausted); `true` when a stream slot was released.
 /// The GC finalizer and an explicit JS `return()` both route here;
-/// dropping twice or after exhaustion reports `false` and stays
+/// dropping twice or after a terminal result was observed reports `false` and stays
 /// silent. A producer pushing onto a dropped stream sees
 /// [`StreamError::Closed`] and ends.
 #[must_use]
 pub fn drop_stream(handle: Handle) -> bool {
-    match Registry::global().get_typed::<StreamEntry>(handle) {
-        Some(entry) => {
-            let mut state = entry
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match &mut *state {
-                StreamState::Buffer(push) => {
-                    push.wake_producers();
-                    *state = StreamState::Done;
-                    true
-                }
-                StreamState::Items(_) => {
-                    *state = StreamState::Done;
-                    true
-                }
-                _ => false,
-            }
-        }
-        None => false,
+    let Some(entry) = Registry::global().get_typed::<StreamEntry>(handle) else {
+        return false;
+    };
+    let mut state = entry
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let StreamState::Buffer(push) = &mut *state {
+        push.wake_producers();
     }
+    *state = StreamState::Done;
+    revoke_wake(&entry);
+    Registry::global()
+        .remove_typed::<StreamEntry>(handle)
+        .is_some()
 }
 
 /// Whether the handle names a live (not yet exhausted or errored)
@@ -752,7 +784,10 @@ mod tests {
         let handle = spawn(numbers(0..2)).expect("spawned");
         assert!(drop_stream(handle), "first drop wins");
         assert!(!drop_stream(handle), "second drop stays silent");
-        assert_eq!(next_chunk(handle, 4).expect("done"), Chunk::Done);
+        assert!(matches!(
+            next_chunk(handle, 4),
+            Err(StreamError::InvalidHandle)
+        ));
     }
 
     #[test]
@@ -776,10 +811,10 @@ mod tests {
             matches!(error, StreamError::Errored(ref message) if message.contains("stream boom")),
             "the panic message surfaces: {error:?}"
         );
-        // Sticky: the stream stays dead.
+        // Terminal failure retires the handle.
         assert!(matches!(
             next_chunk(poisoned, 4),
-            Err(StreamError::Errored(_))
+            Err(StreamError::InvalidHandle)
         ));
         // The table (and other streams) survive.
         assert_eq!(

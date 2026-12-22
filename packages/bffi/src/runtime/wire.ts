@@ -37,6 +37,7 @@ export const MAX_WIRE_PAYLOAD = 64 * 1024 * 1024;
 export const MAX_WIRE_DEPTH = 64;
 
 let maxWirePayload = MAX_WIRE_PAYLOAD;
+const wireTextDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** Overrides the declared-payload ceiling for the decoder (mirrors
  * the Rust-side setter). `limit` must be an integer in
@@ -106,7 +107,8 @@ export function decodeAt(bytes: Uint8Array, offset: number, depth = 0): Decoded 
     case TAG_F64:
       return { value: view.getFloat64(offset + 1, true), next: offset + 9 };
     case TAG_BOOL:
-      return { value: (bytes[offset + 1] ?? 0) !== 0, next: offset + 2 };
+      requireHeader(bytes, offset, 2);
+      return { value: bytes[offset + 1] !== 0, next: offset + 2 };
     case TAG_STR: {
       requireHeader(bytes, offset, 5);
       const len = view.getUint32(offset + 1, true);
@@ -117,7 +119,7 @@ export function decodeAt(bytes: Uint8Array, offset: number, depth = 0): Decoded 
       if (start + len > bytes.byteLength) {
         throw truncated(len, offset, bytes.byteLength);
       }
-      const value = new TextDecoder().decode(bytes.subarray(start, start + len));
+      const value = wireTextDecoder.decode(bytes.subarray(start, start + len));
       return { value, next: start + len };
     }
     case TAG_BYTES: {
@@ -145,7 +147,7 @@ export function decodeAt(bytes: Uint8Array, offset: number, depth = 0): Decoded 
       if (start + len > bytes.byteLength) {
         throw truncated(len, offset, bytes.byteLength);
       }
-      const message = new TextDecoder().decode(bytes.subarray(start, start + len));
+      const message = wireTextDecoder.decode(bytes.subarray(start, start + len));
       return { value: new Error(message), next: start + len };
     }
     case TAG_RECORD: {
@@ -209,8 +211,8 @@ function tooLarge(declared: number, offset: number, kind: "bytes" | "items"): Er
  * Encodes one JS value into the `[tag][payload]` record. `null` and
  * `undefined` encode as the `Unit` record (the `None` of optional
  * record fields); numbers encode as `I32` when they are integral and
- * fit `i32`, otherwise `F64`; bigints encode as `I64` (exactness
- * preserved). Arrays encode as `Seq` of their items; `{ fields }`
+ * fit `i32`, otherwise `F64`; bigints encode as `I64` within the signed range and `U64` above
+ * it (exactness preserved). Arrays encode as `Seq` of their items; `{ fields }`
  * objects encode as records.
  */
 export function encodeValue(out: number[], value: WireValue): void {
@@ -225,8 +227,8 @@ export function encodeValue(out: number[], value: WireValue): void {
       pushF64(out, value);
     }
   } else if (typeof value === "bigint") {
-    if (value < 0n) {
-      throw new Error(`negative bigint value: ${value}`);
+    if (value < -9223372036854775808n) {
+      throw new Error(`i64 value out of range: ${value}`);
     }
     if (value > 18446744073709551615n) {
       throw new Error(`u64 value out of range: ${value}`);

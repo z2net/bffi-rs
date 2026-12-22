@@ -48,6 +48,19 @@ describe("dispose registry", () => {
     expect(ran).toBe(0);
   });
 
+  test("a failed closer does not prevent the rest; failed closures can be retried", () => {
+    const lib = fakeLib();
+    let fail = true;
+    let closed = 0;
+    registerDisposer(lib, () => { if (fail) throw new Error("temporary failure"); });
+    registerDisposer(lib, () => { closed++; disposeLib(lib); });
+    expect(() => disposeLib(lib)).toThrow(AggregateError);
+    expect(closed).toBe(1);
+    fail = false;
+    expect(() => disposeLib(lib)).not.toThrow();
+    expect(closed).toBe(1);
+  });
+
   test("disposeLib on an unknown lib is a no-op", () => {
     expect(() => disposeLib(fakeLib())).not.toThrow();
   });

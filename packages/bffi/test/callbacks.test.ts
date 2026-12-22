@@ -10,13 +10,14 @@
  * Run with `bun test packages/bffi`.
  */
 import { describe, expect, test } from "bun:test";
-import { ptr } from "bun:ffi";
+import { CFunction, JSCallback, ptr } from "bun:ffi";
 
 import {
   bindJsCallback,
   type CallbackSig,
   type CbValue,
   invokeCallback,
+  revokeCallback,
   setJsThread,
   TAG_BOOL,
   TAG_I32,
@@ -25,6 +26,7 @@ import {
   TAG_U64,
   type WireValue,
 } from "#bffi";
+import { disposeLib } from "#bffi/runtime/dispose.ts";
 import type { FfiLib } from "#bffi/runtime/error.ts";
 
 /** Mock-side wire encoder: a `WireValue` into the transient buffer
@@ -190,4 +192,54 @@ describe("callbacks over the mock ABI", () => {
     expect(mock.jsBinds.get(strBound.handle)?.retTag).toBe(TAG_STR);
     strBound.revoke();
   });
+});
+
+test("explicit revoke, handle revoke and library disposal share retirement", () => {
+  const mock = makeCallbackMock();
+  const first = bindJsCallback(mock.lib, {ret: "i32", params: []}, () => 1);
+  first.revoke();
+  expect(() => first[Symbol.dispose]()).not.toThrow();
+  const second = bindJsCallback(mock.lib, {ret: "i32", params: []}, () => 2);
+  revokeCallback(mock.lib, second.handle);
+  expect(() => second[Symbol.dispose]()).not.toThrow();
+  const third = bindJsCallback(mock.lib, {ret: "i32", params: []}, () => 3);
+  expect(mock.lib.bffi_callback_revoke?.(third.handle)).toBe(0);
+  expect(() => disposeLib(mock.lib)).not.toThrow();
+  expect(() => third[Symbol.dispose]()).not.toThrow();
+  expect(mock.jsBinds.size).toBe(0);
+});
+
+test("self-revoke leaves the trampoline executable until return", async () => {
+  const mock = makeCallbackMock();
+  const bound = bindJsCallback(mock.lib, {ret: "i32", params: []}, () => {
+    bound.revoke();
+    return 42;
+  });
+  const pointer = Number(mock.jsBinds.get(bound.handle)?.jsPtr) as ReturnType<typeof ptr>;
+  const call = CFunction({ptr: pointer, args: [], returns: "i32"});
+  try {
+    expect(call()).toBe(42);
+    expect(mock.jsBinds.has(bound.handle)).toBe(false);
+    expect(() => bound[Symbol.dispose]()).not.toThrow();
+    await Bun.sleep(10);
+  } finally {
+    call.close();
+  }
+});
+
+test("a failed bind closes the JS trampoline", () => {
+  const mock = makeCallbackMock();
+  mock.lib.bffi_callback_bind = () => 12;
+  const original = JSCallback.prototype.close;
+  let closed = 0;
+  JSCallback.prototype.close = function () {
+    closed++;
+    original.call(this);
+  };
+  try {
+    expect(() => bindJsCallback(mock.lib, {ret: "i32", params: []}, () => 1)).toThrow();
+    expect(closed).toBe(1);
+  } finally {
+    JSCallback.prototype.close = original;
+  }
 });

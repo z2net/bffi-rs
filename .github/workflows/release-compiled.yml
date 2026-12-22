@@ -10,7 +10,7 @@
 #   (a one-time ~100MB per target, cached on the runner);
 # - smoke runs happen on the host platform only: cross-compiled
 #   executables cannot be executed by this job (linux-x64 is the only
-#   artifact the runner could even try), so nothing is run here.
+#   artifact the runner could even try), so only that host executable is smoke-tested.
 #
 # Artifacts are uploaded as build artifacts. When the run is the
 # release event (a published GitHub release), the executables are ALSO
@@ -19,12 +19,15 @@
 name: release-compiled
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      attach-release:
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   compile:
@@ -33,18 +36,23 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       # The repo floor is bun 1.4.2 (bytecode cross-compile 1.4.1+);
       # the CLI itself numerically gates >= 1.4.2 before any command.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.5.0"
 
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
       - name: Compile the CLI for every target
         run: bun scripts/compile-cli.ts --all
+
+      - name: Smoke-test Linux x64 CLI
+        run: target/compiled/bffi-linux-x64 --help
 
       - name: Upload the standalone executables
         uses: actions/upload-artifact@v4
@@ -53,11 +61,19 @@ jobs:
           path: target/compiled/bffi-*
           if-no-files-found: error
 
-      # On the release event the binaries are attached to THAT release
-      # directly (the release implies the v* tag). Manual dispatches
-      # keep artifacts-only.
-      - name: Attach the executables to the release
-        if: github.event_name == 'release'
+  attach:
+    needs: compile
+    if: inputs.attach-release == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bffi-compiled
+          path: target/compiled
+      - name: Attach executables to the validated release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" target/compiled/bffi-* --clobber
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" target/compiled/bffi-* --repo "$GITHUB_REPOSITORY" --clobber

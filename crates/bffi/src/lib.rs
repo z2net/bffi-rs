@@ -104,8 +104,8 @@ pub mod bffi_types;
 // dangling paths.
 #[cfg(feature = "async")]
 pub use crate::bffi_async::{
-    AsyncError, AsyncValue, Sleep, Timeout, TimeoutError, attach, cancel, pending_tasks, sleep,
-    spawn,
+    AsyncError, AsyncValue, Sleep, Timeout, TimeoutError, attach, cancel, discard, pending_tasks,
+    sleep, spawn,
 };
 #[cfg(feature = "build")]
 pub use crate::bffi_build::BuildError;

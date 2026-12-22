@@ -100,19 +100,20 @@ export async function bffi<T = unknown>(options: BffiOptions = {}): Promise<T> {
     );
   }
   const root = await locateRoot(options);
-  debugLog("project root:", root);
+
 
   const config = await loadConfigFile(root);
   applyDebug(options.debug ?? config.debug);
 
-  await buildCrate(config, { root, skip: options.skipBuild });
+  await buildCrate({ ...config, debug: options.debug ?? config.debug }, { root, skip: options.skipBuild });
 
+  debugLog("generate bindings");
   await bffiGenerate({ root, config });
 
   const libraryPath =
     options.libraryPath ?? config.libraryPath ?? localArtifactPath(config, root);
 
-  debugLog("dlopen:", libraryPath);
+  debugLog("load native ABI", process.platform, process.arch);
   // validateModule (in readLoaderJson) has checked the shape; the
   // generic call site is typed through the consumer's `T`.
   const rawModule = await readLoaderJson(root, config);
@@ -178,8 +179,14 @@ async function generateApiGen(config: BffiConfig, projectRoot: string): Promise<
   const inputName = config.files[0] ?? "bffi.api.json";
   const outName = config.generate?.outFile ?? "api.gen.ts";
 
-  const raw = JSON.parse(await Bun.file(`${dir}/${inputName}`).text());
-  const rendered = renderModule(raw, DEFAULT_RUNTIME);
+  const input = joinOut(dir, inputName);
+  let rendered: string;
+  try {
+    rendered = renderModule(await Bun.file(input).json(), DEFAULT_RUNTIME);
+  } catch (cause) {
+    const reason = cause instanceof SyntaxError ? "invalid JSON" : String(cause);
+    throw new Error(`codegen ${input}: ${reason}. Check crate.emitJsonBin or build.rs`, { cause });
+  }
 
   const outPath = `${dir}/${outName}`;
   const existing = await Bun.file(outPath).exists()

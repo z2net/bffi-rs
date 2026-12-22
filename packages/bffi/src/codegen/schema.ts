@@ -6,6 +6,8 @@
  */
 import {
   ABI_NAMES,
+  expectedOut,
+  type RetAbiName,
   OUT_NAMES,
   RET_ABI_NAMES,
   TS_NAMES,
@@ -60,7 +62,7 @@ function checkEnum(
   if (typeof value !== "string" || !allowed.has(value)) {
     issues.push({
       path,
-      message: `unknown name ${JSON.stringify(value)} (expected one of ${[...allowed].join(", ")})`,
+      message: `unknown name ${typeof value === "string" && /^[A-Za-z0-9_]+$/.test(value) && value.length <= 24 ? JSON.stringify(value) : typeof value} (expected one of ${[...allowed].join(", ")})`,
     });
   }
 }
@@ -132,6 +134,12 @@ function checkFunctionLike(
   checkStringArray(issues, `${path}.docs`, value.docs);
   checkParams(issues, `${path}.params`, value.params, named);
   checkRet(issues, `${path}.ret`, value.ret, named);
+  if (isRecord(value.ret) && typeof value.ret.abi === "string" && RET_ABI_NAMES.has(value.ret.abi)) {
+    const expected = expectedOut(value.ret.abi as RetAbiName);
+    if (value.out !== expected) {
+      issues.push({ path: `${path}.out`, message: `expected ${expected ?? "no slot"} for ${value.ret.abi}` });
+    }
+  }
   if (value.out !== undefined) {
     checkEnum(issues, `${path}.out`, value.out, OUT_NAMES_SET);
   }
@@ -328,8 +336,15 @@ export function validateModule(raw: unknown): ModuleJsonLike {
   if (raw.bffi !== 1) {
     issues.push({
       path: "$.bffi",
-      message: `unsupported schema version ${JSON.stringify(raw.bffi)} (expected 1)`,
+      message: `unsupported schema version ${typeof raw.bffi === "number" ? raw.bffi : typeof raw.bffi} (expected 1)`,
     });
+  }
+  if (raw.abiVersion !== undefined && (!Number.isSafeInteger(raw.abiVersion) || Number(raw.abiVersion) < 1)) {
+    issues.push({ path: "$.abiVersion", message: "expected a positive integer ABI version" });
+  }
+  if (raw.exportsHash !== undefined && (typeof raw.exportsHash !== "string" ||
+      !/^[0-9]{1,20}$/.test(raw.exportsHash) || BigInt(raw.exportsHash) > 0xffff_ffff_ffff_ffffn)) {
+    issues.push({ path: "$.exportsHash", message: "expected a decimal u64 string from emit-json" });
   }
   checkString(issues, "$.module", raw.module);
   const records = Array.isArray(raw.records) ? raw.records : [];

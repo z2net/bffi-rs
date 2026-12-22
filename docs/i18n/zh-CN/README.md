@@ -12,6 +12,10 @@
 
 </div>
 
+**实验性 0.x 开发者预览版。** Bun 最低版本表示兼容性目标。仅加载可信代码。参见[路线图](../../../ROADMAP.md)和 [CI/CD](../../CI-CD.md)。
+
+升级加载器后请重新生成绑定。两种工厂都检查 ABI，并根据描述符启用 task 和 stream。请使用 `using` 释放类实例、流和 API。释放 API 会请求取消任务。请在所属线程继续调用 pump，直到所有 Promise 完成。`bffi_stream_set_wake_v2` 支持关闭时撤销排队的唤醒。旧库使用轮询。CLI 通过嵌套 crate 的 Cargo.toml 构建，check 会检查生成文件是否过期。
+
 Bun 的绑定框架 - [Bun](https://bun.sh) 的 napi-rs 等价物,构建于 `bun:ffi` 与一层薄 C ABI 之上。用 Rust 编写,自底向上,由多个小而专一的 crate 组成。
 
 架构见 [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md),项目工程规则见 [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md)。
@@ -31,7 +35,7 @@ Bun 的绑定框架 - [Bun](https://bun.sh) 的 napi-rs 等价物,构建于 `bun
 
 ## 环境要求
 
-- [Bun](https://bun.sh) >= 1.4.2(运行时由 `@z2net/bffi` 与 `bffi` CLI 强制检查)
+- [Bun](https://bun.sh) >= 1.4.2(最低运行时版本; 开发、CI 和发布构建使用 **Bun 1.5.0**).
 - Rust 1.98.0(经 `rust-toolchain.toml` 锁定;rustup 会自动安装)
 - bash(commit-msg 钩子需要;macOS/Linux 预装,Windows 上为 Git Bash)
 
@@ -66,14 +70,16 @@ bun run ci           # 完整 CI 对齐:lint、typecheck、fmt、clippy、测试
 `@z2net/bffi` 流水线完成 - 校验、生成 `.bffi/api.gen.ts`、解析并
 `dlopen` 动态库。逐字节确定,可放心提交与 diff。
 
+此示例假定模块还导出了调用 `bffi::pump()` 的 pump 函数。
+
 ```ts
-import { bffi } from "@z2net/bffi";
+import { bffi, pumpUntil } from "@z2net/bffi";
 import type { Api } from "./.bffi/api.gen.ts";
 
-const api: Api = await bffi();       // one call: build -> json -> gen -> dlopen
+using api: Api = await bffi();       // one call: build -> json -> gen -> dlopen
 api.add(1, 2);                       // number, typed; errors throw JS Errors
-const counter = new api.counter(10); // classes: FinalizationRegistry + release()
-await api.compute(21);               // `#[bffi_async]` -> Promise
+using counter = new api.counter(10); // classes: FinalizationRegistry + release()
+await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_async]` -> Promise
 ```
 
 流水线、它的配置(`.bffi/bffi.json`)以及每一处细节都记录在
@@ -94,3 +100,7 @@ await api.compute(21);               // `#[bffi_async]` -> Promise
 ## 许可证
 
 [MIT](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
+
+## 诊断
+
+运行 `bffi check --json --diff` 可定位过期的绑定，无需加载本机库。在可信项目中，`bffi doctor` 还会检查 Bun 和 Cargo。参阅[诊断说明](../../../packages/bffi-cli/README.md#diagnostic-contract)。

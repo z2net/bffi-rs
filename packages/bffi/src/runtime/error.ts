@@ -34,6 +34,15 @@ const JS_ERROR_NAMES: Record<number, ErrorConstructor> = {
   3: RangeError,
 };
 
+/** Native error metadata. Older libraries and text-only rejections
+ * can omit fields. The Rust domain variant is exposed as Error.name. */
+export interface BffiNativeError extends Error {
+  code?: number;
+  payload?: unknown;
+  nativeStack?: string;
+  stage?: "async.attach" | "async.reject" | "stream.next";
+}
+
 /** A dlopen'ed symbol: opaque arguments, unknown return. */
 export type FfiSymbol = (...args: unknown[]) => unknown;
 export type FfiLib = Record<string, FfiSymbol>;
@@ -64,7 +73,7 @@ const decoder = new TextDecoder();
  * `e.nativeStack` (the captured Rust backtrace) — or `null` when no
  * error is stored.
  */
-export function makeTakeError(lib: FfiLib): (status?: number) => Error | null {
+export function makeTakeError(lib: FfiLib): (status?: number) => BffiNativeError | null {
   const takeLast = sym(lib, "bffi_error_take_last");
   const nameSym = sym(lib, "bffi_error_name");
   const messagePtr = sym(lib, "bffi_error_message_ptr");
@@ -82,67 +91,74 @@ export function makeTakeError(lib: FfiLib): (status?: number) => Error | null {
   const stackPtr = symOptional(lib, "bffi_error_stack_ptr");
   const stackLen = symOptional(lib, "bffi_error_stack_len");
   const free = sym(lib, "bffi_error_free");
-  return (status?: number): Error | null => {
+  return (status?: number): BffiNativeError | null => {
     const handle = takeLast();
     if (typeof handle !== "bigint" || handle === 0n) {
       return null;
     }
-    const jsName = Number(nameSym(handle));
-    const len = Number(messageLen(handle));
-    const messagePointer = messagePtr(handle);
-    let message = "";
-    if (typeof messagePointer === "number" && len > 0) {
-      // The pointer is valid until bffi_error_free and covers exactly
-      // `len` UTF-8 bytes (CALLING-CONVENTION.md §5).
-      message = decoder.decode(readPointer(messagePointer, len));
-    }
-    const causeLenBytes = Number(causeLen(handle));
-    const causePointer = causePtr(handle);
-    let cause: string | undefined;
-    if (typeof causePointer === "number" && causeLenBytes > 0) {
-      // Same lifetime contract as the message pair; null/0 means no
-      // cause.
-      cause = decoder.decode(readPointer(causePointer, causeLenBytes));
-    }
-    const Ctor = JS_ERROR_NAMES[jsName] ?? Error;
-    const error = cause === undefined ? new Ctor(message) : new Ctor(message, { cause });
+    try {
+      const jsName = Number(nameSym(handle));
+      const len = Number(messageLen(handle));
+      const messagePointer = messagePtr(handle);
+      let message = "";
+      if (typeof messagePointer === "number" && len > 0) {
+        // The pointer is valid until bffi_error_free and covers exactly
+        // `len` UTF-8 bytes (CALLING-CONVENTION.md §5).
+        message = decoder.decode(readPointer(messagePointer, len));
+      }
+      const causeLenBytes = Number(causeLen(handle));
+      const causePointer = causePtr(handle);
+      let cause: string | undefined;
+      if (typeof causePointer === "number" && causeLenBytes > 0) {
+        // Same lifetime contract as the message pair; null/0 means no
+        // cause.
+        cause = decoder.decode(readPointer(causePointer, causeLenBytes));
+      }
+      const Ctor = JS_ERROR_NAMES[jsName] ?? Error;
+      const error: BffiNativeError = cause === undefined ? new Ctor(message) : new Ctor(message, { cause });
 
-    // B3 rich fields (all optional, best-effort): every accessor
-    // group is guarded by its own symbol presence.
-    if (userCode && variantPtr && variantLen && payloadPtr && payloadLen && stackPtr && stackLen) {
-      const richCode = Number(userCode(handle));
-      if (richCode !== 0) {
-        (error as Error & { code: number }).code = status ?? richCode;
-      } else if (status !== undefined && status !== 0) {
-        (error as Error & { code: number }).code = status;
+      if (status) error.code = status;
+
+      // B3 rich fields (all optional, best-effort): every accessor
+      // group is guarded by its own symbol presence.
+      if (!error.code && userCode) {
+        const richCode = Number(userCode(handle));
+        if (richCode !== 0) error.code = richCode;
       }
-      const vLen = Number(variantLen(handle));
-      const vPointer = variantPtr(handle) as unknown as number;
-      if (vLen > 0) {
-        error.name = decoder.decode(readPointer(vPointer, vLen));
+      if (variantPtr && variantLen) {
+        const vLen = Number(variantLen(handle));
+        const vPointer = variantPtr(handle) as unknown as number;
+        if (vLen > 0) {
+          error.name = decoder.decode(readPointer(vPointer, vLen));
+        }
       }
-      const pLen = Number(payloadLen(handle));
-      const pPointer = payloadPtr(handle) as unknown as number;
-      if (pLen > 0) {
-        const decoded = decodeValue(new Uint8Array(toArrayBuffer(pPointer, 0, pLen)));
-        // A TAG_RECORD payload decodes as {fields: [...]} - unwrap it
-        // to the positional array so e.payload matches the Rust-side
-        // variant fields directly.
-        (error as Error & { payload: unknown }).payload =
-          decoded !== null && typeof decoded === "object" && "fields" in decoded
-            ? (decoded as { fields: unknown[] }).fields
-            : decoded;
+      if (payloadPtr && payloadLen) {
+        const pLen = Number(payloadLen(handle));
+        const pPointer = payloadPtr(handle) as unknown as number;
+        if (pLen > 0) {
+          const decoded = decodeValue(new Uint8Array(toArrayBuffer(pPointer, 0, pLen)));
+          // A TAG_RECORD payload decodes as {fields: [...]} - unwrap it
+          // to the positional array so e.payload matches the Rust-side
+          // variant fields directly.
+          error.payload =
+            decoded !== null && typeof decoded === "object" && "fields" in decoded
+              ? (decoded as { fields: unknown[] }).fields
+              : decoded;
+        }
       }
-      const sLen = Number(stackLen(handle));
-      const sPointer = stackPtr(handle) as unknown as number;
-      if (sLen > 0) {
-        (error as Error & { nativeStack: string }).nativeStack = decoder.decode(
-          readPointer(sPointer, sLen),
-        );
+      if (stackPtr && stackLen) {
+        const sLen = Number(stackLen(handle));
+        const sPointer = stackPtr(handle) as unknown as number;
+        if (sLen > 0 && sPointer) {
+          error.nativeStack = decoder.decode(
+            readPointer(sPointer, sLen),
+          );
+        }
       }
+      return error;
+    } finally {
+      free(handle);
     }
-    free(handle);
-    return error;
   };
 }
 

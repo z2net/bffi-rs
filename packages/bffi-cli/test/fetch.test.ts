@@ -115,6 +115,14 @@ describe("bffi fetch", () => {
     expect(fetchMock.mock.calls.length).toBe(0);
   });
 
+  test("invalid sidecar is diagnosed without echoing its content", async () => {
+    serve(new Response(BODY), new Response("private-fixture-value"));
+    const { code, err } = await run(baseArgs(`${ROOT}/dl-invalid`));
+    expect(code).toBe(2);
+    expect(err).toContain("64 hexadecimal");
+    expect(err).not.toContain("private-fixture-value");
+  });
+
   test("refuses to install when neither --sha256 nor a sidecar exists", async () => {
     serve(
       new Response(BODY, { status: 200 }),

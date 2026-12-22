@@ -11,7 +11,7 @@
  * Output: target/compiled/bffi-<triple>[.exe] (gitignored). Requires
  * Bun >= 1.4.2: bytecode cross-compilation needs 1.4.1+ and the repo
  * floor is 1.4.2 - older local runtimes skip with a message, CI
- * (release-compiled, bun 1.4.2) is the real gate.
+ * (release-compiled, Bun 1.5.0) is the real gate.
  */
 
 interface CompiledTarget {
@@ -91,7 +91,7 @@ async function main(): Promise<number> {
   }
 
   if (!bunMeetsFloor(Bun.version)) {
-    out(`SKIP compile:cli: bun ${Bun.version} is below 1.4.2 - bytecode cross-compilation needs 1.4.1+ and the repo floor is 1.4.2. Nothing was built; CI (release-compiled, bun 1.4.2) is the real gate.`);
+    out(`SKIP compile:cli: bun ${Bun.version} is below 1.4.2 - bytecode cross-compilation needs 1.4.1+ and the repo floor is 1.4.2. Nothing was built; CI (release-compiled, Bun 1.5.0) is the real gate.`);
     return 0;
   }
 

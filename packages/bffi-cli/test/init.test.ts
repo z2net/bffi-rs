@@ -26,9 +26,7 @@ describe("bffi init", () => {
     ]);
     expect(code).toBe(0);
 
-    const config = JSON.parse(
-      await Bun.file(`${ROOT}/.bffi/bffi.json`).text(),
-    );
+    const config = JSON.parse(await Bun.file(`${ROOT}/.bffi/bffi.json`).text());
     expect(config.bffi).toBe(1);
     expect(config.module).toBe("demo");
     expect(config.crate).toEqual({

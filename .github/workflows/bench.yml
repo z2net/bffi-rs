@@ -34,6 +34,14 @@ jobs:
       - name: Run the boundary benchmark
         run: bun scripts/bench/bench.ts
 
+      - name: Profile native operations on the host
+        run: |
+          cargo build --locked --release --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile
+          target/profile/release/profile-fixture > target/profile/module.json
+          bun build --compile --aot scripts/profiling/worker.ts --outfile target/profile/worker-aot
+          BFFI_PROFILE_E2E=1 BFFI_PROFILE_AOT=1 bun test scripts/profiling
+          bun run profile
+
       - name: Runner environment
         run: |
           echo "cpu: $(grep 'model name' /proc/cpuinfo | head -1 | cut -d: -f2 | xargs)"

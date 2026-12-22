@@ -21,7 +21,17 @@
 import { JSCallback, ptr } from "bun:ffi";
 import { ErrorCode, type FfiLib, makeTakeError, sym } from "#bffi/runtime/error.ts";
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
-import { decodeValue, encodeValue, TAG_BOOL, TAG_F64, TAG_I32, TAG_I64, TAG_STR, TAG_U64, type WireValue } from "#bffi/runtime/wire.ts";
+import {
+  decodeValue,
+  encodeValue,
+  TAG_BOOL,
+  TAG_F64,
+  TAG_I32,
+  TAG_I64,
+  TAG_STR,
+  TAG_U64,
+  type WireValue,
+} from "#bffi/runtime/wire.ts";
 import { registerDisposer } from "#bffi/runtime/dispose.ts";
 
 /**
@@ -195,11 +205,7 @@ export function bindJsCallback(
  * the JS value. Signature mismatches and dead handles throw the
  * drained native error.
  */
-export function invokeCallback(
-  lib: FfiLib,
-  handle: bigint,
-  ...args: readonly WireValue[]
-): WireValue {
+export function invokeCallback(lib: FfiLib, handle: bigint, ...args: readonly WireValue[]): WireValue {
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib);
   const bytes: number[] = [];

@@ -3,6 +3,7 @@ export const USAGE = `bffi - CLI for bffi-rs native modules (Bun-only)
 
 Usage:
   bffi init     [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]
+  bffi inspect  <manifest.json> [--compare <other.json>] [--library <trusted-cdylib>] [--json]
   bffi build    [--config <p>] [--skip-build] [--debug]
   bffi check    [--config <p>] [--root <d>] [--json] [--diff]
   bffi codegen  <input.json> -o <out.ts> [--runtime <module>]
@@ -12,6 +13,7 @@ Usage:
 
 Commands:
   init     scaffold .bffi/bffi.json + a minimal Rust crate
+  inspect  inspect trusted local metadata, optionally load a trusted library
   build    full pipeline: cargo build -> loader JSON -> api.gen -> dlopen check
   check    validate the project: config, loader JSON, generated file, artifact
   codegen  render a typed TS module from a loader JSON

@@ -56,7 +56,12 @@ export function checkBunRuntime(): CheckResult {
  * caps the spawn with a timeout. */
 export function checkCargo(rust: string): CheckResult {
   if (Bun.which(rust) === null) {
-    return result("cargo", `cargo (${rust})`, false, "not found in PATH. Install Rust or set rust in .bffi/bffi.json");
+    return result(
+      "cargo",
+      `cargo (${rust})`,
+      false,
+      "not found in PATH. Install Rust or set rust in .bffi/bffi.json",
+    );
   }
   try {
     const proc = Bun.spawnSync([rust, "--version"], {
@@ -66,7 +71,14 @@ export function checkCargo(rust: string): CheckResult {
     });
     const out = proc.stdout.toString().match(/^cargo [0-9.]+/)?.[0] ?? "version probe completed";
     if (proc.exitCode === null || proc.signalCode) {
-      return result("cargo", `cargo (${rust})`, false, proc.signalCode ? `terminated by ${proc.signalCode}. Check cargo --version` : "spawn timed out after 15s");
+      return result(
+        "cargo",
+        `cargo (${rust})`,
+        false,
+        proc.signalCode
+          ? `terminated by ${proc.signalCode}. Check cargo --version`
+          : "spawn timed out after 15s",
+      );
     }
     return proc.exitCode === 0
       ? result("cargo", `cargo (${rust})`, true, out)
@@ -78,33 +90,34 @@ export function checkCargo(rust: string): CheckResult {
 
 /** The config at `<root>/.bffi/bffi.json` loads and validates.
  * Returns the config on success for follow-up checks. */
-export async function checkConfig(
-  root: string,
-): Promise<CheckResult & { config?: BffiConfig }> {
+export async function checkConfig(root: string): Promise<CheckResult & { config?: BffiConfig }> {
   try {
     const config = await loadConfigFile(root);
     return {
-      ...result(
-        "config", "config (.bffi/bffi.json)",
-        true,
-        `module "${config.module}", v${config.version}`,
-      ),
+      ...result("config", "config (.bffi/bffi.json)", true, `module "${config.module}", v${config.version}`),
       config,
     };
   } catch (error) {
-    return result("config", "config (.bffi/bffi.json)", false, `${root}/.bffi/bffi.json - ${describeError(error)}. Fix config or run bffi init in a new project`);
+    return result(
+      "config",
+      "config (.bffi/bffi.json)",
+      false,
+      `${root}/.bffi/bffi.json - ${describeError(error)}. Fix config or run bffi init in a new project`,
+    );
   }
 }
 
 /** The loader JSON working file exists and passes schema validation. */
-export async function checkLoaderJson(
-  root: string,
-  config: BffiConfig,
-): Promise<CheckResult> {
+export async function checkLoaderJson(root: string, config: BffiConfig): Promise<CheckResult> {
   const path = joinOut(root, ".bffi", config.files[0] ?? "bffi.api.json");
   const file = Bun.file(path);
   if (!(await file.exists())) {
-    return result("manifest", "loader JSON", false, `missing: ${path}. Run bffi build and check crate.emitJsonBin`);
+    return result(
+      "manifest",
+      "loader JSON",
+      false,
+      `missing: ${path}. Run bffi build and check crate.emitJsonBin`,
+    );
   }
   try {
     const module = validateModule(await file.json()) as unknown as ModuleJson;
@@ -114,16 +127,17 @@ export async function checkLoaderJson(
     buildDeclarations(module, resolveFeatures(module, config.features));
     return result("manifest", "loader JSON", true, `module "${module.module}"`);
   } catch (error) {
-    return result("manifest", "loader JSON", false, `${path} - ${describeError(error)}. Fix descriptors and run bffi build`);
+    return result(
+      "manifest",
+      "loader JSON",
+      false,
+      `${path} - ${describeError(error)}. Fix descriptors and run bffi build`,
+    );
   }
 }
 
 /** The generated api.gen.ts matches the manifest (when generation is enabled). */
-export async function checkGenerated(
-  root: string,
-  config: BffiConfig,
-  diff = false,
-): Promise<CheckResult> {
+export async function checkGenerated(root: string, config: BffiConfig, diff = false): Promise<CheckResult> {
   if (config.generate.apiGen === false) {
     return result("generated", "api.gen.ts", true, "generation disabled in config");
   }
@@ -138,17 +152,24 @@ export async function checkGenerated(
     const actual = (await file.text()).replaceAll("\r\n", "\n");
     const matches = actual === rendered;
     const extra = !matches && diff ? `. ${driftSummary(actual, rendered)}` : "";
-    return result("generated", "api.gen.ts", matches, matches ? path : `stale: ${path} (run bffi build)${extra}`);
+    return result(
+      "generated",
+      "api.gen.ts",
+      matches,
+      matches ? path : `stale: ${path} (run bffi build)${extra}`,
+    );
   } catch (error) {
-    return result("generated", "api.gen.ts", false, `${path}: ${describeError(error)}. Check permissions and run bffi build`);
+    return result(
+      "generated",
+      "api.gen.ts",
+      false,
+      `${path}: ${describeError(error)}. Check permissions and run bffi build`,
+    );
   }
 }
 
 /** The native artifact exists at the resolved local path. */
-export async function checkArtifact(
-  root: string,
-  config: BffiConfig,
-): Promise<CheckResult> {
+export async function checkArtifact(root: string, config: BffiConfig): Promise<CheckResult> {
   if (config.libraryPath !== null) {
     return (await Bun.file(config.libraryPath).exists())
       ? result("artifact", "artifact", true, config.libraryPath)
@@ -157,11 +178,7 @@ export async function checkArtifact(
   const path = localArtifactPath(config, root);
   return (await Bun.file(path).exists())
     ? result("artifact", "artifact", true, path)
-    : result(
-        "artifact", "artifact",
-        false,
-        `missing: ${path} (run bffi build for ${config.crate.name})`,
-      );
+    : result("artifact", "artifact", false, `missing: ${path} (run bffi build for ${config.crate.name})`);
 }
 
 /** Only compare generated output against a valid manifest. */

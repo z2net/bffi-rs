@@ -1,5 +1,11 @@
 # AGENTS.md - Rules for AI agents and contributors
 
+bffi designates Bun 1.5.x as its LTS line for active development.
+Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
+from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
+legacy implementation or dependencies. These labels describe bffi policy
+and imply no upstream LTS designation or guarantee for untested versions.
+
 [English](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/AGENTS.md) | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/AGENTS.md)
 
 This file defines how humans and AI agents must work on **bffi-rs**.
@@ -133,15 +139,16 @@ bun install
 ### Common commands
 
 ```bash
-bun run lint          # oxlint
-bun run typecheck     # tsc
+bun run lint          # bun lint --no-script
+bun run typecheck     # bun check --no-script
 bun run build         # builds the reference cdylib (release)
-bun run test:js       # runs the package unit tests (bun test packages)
+bun run test:js       # runs the package unit tests (bun test packages scripts/profiling)
 bun run ci            # full CI parity: lint, typecheck, fmt, clippy, tests, JS tests
 cargo check
-cargo test
-cargo fmt
-cargo clippy
+bun run test
+bun run fmt
+bun run fmt:check
+bun run clippy
 ```
 
 ### Commit style
@@ -244,3 +251,12 @@ When unsure about architecture, prefer asking (or opening a draft PR) instead of
 | TS API codegen | `bun bffi codegen <json> -o <ts>`: deterministic renderer; embeds the schema literal; `ApiOf<>` derives exact types over `packages/bffi` |
 | Platform distribution | napi-rs-style platform npm packages (optionalDependencies exact pins, `bffi pack`, resolvePlatformBinary) |
 | Reference native module | `crates/bffi-native` -> `@z2net/bffi-native` platform package family |
+
+## Bun tooling
+
+Use `bun run lint`, `bun run typecheck`, `bun run fmt:check`, `bun run clippy`
+and `bun run test`. The built-ins use `--no-script` to avoid package script
+shadowing. Keep .oxlintrc.json for the import, TypeScript and test rules
+read by Bun. Format authored TypeScript with `bun run fmt:js`. Regenerate
+`*.gen.ts` and declaration snapshots from their sources. Reserve measurements
+for explicit profiling runs. Inspect a native binary only with explicit trust.

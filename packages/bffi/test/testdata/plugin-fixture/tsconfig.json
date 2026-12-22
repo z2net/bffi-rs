@@ -1,0 +1,7 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "paths": { "bffi:local": ["./target/bffi-plugin/api.d.ts"] }
+  },
+  "include": ["main.ts", "second.ts"]
+}

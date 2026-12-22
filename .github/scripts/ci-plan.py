@@ -11,7 +11,7 @@ import os
 import subprocess
 from pathlib import PurePosixPath
 
-FULL = {"rust": True, "js": True, "native": True, "supply": True}
+FULL = {"rust": True, "js": True, "native": True, "supply": True, "profile": True}
 EMPTY = {k: False for k in FULL}
 
 
@@ -31,6 +31,18 @@ def classify(paths):
             continue
         if p.suffix.lower() == ".md" and ("/" not in path or path.startswith(("crates/", "packages/", "scripts/"))):
             continue
+        if path.startswith("scripts/profiling/"):
+            if not (path.startswith("scripts/profiling/fixture/") or p.suffix == ".ts"):
+                return FULL.copy()
+            # One short host run in JS, independent of the native OS matrix.
+            result["js"] = result["profile"] = True
+            continue
+        if path.startswith("packages/bffi/src/inspect/") or path in {
+            "packages/bffi-cli/src/commands/inspect.ts", "packages/bffi/test/inspect.test.ts",
+            "packages/bffi-cli/test/inspect.test.ts",
+        }:
+            result["js"] = True
+            continue
         if path == "scripts/check-library.ts":
             result["js"] = True
             continue
@@ -43,7 +55,7 @@ def classify(paths):
             # Runtime and macros feed the exported ABI/descriptors.
             # Test/bench-only changes need Rust checks, not JS consumers.
             if len(p.parts) < 3 or p.parts[2] not in {"tests", "benches"}:
-                result["native"] = result["js"] = True
+                result["native"] = result["js"] = result["profile"] = True
             continue
         if path.startswith("packages/"):
             if len(p.parts) < 3 or p.parts[1] not in {"bffi", "bffi-cli", "native"} or p.parts[2] not in {"src", "test", "bin", "package.json"}:
@@ -51,6 +63,9 @@ def classify(paths):
             result["js"] = True
             if p.name == "package.json":
                 return FULL.copy()
+            if path.startswith(("packages/bffi/src/loader/", "packages/bffi/src/runtime/",
+                                "packages/bffi/src/codegen/")) or path == "packages/bffi/src/index.ts":
+                result["profile"] = True
             # Loader/codegen/runtime and native wrapper all consume the ABI.
             # Any direct native E2E test edit must execute the real test.
             if path.startswith("packages/native/") or (

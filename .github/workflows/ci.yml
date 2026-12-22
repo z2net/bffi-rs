@@ -30,6 +30,7 @@ jobs:
       rust: ${{ steps.paths.outputs.rust }}
       js: ${{ steps.paths.outputs.js }}
       native: ${{ steps.paths.outputs.native }}
+      profile: ${{ steps.paths.outputs.profile }}
       supply: ${{ steps.paths.outputs.supply }}
       rust-os: ${{ steps.paths.outputs.rust-os }}
       native-os: ${{ steps.paths.outputs.native-os }}
@@ -66,20 +67,24 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
       - name: cargo fmt
-        run: cargo fmt --check
+        run: bun run fmt:rust:check
 
       - name: cargo clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: bun run clippy
 
       - name: cargo test (debug)
-        run: cargo test --locked --workspace
+        run: bun run test:rust
 
       # release configuration on one OS keeps the matrix cheap while still
       # covering the optimized build of the lock-free and SIMD code
       - name: cargo test (release)
         if: matrix.os == 'ubuntu-latest'
-        run: cargo test --locked --workspace --release
+        run: bun run test:rust --release
 
       # the tokio opt-in feature of the async module: keep the gated code
       # compiling and tested (one OS keeps the matrix cheap)
@@ -128,17 +133,35 @@ jobs:
       - name: bun install
         run: bun install --frozen-lockfile
 
-      - name: oxlint
+      - name: Bun lint
         run: bun run lint
 
-      - name: tsc
+      - name: Bun format
+        run: bun run fmt:js:check
+
+      - name: Bun type check
         run: bun run typecheck
 
       - name: Check Bun declaration outputs and shared runtime state
         run: bun run check:library
 
-      - name: bun unit tests (packages)
-        run: bun test packages
+      - uses: dtolnay/rust-toolchain@1.98.0
+        if: needs.plan.outputs.profile == 'true'
+        with:
+          components: rustfmt, clippy
+
+      - name: Prepare the bounded Linux profile smoke
+        if: needs.plan.outputs.profile == 'true'
+        run: |
+          cargo fmt --manifest-path scripts/profiling/fixture/Cargo.toml --check
+          cargo clippy --locked --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile --all-targets -- -D warnings
+          cargo build --locked --release --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile
+          target/profile/release/profile-fixture > target/profile/module.json
+
+      - name: Bun unit tests and selected profile smoke
+        env:
+          BFFI_PROFILE_E2E: ${{ needs.plan.outputs.profile == 'true' && '1' || '0' }}
+        run: bun run test:js
 
   native-e2e:
     needs: plan
@@ -202,8 +225,45 @@ jobs:
       - name: E2E CLI init, build, import and check
         run: bun test packages/bffi-cli/test/scaffold-e2e.test.ts
 
+      - name: Verify the mixed fixture with the inspector
+        run: bun test packages/bffi-cli/test/inspect.test.ts -t "trusted mixed"
+
+      - name: Relocate single and mixed plugin consumers
+        env:
+          BFFI_COMPAT_OUTPUT: ${{ runner.temp }}/bffi-consumer
+        run: bun test packages/bffi/test/e2e-plugin.test.ts packages/bffi/test/e2e-plugin-registry.test.ts -t "bundle a trusted|two same-name cdylibs"
+
+      - name: Best-effort Bun 1.4 compatibility (Linux x64)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        env:
+          COMPAT_DIR: ${{ runner.temp }}/bffi-compat
+          CONSUMER: ${{ runner.temp }}/bffi-consumer/main.js
+          PR: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        run: |
+          versions=(1.4.2)
+          if [[ "$PR" != true ]]; then versions+=(1.4.3 1.4.4 1.4.5); fi
+          failed=0
+          for version in "${versions[@]}"; do
+            dir="$COMPAT_DIR/$version"
+            mkdir -p "$dir"
+            printf '{"private":true,"dependencies":{"@oven/bun-linux-x64":"%s"}}' "$version" > "$dir/package.json"
+            runtime="$dir/node_modules/@oven/bun-linux-x64/bin/bun"
+            if ! (cd "$dir" && bun install --ignore-scripts) ||
+               ! test "$("$runtime" --version)" = "$version" ||
+               ! "$runtime" test packages/bffi/test/inspect.test.ts packages/bffi-cli/test/inspect.test.ts ||
+               ! "$runtime" test packages/bffi/test/e2e-async.test.ts ||
+               ! "$runtime" test packages/bffi/test/e2e-string-return.test.ts ||
+               ! test "$("$runtime" "$CONSUMER")" = "42 true"; then
+              echo "::warning::Best-effort compatibility failed on Bun $version"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
       - name: Smoke-test generated and generic loaders
-        run: bun scripts/bench/bench.ts
+        run: bun scripts/bench/bench.ts --smoke
 
   # supply-chain policy: license/ban/source checks are strict, the
   # RUSTSEC advisory scan is informational until 1.0 (known advisories

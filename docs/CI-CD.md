@@ -21,6 +21,8 @@ BFFI_E2E=1 bun test packages/bffi/test/e2e-string-return.test.ts
 BFFI_E2E=1 bun test packages/bffi/test/e2e-workers.test.ts
 BFFI_E2E=1 bun test packages/bffi/test/e2e-async.test.ts
 BFFI_E2E=1 bun test packages/bffi-cli/test/scaffold-e2e.test.ts
+BFFI_E2E=1 bun test packages/bffi/test/inspect.test.ts packages/bffi-cli/test/inspect.test.ts
+BFFI_E2E=1 bun test packages/bffi/test/e2e-plugin*.test.ts
 python3 .github/scripts/test-ci-plan.py
 python3 .github/scripts/check-release.py
 ```
@@ -34,10 +36,12 @@ runs a path-filtered workflow that would leave a required check absent.
 | Changes | Validation |
 | --- | --- |
 | Documentation only | Planner, stable gate |
-| CLI / JS mock tests | JS lint, typecheck, unit tests |
+| CLI / JS mock tests, inspector API and CLI | Bun lint, format check, typecheck, unit tests |
+| Profiler code or fixture | JS plus one bounded Linux JIT smoke in the JS job |
+| Plugin registry, aliases and plugin fixtures | JS plus single and multi-crate E2E in the native plan |
 | Rust tests only | Rust lint/tests and feature checks on Linux |
 | Rust source / macros / native ABI | Rust, JS, native E2E on Linux and Windows |
-| JS loader/runtime or native fixture / CLI build path | JS + native E2E on Linux and Windows |
+| JS loader, generator, native fixture or CLI build path | JS + native E2E on Linux and Windows |
 | Dependency/config/workflow or unknown paths | Full checks, including dependency policy |
 | Code push to main/dev/main; release | Full Linux, Windows, macOS matrix |
 
@@ -72,8 +76,46 @@ available without publication. No workflow should publish from a PR.
 
 ## Declaration smoke check
 
-The JS job runs `bun run check:library` on Bun 1.5.0. It checks the five
+The JS job runs `bun run check:library` on Bun 1.5.0. It checks the six
 public entries, declarations, AOT sources and a shared disposal registry
 in a temporary build. Changing `scripts/check-library.ts` alone selects JS.
 This step needs no Rust build and has no publication side effects.
 `bun run check:aot` is a local CLI compatibility probe.
+
+## Runtime policy
+
+bffi designates Bun 1.5.x as its LTS line for active development.
+Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
+from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
+legacy implementation or dependencies. These labels describe bffi policy
+and imply no upstream LTS designation or guarantee for untested versions.
+
+| Tested on Linux x64 | Role | Local evidence |
+| --- | --- | --- |
+| 1.5.0 | LTS, required | Developer checks, fixtures, CLI, plugin, JIT and AOT profiling |
+| 1.4.2 | BE | JS tests, mixed native, callbacks, inspector, plugin, JIT profile and scaffold |
+| 1.4.3, 1.4.4, 1.4.5 | BE | Mixed native, callbacks, inspector, plugin and JIT profile |
+
+The minimum remains 1.4.2. Native PRs add an advisory Linux x64 smoke
+on 1.4.2. Mainline and release checks include all four listed 1.4 builds.
+They reuse the same native outputs and relocated JS bundle, without an
+OS-by-version matrix. The required 1.5.0 build and tests run independently
+of legacy results. Legacy failures produce warnings. The trusted inspector
+test runs only in the native plan against the same mixed fixture. Plugin
+E2E runs on selected native hosts. Linux checks standalone sidecars.
+Windows and macOS are planned checks, pending actual execution.
+
+Changes to the shared runtime, generator and Rust producers also select
+the profile smoke. The planner sets `profile` only with `js`. The existing
+CI gate checks the JS job, including the selected profile steps. The short
+test checks counters and output integrity with five operations per batch.
+There are no performance thresholds. The manual bench workflow runs the
+full measurements and paired JIT/AOT test.
+
+Use `bun run fmt` for authored JS/TS and rustfmt, `bun run fmt:check` for
+verification, and `bun run test` for Rust plus JS. `test:rust` and `test:js`
+keep CI jobs separate. Bun lint reads .oxlintrc.json directly. The pinned
+tools use `--no-script` to avoid recursion. Generated types and committed
+declaration snapshots are checked through their generators. The optional
+`bun lint --no-script --type-aware` rules extend the historical baseline
+and are outside the required lint gate.

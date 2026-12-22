@@ -36,18 +36,12 @@ describe("wire codec", () => {
     // Vectors mirror bffi-async/src/value.rs tests (little-endian).
     expect(decodeValue(new Uint8Array([TAG_UNIT]))).toBeUndefined();
     expect(decodeValue(new Uint8Array([TAG_I32, 0xfe, 0xff, 0xff, 0xff]))).toBe(-2);
-    expect(
-      decodeValue(new Uint8Array([TAG_I64, 1, 0, 0, 0, 0, 0, 0, 0])),
-    ).toBe(1n);
-    expect(
-      decodeValue(new Uint8Array([TAG_F64, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f])),
-    ).toBe(1.5);
+    expect(decodeValue(new Uint8Array([TAG_I64, 1, 0, 0, 0, 0, 0, 0, 0]))).toBe(1n);
+    expect(decodeValue(new Uint8Array([TAG_F64, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f]))).toBe(1.5);
     expect(decodeValue(new Uint8Array([TAG_BOOL, 1]))).toBe(true);
     expect(decodeValue(new Uint8Array([TAG_BOOL, 0]))).toBe(false);
     expect(decodeValue(new Uint8Array([TAG_STR, 3, 0, 0, 0, 0x68, 0x65, 0x79]))).toBe("hey");
-    expect(decodeValue(new Uint8Array([TAG_BYTES, 2, 0, 0, 0, 9, 8]))).toEqual(
-      new Uint8Array([9, 8]),
-    );
+    expect(decodeValue(new Uint8Array([TAG_BYTES, 2, 0, 0, 0, 9, 8]))).toEqual(new Uint8Array([9, 8]));
   });
 
   test("encode/decode round-trips every value kind", () => {
@@ -265,10 +259,7 @@ describe("buildDeclarations", () => {
     expect(() => buildDeclarations({ ...FIXTURE, bffi: 2 })).toThrow(/unsupported bffi loader schema/);
     const dupe = {
       ...FIXTURE,
-      functions: [
-        ...FIXTURE.functions,
-        { ...FIXTURE.functions[0], name: "again", export: "bffi_add" },
-      ],
+      functions: [...FIXTURE.functions, { ...FIXTURE.functions[0], name: "again", export: "bffi_add" }],
     } satisfies ModuleJson;
     expect(() => buildDeclarations(dupe)).toThrow(/duplicate export symbol/);
   });
@@ -529,17 +520,15 @@ describe("createApiFromLib ABI handshake", () => {
 
   test("an exports hash mismatch throws (stale manifest vs binary)", () => {
     const lib = { ...mockLib(), bffi_module_exports_hash: () => 999n };
-    expect(() =>
-      createApiFromLib({ ...FIXTURE, exportsHash: HASH }, asLib(lib)),
-    ).toThrow(
+    expect(() => createApiFromLib({ ...FIXTURE, exportsHash: HASH }, asLib(lib))).toThrow(
       `exports hash mismatch: matrix manifest ${HASH}, binary 999. Run bffi build`,
     );
   });
 
   test("exportsHash with a missing binary symbol throws", () => {
-    expect(() =>
-      createApiFromLib({ ...FIXTURE, exportsHash: HASH }, asLib(mockLib())),
-    ).toThrow("binary predates the ABI handshake exports - rebuild with the current bffi version");
+    expect(() => createApiFromLib({ ...FIXTURE, exportsHash: HASH }, asLib(mockLib()))).toThrow(
+      "binary predates the ABI handshake exports - rebuild with the current bffi version",
+    );
   });
 
   test("a matching exports hash passes the handshake", () => {

@@ -26,7 +26,9 @@ export async function codegen(argv: string[]): Promise<number> {
   try {
     raw = JSON.parse(await Bun.file(input).text());
   } catch (error) {
-    writeErr(`${input}: cannot read or parse JSON: ${describeError(error)}. Check the input path and JSON syntax`);
+    writeErr(
+      `${input}: cannot read or parse JSON: ${describeError(error)}. Check the input path and JSON syntax`,
+    );
     return EXIT.fail;
   }
 

@@ -14,7 +14,10 @@ describe("transient handle lifetime", () => {
     const lib = {
       bffi_buffer_length: () => size,
       bffi_buffer: () => ptr(bytes),
-      bffi_types_free: (h: bigint) => { freed.push(h); return 0; },
+      bffi_types_free: (h: bigint) => {
+        freed.push(h);
+        return 0;
+      },
     } as unknown as FfiLib;
     const read = makeReadBuffer(lib);
     expect(read(0n)).toEqual(new Uint8Array());
@@ -43,7 +46,10 @@ describe("transient handle lifetime", () => {
       bffi_error_payload_len: () => malformed.length,
       bffi_error_stack_ptr: nil,
       bffi_error_stack_len: zero,
-      bffi_error_free: (h: bigint) => { freed.push(h); return 0; },
+      bffi_error_free: (h: bigint) => {
+        freed.push(h);
+        return 0;
+      },
     } as unknown as FfiLib;
     expect(() => makeTakeError(lib)()).toThrow(/unknown wire value tag/);
     expect(freed).toEqual([42n]);

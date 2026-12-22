@@ -1,5 +1,11 @@
 # Contributing to bffi-rs
 
+bffi designates Bun 1.5.x as its LTS line for active development.
+Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
+from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
+legacy implementation or dependencies. These labels describe bffi policy
+and imply no upstream LTS designation or guarantee for untested versions.
+
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/CONTRIBUTING.md) | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/CONTRIBUTING.md)
 
 Thank you for your interest in contributing.
@@ -41,15 +47,16 @@ Read [CI & releases](CI-CD.md) for change-aware checks, the stable required gate
 ### Useful commands
 
 ```bash
-bun run lint          # oxlint
+bun run lint          # bun lint --no-script
 bun run typecheck     # TypeScript check
 bun run build         # builds the reference cdylib (release)
-bun run test:js       # runs the package unit tests (bun test packages)
+bun run test:js       # runs the package unit tests (bun test packages scripts/profiling)
 bun run ci            # full CI parity: lint, typecheck, fmt, clippy, tests, JS tests
-cargo fmt
-cargo clippy
+bun run fmt
+bun run fmt:check
+bun run clippy
 cargo check
-cargo test
+bun run test
 ```
 
 ---

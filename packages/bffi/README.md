@@ -471,3 +471,28 @@ Async rejection carries text only in this ABI. Synchronous rich error fields
 are read independently when their accessors exist. The JS metadata adds
 no required C symbols. Payloads can contain bigint and application data.
 Avoid logging them wholesale.
+
+## Local tooling
+
+`await inspect("manifest.json", { compare: "other.json" })` from
+`@z2net/bffi` reads metadata without loading a binary. Optional `library`
+explicitly executes a trusted cdylib against the first schema. The v1
+manifest contains ABI and TypeScript metadata. Rust signatures are absent.
+Read `comparison?.structuredChanges` for classified differences. See the
+[inspector contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/ABI-INSPECTOR.md).
+
+Import `bffiPlugin` from `@z2net/bffi/plugin` for Bun.build. Install
+`@types/bun@1.5.0` as a dev dependency for Bun 1.5 registry declarations. Register
+aliases in `modules` with an absolute project `root`, `trust: "explicit"`
+and a `crateDir`, `package`, `binary` and `emitter` per entry. Import
+`open` from the chosen alias. For the original single-crate form specify
+`trust: "explicit"`, absolute `crateDir`, Cargo `name`, `binary` and
+`emitJsonBin`. Import `open` from `bffi:local` in the entry point and
+ship the generated library beside the bundle. Cargo may execute build
+scripts. See the [guide](https://github.com/z2net/bffi-rs/blob/dev/main/docs/BUN-PLUGIN.md).
+
+bffi designates Bun 1.5.x as its LTS line for active development.
+Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
+from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
+legacy implementation or dependencies. These labels describe bffi policy
+and imply no upstream LTS designation or guarantee for untested versions.

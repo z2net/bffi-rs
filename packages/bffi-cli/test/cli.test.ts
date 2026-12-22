@@ -22,10 +22,7 @@ describe("bffi CLI exit codes", () => {
   test("codegen succeeds and writes the module (exit 0)", async () => {
     const input = `${dir}/schema.json`;
     const out = `${dir}/out.gen.ts`;
-    await Bun.write(
-      input,
-      JSON.stringify({ bffi: 1, module: "probe", functions: [], classes: [] }),
-    );
+    await Bun.write(input, JSON.stringify({ bffi: 1, module: "probe", functions: [], classes: [] }));
     const { code } = run(["codegen", input, "-o", out]);
     expect(code).toBe(0);
     expect(await Bun.file(out).exists()).toBeTrue();

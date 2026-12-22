@@ -7,7 +7,15 @@
 import { dlopen, ptr } from "bun:ffi";
 import { ErrorCode, symOptional, type FfiLib, makeTakeError, sym } from "#bffi/runtime/error.ts";
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
-import { assertSchema, BFFI_ABI_VERSION, buildDeclarations, type BuiltinFeatures, type FunctionJson, type ModuleJson, type TsName } from "#bffi/loader/loader.ts";
+import {
+  assertSchema,
+  BFFI_ABI_VERSION,
+  buildDeclarations,
+  type BuiltinFeatures,
+  type FunctionJson,
+  type ModuleJson,
+  type TsName,
+} from "#bffi/loader/loader.ts";
 import { wrapTask } from "#bffi/runtime/async.ts";
 import { openStreamLib, streamItemTs, wrapStream } from "#bffi/runtime/stream.ts";
 import { isCompositeTs, jsToWire, tablesOf, wireToJs } from "#bffi/loader/composite.ts";
@@ -16,7 +24,6 @@ import { makeLibDisposer } from "#bffi/runtime/dispose.ts";
 import type { ApiOf } from "#bffi/loader/api-types.ts";
 
 const decoder = new TextDecoder();
-
 
 /**
  * Opens the native library at `libraryPath` with the dlopen
@@ -43,7 +50,9 @@ export function resolveFeatures(json: ModuleJson, features: BuiltinFeatures = {}
   const streams = functions.some((fn) => fn.ret.abi === "stream");
   if ((tasks && features.async === false) || (streams && features.stream === false)) {
     const group = tasks && features.async === false ? "async" : "stream";
-    throw new Error(`disabled ABI group: ${json.module} needs features.${group}. Enable it and expand bffi_${group}_abi!()`);
+    throw new Error(
+      `disabled ABI group: ${json.module} needs features.${group}. Enable it and expand bffi_${group}_abi!()`,
+    );
   }
   return {
     ...features,
@@ -53,9 +62,7 @@ export function resolveFeatures(json: ModuleJson, features: BuiltinFeatures = {}
 }
 
 /** Shared initialization for generic and generated wrappers. */
-export function initializeLib(
-  json: ModuleJson, libraryPath: string, features: BuiltinFeatures = {},
-): FfiLib {
+export function initializeLib(json: ModuleJson, libraryPath: string, features: BuiltinFeatures = {}): FfiLib {
   assertSchema(json);
   const selected = resolveFeatures(json, features);
   const declarations = buildDeclarations(json, selected);
@@ -63,9 +70,12 @@ export function initializeLib(
   try {
     lib = selected.stream
       ? openStreamLib(libraryPath, declarations)
-      : dlopen(libraryPath, declarations).symbols as unknown as FfiLib;
+      : (dlopen(libraryPath, declarations).symbols as unknown as FfiLib);
   } catch (cause) {
-    throw new Error(`dlopen ${libraryPath} (${process.platform}-${process.arch}): ${String(cause)}. Check target and *_abi!() exports`, { cause });
+    throw new Error(
+      `dlopen ${libraryPath} (${process.platform}-${process.arch}): ${String(cause)}. Check target and *_abi!() exports`,
+      { cause },
+    );
   }
   try {
     return initializeSymbols(json, lib);
@@ -106,9 +116,7 @@ function runHandshake(json: ModuleJson, lib: FfiLib): void {
   }
   const binaryHash = lib.bffi_module_exports_hash;
   if (typeof binaryHash !== "function") {
-    throw new Error(
-      "binary predates the ABI handshake exports - rebuild with the current bffi version",
-    );
+    throw new Error("binary predates the ABI handshake exports - rebuild with the current bffi version");
   }
   const actual = binaryHash();
   if (BigInt(exportsHash) !== actual) {
@@ -160,11 +168,7 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   const readBuffer = makeReadBuffer(lib);
 
   /** Runs one export; throws the drained error on a non-zero status. */
-  const call = (
-    exportName: string,
-    args: unknown[],
-    outName: string | undefined,
-  ): unknown => {
+  const call = (exportName: string, args: unknown[], outName: string | undefined): unknown => {
     const symbol = lib[exportName];
     if (typeof symbol !== "function") {
       throw new Error(`missing export: ${exportName}`);
@@ -178,7 +182,7 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
     return readOut(outName, out);
   };
 
-  const callFunction = (fn: FunctionJson): (...args: unknown[]) => unknown => {
+  const callFunction = (fn: FunctionJson): ((...args: unknown[]) => unknown) => {
     return (...jsArgs: unknown[]) => {
       const args = encodeNativeArgs(fn.params, jsArgs, fn.name, json);
       const raw = call(fn.export, args, fn.out);
@@ -224,9 +228,7 @@ export function encodeNativeArgs(
   json: ModuleJson,
 ): unknown[] {
   if (jsArgs.length !== params.length) {
-    throw new Error(
-      `${fnName}: expected ${String(params.length)} argument(s), got ${String(jsArgs.length)}`,
-    );
+    throw new Error(`${fnName}: expected ${String(params.length)} argument(s), got ${String(jsArgs.length)}`);
   }
   const tables = tablesOf(json);
   const args: unknown[] = [];
@@ -418,9 +420,7 @@ function decodeReturn(
     }
     const itemTs = streamItemTs(fn.ret.ts);
     if (itemTs === null) {
-      throw new Error(
-        `${fn.name}: stream return type must be AsyncIterableIterator<T>, got ${fn.ret.ts}`,
-      );
+      throw new Error(`${fn.name}: stream return type must be AsyncIterableIterator<T>, got ${fn.ret.ts}`);
     }
     return wrapStream(lib, raw, itemTs, json);
   }

@@ -12,6 +12,9 @@
 
 </div>
 
+bffi 将 Bun 1.5.x 作为项目的 LTS 系列，开发、必需的 CI 和发布固定使用 1.5.0。
+Bun 1.4.x 从 1.4.2 起仅尽力兼容 (BE)，不维护独立实现。这是 bffi 自身的支持策略。
+
 **实验性 0.x 开发者预览版。** Bun 最低版本表示兼容性目标。仅加载可信代码。参见[路线图](../../../ROADMAP.md)和 [CI/CD](../../CI-CD.md)。
 
 升级加载器后请重新生成绑定。两种工厂都检查 ABI，并根据描述符启用 task 和 stream。请使用 `using` 释放类实例、流和 API。释放 API 会请求取消任务。请在所属线程继续调用 pump，直到所有 Promise 完成。`bffi_stream_set_wake_v2` 支持关闭时撤销排队的唤醒。旧库使用轮询。CLI 通过嵌套 crate 的 Cargo.toml 构建，check 会检查生成文件是否过期。
@@ -27,7 +30,7 @@ Bun 的绑定框架 - [Bun](https://bun.sh) 的 napi-rs 等价物,构建于 `bun
 - [docs/CONTRIBUTING.md](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) - 如何贡献(分支、提交、PR)
 - [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) - 面向人类与 AI 代理的工程规则
 - [packages/bffi](https://github.com/z2net/bffi-rs/blob/main/packages/bffi) - `@z2net/bffi`:类型化加载器 + 构建流水线(见其 README)
-- [packages/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli) - `@z2net/bffi-cli`:`bffi` CLI(init、build、check、doctor、codegen、pack、fetch)
+- [packages/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli) - `@z2net/bffi-cli`:`bffi` CLI(init、inspect、build、check、doctor、codegen、pack、fetch)
 - [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native) - `@z2net/bffi-native`:参考原生模块(平台 npm 包家族)
 - [bffi-examples](https://github.com/z2net/bffi-examples) - 示例模块,每一个同时也是一个 e2e 测试套件(sqlite、records、streams、errors、async、event-loop、callbacks、workers、wry)
 - [SECURITY.md](https://github.com/z2net/bffi-rs/blob/main/SECURITY.md) - 安全策略
@@ -47,15 +50,15 @@ Bun 的绑定框架 - [Bun](https://bun.sh) 的 napi-rs 等价物,构建于 `bun
 | `crates/bffi-macros` | proc-macro crate([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)):`#[bffi]`、`#[bffi_async]`、`#[bffi_class]`、`#[bffi_impl]`、`#[bffi_constructor]` |
 | `crates/bffi-native` | 参考 cdylib(`add`/`shout`/`version` + 运行时 ABI);`@z2net/bffi-native` 平台包家族的源头 |
 | `packages/bffi` | 仅限 Bun 的 JS 集成包:配置、完整流水线(build → json → api.gen)、类型化加载器(npm: `@z2net/bffi`) |
-| `packages/bffi-cli` | `bffi` CLI:init、build、codegen、pack、fetch、check、doctor(npm: `@z2net/bffi-cli`) |
+| `packages/bffi-cli` | `bffi` CLI:init、inspect、build、codegen、pack、fetch、check、doctor(npm: `@z2net/bffi-cli`) |
 
 ## 快速开始
 
 ```sh
 bun install          # 安装依赖 + git 钩子(lefthook)
 bun run build        # 构建参考 cdylib(release)
-bun run test:js      # 运行包的单元测试(bun test packages)
-bun run check        # oxlint + tsc + cargo check
+bun run test:js      # 运行包的单元测试(bun test packages scripts/profiling)
+bun run check        # bun lint + bun check + cargo check
 bun run ci           # 完整 CI 对齐:lint、typecheck、fmt、clippy、测试、JS 测试
 ```
 
@@ -93,7 +96,7 @@ await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_asy
 ## 约定
 
 - Conventional Commits 由 `commit-msg` 钩子(`scripts/commit-msg.sh`)强制执行。
-- pre-commit 运行 oxlint、`tsc --noEmit`、`cargo fmt --check` 和 clippy。
+- pre-commit 运行 `bun lint`、`bun check`、`bun fmt --check`、`cargo fmt --check` 和 clippy。
 - pre-push 运行 workspace 测试。
 - GitHub Actions CI(`.github/workflows/ci.yml`)在每个 pull request 以及向 `main` / `dev/main` 的推送上运行(Rust 矩阵:ubuntu / windows / macos,外加一个 JS 作业);`bun run ci` 仍是本地的对齐命令。
 
@@ -104,3 +107,6 @@ await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_asy
 ## 诊断
 
 运行 `bffi check --json --diff` 可定位过期的绑定，无需加载本机库。在可信项目中，`bffi doctor` 还会检查 Bun 和 Cargo。参阅[诊断说明](../../../packages/bffi-cli/README.md#diagnostic-contract)。
+
+`bun bffi inspect manifest.json` 默认仅读取元数据。仅在显式指定 `--library` 时加载可信库。
+参阅 [Bun 插件](../../BUN-PLUGIN.md)、[性能分析](../../../scripts/profiling/README.md)和[兼容性测试](../../CI-CD.md#runtime-policy)。

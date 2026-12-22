@@ -18,6 +18,25 @@ class ClassifierTests(unittest.TestCase):
             self.assertEqual(plan("push", {}), (FULL, True))
             self.assertEqual(plan("pull_request", {}), ({**EMPTY, "js": True}, False))
 
+    def test_inspector(self):
+        for f in ["packages/bffi/src/inspect/comparison.ts", "packages/bffi/test/inspect.test.ts",
+                  "packages/bffi-cli/test/inspect.test.ts", "packages/bffi-cli/src/commands/inspect.ts"]:
+            self.assertEqual(classify([f]), {**EMPTY, "js": True})
+        self.assertEqual(classify(["docs/ABI-INSPECTOR.md"]), EMPTY)
+
+    def test_profile(self):
+        for f in ["scripts/profiling/fixture/build.rs", "scripts/profiling/fixture/src/lib.rs",
+                  "scripts/profiling/profile.ts", "scripts/profiling/metrics.ts"]:
+            self.assertEqual(classify([f]), {**EMPTY, "js": True, "profile": True})
+        self.assertEqual(classify(["scripts/profiling/README.md"]), EMPTY)
+        self.assertEqual(classify(["scripts/profiling/unknown.sh"]), FULL)
+
+    def test_plugin_registry(self):
+        for f in ["packages/bffi/src/plugin/index.ts", "packages/bffi/src/plugin/resolver.ts",
+                  "packages/bffi/test/testdata/plugin-fixture/mixed.rs",
+                  "packages/bffi/test/e2e-plugin-registry.test.ts"]:
+            self.assertEqual(classify([f]), {**EMPTY, "js": True, "native": True})
+
     def test_docs(self):
         self.assertEqual(classify(["README.md", "docs/DESIGN.md"]), EMPTY)
 
@@ -29,8 +48,9 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classify(["scripts/check-library.ts"]), {**EMPTY, "js": True})
 
     def test_loader_consumer(self):
-        self.assertEqual(classify(["packages/bffi/src/loader/loader.ts"]),
-                         {**EMPTY, "js": True, "native": True})
+        for f in ["loader/loader.ts", "runtime/async.ts", "codegen/schema.ts", "index.ts"]:
+            self.assertEqual(classify(["packages/bffi/src/" + f]),
+                             {**EMPTY, "js": True, "native": True, "profile": True})
 
     def test_native_fixtures(self):
         for f in [
@@ -47,7 +67,7 @@ class ClassifierTests(unittest.TestCase):
 
     def test_macros_transitive_impact(self):
         self.assertEqual(classify(["crates/bffi-macros/src/lib.rs"]),
-                         {**EMPTY, "rust": True, "js": True, "native": True})
+                         {**EMPTY, "rust": True, "js": True, "native": True, "profile": True})
 
     def test_rust_test_only(self):
         self.assertEqual(classify(["crates/bffi/tests/example.rs"]),

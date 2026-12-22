@@ -18,9 +18,11 @@ export async function build(argv: string[]): Promise<number> {
     if ("config" in args.flags && (!config || !/(?:^|[\\/])\.bffi[\\/]bffi\.json$/.test(config))) {
       throw new Error("expected --config <project>/.bffi/bffi.json");
     }
-    const root = config === undefined ? (await findProjectRoot()) : rootFromConfigPath(config);
+    const root = config === undefined ? await findProjectRoot() : rootFromConfigPath(config);
     if (root === undefined) {
-      throw new Error("bffi config not found: no ancestor directory contains .bffi/bffi.json. Run bffi init or pass --config");
+      throw new Error(
+        "bffi config not found: no ancestor directory contains .bffi/bffi.json. Run bffi init or pass --config",
+      );
     }
     stage = `config ${root}/.bffi/bffi.json`;
     const cfg = await loadConfigFile(root);

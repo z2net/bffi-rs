@@ -168,7 +168,8 @@ export function wrapStream<T = unknown>(
             continue;
           }
           if (status !== ErrorCode.Ok) {
-            const error = takeError?.(Number(status)) ?? new Error(`bffi_stream_next failed: ${String(status)}`);
+            const error =
+              takeError?.(Number(status)) ?? new Error(`bffi_stream_next failed: ${String(status)}`);
             throw Object.assign(error, { stage: "stream.next", code: Number(status) });
           }
           const chunkHandle = out[0] ?? 0n;
@@ -184,9 +185,7 @@ export function wrapStream<T = unknown>(
           for (const [index, raw] of decoded.entries()) {
             // Error items arrive as Error instances - yielded as-is.
             resource.queue.push(
-              raw instanceof Error
-                ? raw
-                : wireToJs(tables, itemTs, raw, `stream[${String(index)}]`),
+              raw instanceof Error ? raw : wireToJs(tables, itemTs, raw, `stream[${String(index)}]`),
             );
           }
           if (decoded.length === max && max < MAX_BUDGET) {

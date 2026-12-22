@@ -236,7 +236,13 @@ export async function loadConfigFile(projectRoot: string): Promise<BffiConfig> {
     raw = JSON.parse(await file.text());
   } catch (error) {
     throw new ConfigValidationError([
-      { path, message: error instanceof SyntaxError ? "invalid JSON. Check syntax and encoding" : "cannot read JSON. Check permissions" },
+      {
+        path,
+        message:
+          error instanceof SyntaxError
+            ? "invalid JSON. Check syntax and encoding"
+            : "cannot read JSON. Check permissions",
+      },
     ]);
   }
   return validateConfig(raw);
@@ -244,9 +250,7 @@ export async function loadConfigFile(projectRoot: string): Promise<BffiConfig> {
 
 /** Walks up from `startDir` looking for `.bffi/bffi.json`; returns
  * the PROJECT ROOT (the directory containing `.bffi`), or undefined. */
-export async function findProjectRoot(
-  startDir: string = process.cwd(),
-): Promise<string | undefined> {
+export async function findProjectRoot(startDir: string = process.cwd()): Promise<string | undefined> {
   let dir = startDir.replaceAll("\\", "/").replace(/\/+$/, "");
   while (true) {
     if (await Bun.file(`${dir}/${BFFI_DIR}/${CONFIG_FILE}`).exists()) {

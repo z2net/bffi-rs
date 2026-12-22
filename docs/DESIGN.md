@@ -39,7 +39,7 @@ flowchart LR
 
 **Rust side, bottom-up.** The published crate `bffi` contains the whole stack as feature-gated modules with the pre-merge names preserved (`bffi::bffi_core`, `bffi::bffi_types`, ...): `bffi-core` is the foundation (generational handles, the object registry, the boundary policy); above it `bffi-error` (the `BffiError` -> JS Error mapping), `bffi-types` (conversions, SIMD UTF-8, the shared wire codec), `bffi-object` (ObjectWrap), `bffi-callback` (two-direction callbacks and the generic callback ABI), `bffi-event-loop` (queue and drains), `bffi-async` (Rust futures as JS Promises), `bffi-dts` (descriptor IR and renderers), `bffi-build` (runtime ABI exports and the loader JSON). The separate proc-macro crate `bffi-macros` (physically unavoidable: a proc-macro cannot live inside a normal crate) provides `#[bffi]`, `#[bffi_async]` and the class macros, sharing internals in its `support`/`class` modules. The facade re-exports everything flat, plus the `core`/`types`/`dts`/`object`/`build`/`r#async` namespaces the macro expansions name by default. `bffi-native` is the reference cdylib.
 
-**JS side.** `@z2net/bffi` (packages/bffi) is the config-driven pipeline - cargo build, loader JSON, generated TypeScript, dlopen - plus the typed runtime loader. `@z2net/bffi-cli` (packages/bffi-cli) is the `bffi` CLI: init, build, check, doctor, codegen, pack, fetch. `@z2net/bffi-native` (packages/native) is the published reference native module family.
+**JS side.** `@z2net/bffi` (packages/bffi) is the config-driven pipeline - cargo build, loader JSON, generated TypeScript, dlopen - plus the typed runtime loader. `@z2net/bffi-cli` (packages/bffi-cli) is the `bffi` CLI: init, inspect, build, check, doctor, codegen, pack, fetch. `@z2net/bffi-native` (packages/native) is the published reference native module family.
 
 **How an export travels.** Every annotated item produces two things at compile time: a thin C shim with one uniform ABI shape (status plus out-parameter) and a descriptor. The descriptors aggregate into a single module definition per crate; that aggregation is the complete machine-readable truth about the exports. Because the schema is complete, the JS side drives everything generically - symbol lookup, argument marshalling, result and error decoding - with no hand-written bindings.
 
@@ -177,3 +177,23 @@ Async rejection carries text only in this ABI. Synchronous rich error fields
 are read independently when their accessors exist. The JS metadata adds
 no required C symbols. Payloads can contain bigint and application data.
 Avoid logging them wholesale.
+
+## Development tools
+
+`inspect` canonicalizes both local schema files before an optional first-file
+handshake via initializeLib. It compares metadata including documentation
+and declaration order. Schema v1 carries ABI slots and JS-facing types,
+with no Rust source signatures. Hash equality cannot authenticate a binary.
+
+The [inspector](ABI-INSPECTOR.md), generator and plugin share the schema
+[validator](WIRE-VALIDATION.md). It checks transport types and follows named
+fields and enum payloads. A sequence can break a layout cycle. A handle
+alone leaves payload identity ambiguous. Review classifications are hints.
+
+The [plugin](BUN-PLUGIN.md) requires explicit trust. A registry maps exact
+aliases to Cargo projects. The original `bffi:local` form maps to one entry.
+Only imported modules build. The consumer opens each sidecar with `open()`
+and can opt into the callback ABI through `openCallbacks()`. Each isolate
+owns its own handles. The [profiling driver](../scripts/profiling/README.md)
+runs bounded host workers. Its report schema 2 evolves independently of
+loader schema 1 and the native ABI.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * The `bffi` CLI - a thin wrapper over `@z2net/bffi` (all pipeline
- * logic lives there). Commands: init, build, check, codegen, doctor,
+ * logic lives there). Commands: init, inspect, build, check, codegen, doctor,
  * pack, fetch.
  *
  * Exit codes: 0 = ok, 1 = usage error, 2 = input/environment failure.
@@ -13,6 +13,7 @@ import { codegen } from "#cli/commands/codegen.ts";
 import { doctor } from "#cli/commands/doctor.ts";
 import { fetchCmd } from "#cli/commands/fetch.ts";
 import { init } from "#cli/commands/init.ts";
+import { inspectCmd } from "#cli/commands/inspect.ts";
 import { pack } from "#cli/commands/pack.ts";
 import { USAGE } from "#cli/usage.ts";
 import { EXIT, writeErr, describeError } from "#cli/output.ts";
@@ -21,6 +22,7 @@ type Command = (argv: string[]) => Promise<number>;
 
 const COMMANDS: Record<string, Command> = {
   init,
+  inspect: inspectCmd,
   build,
   check,
   codegen,

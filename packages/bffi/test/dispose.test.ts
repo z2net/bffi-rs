@@ -6,7 +6,12 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { disposeLib, installMemoryPressureGC, makeLibDisposer, registerDisposer } from "#bffi/runtime/dispose.ts";
+import {
+  disposeLib,
+  installMemoryPressureGC,
+  makeLibDisposer,
+  registerDisposer,
+} from "#bffi/runtime/dispose.ts";
 import type { FfiLib } from "#bffi/runtime/error.ts";
 
 function fakeLib(): FfiLib {
@@ -52,8 +57,13 @@ describe("dispose registry", () => {
     const lib = fakeLib();
     let fail = true;
     let closed = 0;
-    registerDisposer(lib, () => { if (fail) throw new Error("temporary failure"); });
-    registerDisposer(lib, () => { closed++; disposeLib(lib); });
+    registerDisposer(lib, () => {
+      if (fail) throw new Error("temporary failure");
+    });
+    registerDisposer(lib, () => {
+      closed++;
+      disposeLib(lib);
+    });
     expect(() => disposeLib(lib)).toThrow(AggregateError);
     expect(closed).toBe(1);
     fail = false;

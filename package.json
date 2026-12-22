@@ -20,26 +20,31 @@
     "packages/*"
   ],
   "scripts": {
-    "lint": "oxlint .",
-    "lint:fix": "oxlint --fix .",
-    "typecheck": "tsc --noEmit",
+    "lint": "bun lint --no-script .",
+    "lint:fix": "bun lint --no-script --fix .",
+    "typecheck": "bun check --no-script -p tsconfig.json",
+    "bffi": "bun packages/bffi-cli/bin/bffi.ts",
     "codegen": "bun packages/bffi-cli/bin/bffi.ts codegen",
-    "fmt": "cargo fmt",
-    "fmt:check": "cargo fmt --check",
-    "clippy": "cargo clippy --workspace --all-targets -- -D warnings",
-    "test": "cargo test --workspace",
+    "fmt": "bun run fmt:js && bun run fmt:rust",
+    "fmt:check": "bun run fmt:js:check && bun run fmt:rust:check",
+    "clippy": "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    "test": "bun run test:rust && bun run test:js",
     "build": "cargo build --release -p bffi-native",
     "check:library": "bun scripts/check-library.ts",
     "check:aot": "bun check --no-script --aot packages/bffi-cli/bin/bffi.ts",
     "compile:cli": "bun scripts/compile-cli.ts",
-    "test:js": "bun test packages",
+    "profile": "bun scripts/profiling/profile.ts",
+    "test:js": "bun test packages scripts/profiling",
     "check": "bun run lint && bun run typecheck && cargo check --workspace",
-    "ci": "bun run lint && bun run typecheck && bun run fmt:check && bun run clippy && bun run test && bun run test:js"
+    "ci": "bun run lint && bun run typecheck && bun run fmt:check && bun run clippy && bun run test",
+    "fmt:js": "bun fmt --no-script --print-width=110 'packages/**/*.{ts,tsx,js,mjs,cjs,mts,cts}' 'scripts/**/*.{ts,tsx,js,mjs,cjs,mts,cts}' '!**/*.gen.ts' '!**/*.d.ts'",
+    "fmt:js:check": "bun run fmt:js --check",
+    "fmt:rust": "cargo fmt --all",
+    "fmt:rust:check": "cargo fmt --all --check",
+    "test:rust": "cargo test --locked --workspace"
   },
   "devDependencies": {
     "lefthook": "2.1.12",
-    "oxlint": "1.81.0",
-    "typescript": "7.0.2",
     "@types/bun": "1.5.0"
   }
 }

@@ -22,6 +22,12 @@ The [CLI](packages/bffi-cli/README.md#diagnostic-contract) covers static reports
 native error context and selected macro diagnostics. Remaining P0 work
 includes wider malformed-descriptor coverage and lossless asynchronous
 errors, which require a versioned transport and compatibility tests.
-Future work includes validating a metadata inspector against a trusted fixture with
-explicit native opt-in, a bounded benchmark with host and percentile
-reporting, and an opt-in Bun build plugin with a clean consumer run.
+
+## Local tooling
+
+The [inspector](packages/bffi-cli/README.md#bffi-inspect), [bounded profiler](scripts/profiling/README.md)
+and [build plugin](docs/BUN-PLUGIN.md) have Linux fixture coverage.
+Next verify additional hosts, packaged sidecars, concurrent builds and
+repeatability before extending these experimental contracts. Single-file
+extraction requires explicit lifecycle design. Rust source signatures would
+need schema support. Track legacy runtimes under the [BE policy](docs/CI-CD.md#runtime-policy).

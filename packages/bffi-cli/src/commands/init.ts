@@ -5,19 +5,14 @@
 import { mkdir, lstat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import packageJson from "../../package.json";
-import {
-  CONFIG_VERSION,
-  defineConfig,
-  joinOut,
-} from "@z2net/bffi";
+import { CONFIG_VERSION, defineConfig, joinOut } from "@z2net/bffi";
 import { flagString, parseArgs } from "#cli/args.ts";
 import { EXIT, writeErr, writeOut } from "#cli/output.ts";
 
 // CLI and runtime can be released independently; scaffold the pinned stack.
 const STACK_VERSION = packageJson.dependencies["@z2net/bffi"];
 
-export const usage =
-  `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]`;
+export const usage = `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]`;
 
 export async function init(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
@@ -29,18 +24,26 @@ export async function init(argv: string[]): Promise<number> {
 
   // These names become Cargo/Rust identifiers or Rust string literals.
   // Reject invalid input before creating any files.
-  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(module) ||
-      !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(crateName) ||
-      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(binary) ||
-      /^(?:as|break|const|continue|crate|else|enum|extern|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|Self|static|struct|super|trait|true|type|unsafe|use|where|while|async|await|dyn|abstract|become|box|do|final|macro|override|priv|typeof|unsized|virtual|yield|try|gen|_)$/.test(binary)) {
-    writeErr("init: module, crate-name and binary must be valid names; binary must be a non-keyword Rust identifier");
+  if (
+    !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(module) ||
+    !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(crateName) ||
+    !/^[A-Za-z_][A-Za-z0-9_]*$/.test(binary) ||
+    /^(?:as|break|const|continue|crate|else|enum|extern|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|Self|static|struct|super|trait|true|type|unsafe|use|where|while|async|await|dyn|abstract|become|box|do|final|macro|override|priv|typeof|unsized|virtual|yield|try|gen|_)$/.test(
+      binary,
+    )
+  ) {
+    writeErr(
+      "init: module, crate-name and binary must be valid names; binary must be a non-keyword Rust identifier",
+    );
     return EXIT.fail;
   }
   const emitJsonName = `${binary}_emit_json`;
   const bffiDir = joinOut(root, ".bffi");
   const configPath = joinOut(bffiDir, "bffi.json");
   if (await exists(configPath)) {
-    writeErr(`init: config already exists: ${configPath} (not overwritten). Run bffi check or choose another --root`);
+    writeErr(
+      `init: config already exists: ${configPath} (not overwritten). Run bffi check or choose another --root`,
+    );
     return EXIT.fail;
   }
 

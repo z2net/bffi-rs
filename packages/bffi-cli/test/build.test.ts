@@ -59,23 +59,14 @@ describe("bffi build", () => {
   test("build fails fast on a missing config (exit 2)", () => {
     // An empty project: `--config` maps to EMPTY, whose `.bffi/` has
     // no config - `loadConfigFile` throws before any cargo spawn.
-    const { code, stderr } = runCli([
-      "build",
-      "--config",
-      `${EMPTY}/.bffi/bffi.json`,
-    ]);
+    const { code, stderr } = runCli(["build", "--config", `${EMPTY}/.bffi/bffi.json`]);
     expect(code).toBe(2);
     expect(stderr).toContain("build failed");
   }, 15000);
 
   test("build --skip-build surfaces the broken artifact (exit 2)", async () => {
     await $`rm -rf ${BFFI_DIR}/api.gen.ts`;
-    const { code, stderr } = runCli([
-      "build",
-      "--config",
-      `${BFFI_DIR}/bffi.json`,
-      "--skip-build",
-    ]);
+    const { code, stderr } = runCli(["build", "--config", `${BFFI_DIR}/bffi.json`, "--skip-build"]);
     expect(code).toBe(2);
     expect(stderr).toContain("build failed");
     // The generation step ran before the resolution failure: the

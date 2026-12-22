@@ -15,19 +15,21 @@ import {
   setMaxWirePayload,
   type WireValue,
 } from "#bffi";
-import {
-  TAG_BYTES,
-  TAG_ERROR,
-  TAG_RECORD,
-  TAG_SEQ,
-  TAG_STR,
-  TAG_UNIT,
-} from "#bffi/runtime/wire.ts";
+import { TAG_BYTES, TAG_ERROR, TAG_RECORD, TAG_SEQ, TAG_STR, TAG_UNIT } from "#bffi/runtime/wire.ts";
 
 /** u32 LE bytes for `n`. */
 function u32(n: number): number[] {
   return [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff];
 }
+
+const nest = (depth: number): Uint8Array => {
+  const out: number[] = [];
+  for (let i = 0; i < depth; i++) {
+    out.push(TAG_RECORD, ...u32(1));
+  }
+  out.push(TAG_UNIT);
+  return new Uint8Array(out);
+};
 
 describe("wire decoder hardening", () => {
   afterEach(() => {
@@ -43,19 +45,13 @@ describe("wire decoder hardening", () => {
 
   test("declared length beyond the buffer throws before slicing", () => {
     const str = new Uint8Array([TAG_STR, ...u32(100), 0x68, 0x65, 0x79]);
-    expect(() => decodeValue(str)).toThrow(
-      /wire payload truncated: declared 100 bytes at offset 0, have 8/,
-    );
+    expect(() => decodeValue(str)).toThrow(/wire payload truncated: declared 100 bytes at offset 0, have 8/);
 
     const bytes = new Uint8Array([TAG_BYTES, ...u32(9), 1]);
-    expect(() => decodeValue(bytes)).toThrow(
-      /wire payload truncated: declared 9 bytes/,
-    );
+    expect(() => decodeValue(bytes)).toThrow(/wire payload truncated: declared 9 bytes/);
 
     const error = new Uint8Array([TAG_ERROR, ...u32(1 << 20)]);
-    expect(() => decodeValue(error)).toThrow(
-      /wire payload truncated: declared 1048576 bytes/,
-    );
+    expect(() => decodeValue(error)).toThrow(/wire payload truncated: declared 1048576 bytes/);
   });
 
   test("record/seq headers and counts are bounded", () => {
@@ -86,9 +82,7 @@ describe("wire decoder hardening", () => {
       /wire payload too large: declared 20 bytes at offset 0, limit is 16/,
     );
     setMaxWirePayload(MAX_WIRE_PAYLOAD);
-    expect(
-      decodeValue(new Uint8Array([TAG_STR, ...u32(20), ...new Uint8Array(20)])),
-    ).toBe("\0".repeat(20));
+    expect(decodeValue(new Uint8Array([TAG_STR, ...u32(20), ...new Uint8Array(20)]))).toBe("\0".repeat(20));
   });
 
   test("setMaxWirePayload rejects invalid limits", () => {
@@ -98,14 +92,6 @@ describe("wire decoder hardening", () => {
   });
 
   test("nesting deeper than 64 throws; 64 passes", () => {
-    const nest = (depth: number): Uint8Array => {
-      const out: number[] = [];
-      for (let i = 0; i < depth; i++) {
-        out.push(TAG_RECORD, ...u32(1));
-      }
-      out.push(TAG_UNIT);
-      return new Uint8Array(out);
-    };
     expect(MAX_WIRE_DEPTH).toBe(64);
 
     let expected: WireValue = undefined;

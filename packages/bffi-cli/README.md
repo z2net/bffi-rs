@@ -3,7 +3,7 @@
 **Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the minimum runtime target. Run `bffi init`, `bffi build` and `bffi check` from the project directory. Regenerate bindings with the matching loader after an upgrade. Only build trusted Cargo projects.
 
 Bun-only CLI for [bffi-rs](https://github.com/z2net/bffi-rs):
-scaffold, build, validate, generate, package and fetch native modules
+scaffold, inspect, build, validate, generate, package and fetch native modules
 through the [`@z2net/bffi`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi)
 pipeline. **The CLI is a thin wrapper** - every command delegates to
 the library; this document describes what each command actually does,
@@ -85,6 +85,29 @@ module and probes the library via the runtime ABI handshake.
 `BFFI_DEBUG=1` to the subprocess (Rust debug shims skip the
 `catch_unwind` boundary - panics abort instead of converting).
 Non-zero cargo exit => `2`.
+
+### bffi inspect
+
+```sh
+bffi inspect .bffi/bffi.api.json
+bffi inspect before.json --compare after.json --json
+bffi inspect .bffi/bffi.api.json --library ./trusted.so --json
+```
+
+Read trusted local schema v1 files to list exports, JS types, ABI slots,
+version and optional hash. Native loading is disabled by default. Explicit
+`--library` executes trusted code against the first manifest after validating
+both files. A library can stay mapped. Never use it to authenticate a file.
+
+JSON version 1 includes `command`, `ok`, `libraryCheck` (unchecked, abi-only
+or abi-and-hash), `manifest`, `declarations`, `expected`, `features` and
+`comparison`. A comparison keeps `equal` and display strings in `changes`
+and adds `structuredChanges` with paths, values and review classifications.
+`verification` mirrors `libraryCheck` on success. Failures have `stage`,
+`verification` and `error`. Schema v1 has `rustSignatures: null`.
+See the [inspector contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/ABI-INSPECTOR.md).
+Classifications cannot establish binary compatibility. Exit 0 means success, 1 means usage and 2 means a
+difference or failure. Reports can include user-supplied documentation.
 
 ### `bffi check` - validate WITHOUT building
 

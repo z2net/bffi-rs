@@ -11,15 +11,8 @@
  * `bffiBuild()` / `bffiGenerate()` expose individual
  * pipeline steps for CI and scripts.
  */
-import {
-  applyDebug,
-  debugLog,
-} from "#bffi/pipeline/debug.ts";
-import {
-  findProjectRoot,
-  loadConfigFile,
-  type BffiConfig,
-} from "#bffi/pipeline/config.ts";
+import { applyDebug, debugLog } from "#bffi/pipeline/debug.ts";
+import { findProjectRoot, loadConfigFile, type BffiConfig } from "#bffi/pipeline/config.ts";
 import { buildCrate } from "#bffi/pipeline/build.ts";
 import { DEFAULT_RUNTIME, renderModule } from "#bffi/codegen/generate.ts";
 import { BFFI_DIR, joinOut, rootFromConfigPath } from "#bffi/pipeline/paths.ts";
@@ -63,10 +56,7 @@ async function locateRoot(options: BffiOptions): Promise<string> {
 
 /** Reads and validates the loader JSON working file
  * (`.bffi/<files[0]>`). */
-async function readLoaderJson(
-  root: string,
-  config: BffiConfig,
-): Promise<unknown> {
+async function readLoaderJson(root: string, config: BffiConfig): Promise<unknown> {
   const inputName = config.files[0] ?? "bffi.api.json";
   const path = joinOut(root, BFFI_DIR, inputName);
   const file = Bun.file(path);
@@ -101,7 +91,6 @@ export async function bffi<T = unknown>(options: BffiOptions = {}): Promise<T> {
   }
   const root = await locateRoot(options);
 
-
   const config = await loadConfigFile(root);
   applyDebug(options.debug ?? config.debug);
 
@@ -110,8 +99,7 @@ export async function bffi<T = unknown>(options: BffiOptions = {}): Promise<T> {
   debugLog("generate bindings");
   await bffiGenerate({ root, config });
 
-  const libraryPath =
-    options.libraryPath ?? config.libraryPath ?? localArtifactPath(config, root);
+  const libraryPath = options.libraryPath ?? config.libraryPath ?? localArtifactPath(config, root);
 
   debugLog("load native ABI", process.platform, process.arch);
   // validateModule (in readLoaderJson) has checked the shape; the
@@ -152,11 +140,13 @@ export async function bffiGenerate(options: GenerateOptions = {}): Promise<strin
 }
 
 /** Only the cargo build step (uses `rust` from the config). */
-export async function bffiBuild(options: {
-  root?: string;
-  cargo?: string;
-  skip?: boolean;
-} = {}): Promise<void> {
+export async function bffiBuild(
+  options: {
+    root?: string;
+    cargo?: string;
+    skip?: boolean;
+  } = {},
+): Promise<void> {
   const root = options.root ?? (await locateRoot({}));
   const config = await loadConfigFile(root);
   applyDebug(config.debug);
@@ -189,9 +179,7 @@ async function generateApiGen(config: BffiConfig, projectRoot: string): Promise<
   }
 
   const outPath = `${dir}/${outName}`;
-  const existing = await Bun.file(outPath).exists()
-    ? await Bun.file(outPath).text()
-    : undefined;
+  const existing = (await Bun.file(outPath).exists()) ? await Bun.file(outPath).text() : undefined;
   if (existing !== rendered) {
     await Bun.write(outPath, rendered);
   }

@@ -220,7 +220,6 @@ export function pretty(value: Json, indent: number): string {
   return JSON.stringify(value);
 }
 
-
 // ---------------------------------------------------------------------------
 // Specialized-factory emission
 // ---------------------------------------------------------------------------

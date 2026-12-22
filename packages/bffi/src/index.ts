@@ -51,11 +51,7 @@ export {
   type TsName,
 } from "#bffi/loader/index.ts";
 export { pumpUntil, wrapTask, wrapStream, streamItemTs, openStreamLib } from "#bffi/runtime/index.ts";
-export {
-  disposeLib,
-  installMemoryPressureGC,
-  makeLibDisposer,
-} from "#bffi/runtime/index.ts";
+export { disposeLib, installMemoryPressureGC, makeLibDisposer } from "#bffi/runtime/index.ts";
 export {
   createApi,
   createApiFromLib,
@@ -96,12 +92,7 @@ export {
   tripleWithLibc,
   type ResolveOptions,
 } from "#bffi/loader/index.ts";
-export {
-  joinOut,
-  rootFromConfigPath,
-  BFFI_DIR,
-  CONFIG_FILE,
-} from "#bffi/pipeline/index.ts";
+export { joinOut, rootFromConfigPath, BFFI_DIR, CONFIG_FILE } from "#bffi/pipeline/index.ts";
 export { DEFAULT_RUNTIME, renderModule } from "#bffi/codegen/index.ts";
 export {
   validateModule,
@@ -120,11 +111,7 @@ export {
   type CrateConfig,
   type ConfigIssue,
 } from "#bffi/pipeline/index.ts";
-export {
-  applyDebug,
-  debugLog,
-  isDebug,
-} from "#bffi/pipeline/index.ts";
+export { applyDebug, debugLog, isDebug } from "#bffi/pipeline/index.ts";
 export { buildCrate, type BuildOptions } from "#bffi/pipeline/index.ts";
 export {
   bffi,
@@ -138,3 +125,4 @@ export {
 // Fail fast on unsupported runtimes: every public consumer (the
 // generated modules included) imports this entry.
 assertBunVersion();
+export { inspect, type Inspection, type InspectOptions } from "#bffi/inspect/index.ts";

@@ -49,12 +49,7 @@ export type OutName = Exclude<AbiName, "cstring" | "ptr_len" | `opt_${string}`> 
 /** The return transport: a primitive width, a transient-buffer
  * handle, an async task handle, a stream handle, or the unit
  * return. */
-export type RetAbiName =
-  | OutName
-  | "buffer"
-  | "stream"
-  | "task"
-  | "void";
+export type RetAbiName = OutName | "buffer" | "stream" | "task" | "void";
 
 /** The TypeScript type name as written by `bffi-dts`. Named record/
  * enum references (`Sample`) and their arrays (`Sample[]`) resolve
@@ -102,17 +97,31 @@ export const ABI_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 const OUT_NAMES_MUTABLE = new Set<string>([
-  "i8", "i16", "i32", "u8", "u16", "u32", "i64", "u64", "f32", "f64", "bool", "handle",
+  "i8",
+  "i16",
+  "i32",
+  "u8",
+  "u16",
+  "u32",
+  "i64",
+  "u64",
+  "f32",
+  "f64",
+  "bool",
+  "handle",
 ]);
 
 /** The slot must have exactly the width the Rust shim writes. */
 export function expectedOut(abi: RetAbiName): OutName | undefined {
   switch (abi) {
-    case "void": return undefined;
+    case "void":
+      return undefined;
     case "buffer":
     case "stream":
-    case "task": return "handle";
-    default: return abi;
+    case "task":
+      return "handle";
+    default:
+      return abi;
   }
 }
 
@@ -282,41 +291,36 @@ export interface ErrorJson {
   variants: ErrorVariantJson[];
 }
 
+const checkFunctionAbi = (fn: FunctionJson): void => {
+  if (!RET_ABI_NAMES.has(fn.ret.abi) || fn.out !== expectedOut(fn.ret.abi)) {
+    throw new Error(`invalid out slot for ${fn.export} (${fn.ret.abi})`);
+  }
+  for (const param of fn.params) {
+    if (!ABI_NAMES.has(param.abi)) throw new Error(`invalid parameter ABI for ${fn.export}`);
+  }
+};
+
 /** Validates the schema header: unknown versions are rejected and
  * the optional handshake fields (`abiVersion`, `exportsHash`) are
  * type-checked when present - they are NEVER required, so legacy
  * manifests stay loadable. */
 export function assertSchema(json: ModuleJson): void {
   if (json.bffi !== SCHEMA_VERSION) {
-    throw new Error(
-      `unsupported bffi loader schema: ${String(json.bffi)} (expected ${SCHEMA_VERSION})`,
-    );
+    throw new Error(`unsupported bffi loader schema: ${String(json.bffi)} (expected ${SCHEMA_VERSION})`);
   }
-  const check = (fn: FunctionJson): void => {
-    if (!RET_ABI_NAMES.has(fn.ret.abi) || fn.out !== expectedOut(fn.ret.abi)) {
-      throw new Error(`invalid out slot for ${fn.export} (${fn.ret.abi})`);
-    }
-    for (const param of fn.params) {
-      if (!ABI_NAMES.has(param.abi)) throw new Error(`invalid parameter ABI for ${fn.export}`);
-    }
-  };
-  for (const fn of json.functions) check(fn);
+  for (const fn of json.functions) checkFunctionAbi(fn);
   for (const cls of json.classes) {
-    check(cls.constructor);
-    for (const method of cls.methods) check(method);
+    checkFunctionAbi(cls.constructor);
+    for (const method of cls.methods) checkFunctionAbi(method);
     for (const field of cls.fields) {
       if (!OUT_NAMES.has(field.out)) throw new Error(`invalid field slot for ${field.export}`);
     }
   }
   if (json.abiVersion !== undefined && typeof json.abiVersion !== "number") {
-    throw new Error(
-      `invalid loader manifest: abiVersion must be a number, got ${typeof json.abiVersion}`,
-    );
+    throw new Error(`invalid loader manifest: abiVersion must be a number, got ${typeof json.abiVersion}`);
   }
   if (json.exportsHash !== undefined && typeof json.exportsHash !== "string") {
-    throw new Error(
-      `invalid loader manifest: exportsHash must be a string, got ${typeof json.exportsHash}`,
-    );
+    throw new Error(`invalid loader manifest: exportsHash must be a string, got ${typeof json.exportsHash}`);
   }
 }
 
@@ -462,17 +466,16 @@ export function builtinDeclarations(
 export function buildDeclarations(
   json: ModuleJson,
   features: BuiltinFeatures = {},
-): Record<string, {
-  args: FfiType[];
-  returns: FfiType;
-}> {
+): Record<
+  string,
+  {
+    args: FfiType[];
+    returns: FfiType;
+  }
+> {
   assertSchema(json);
   const declarations: Record<string, { args: FfiType[]; returns: FfiType }> = {};
-  const add = (
-    exportName: string,
-    abi: { params: { abi: AbiName }[] },
-    out: OutName | undefined,
-  ): void => {
+  const add = (exportName: string, abi: { params: { abi: AbiName }[] }, out: OutName | undefined): void => {
     if (exportName in declarations) {
       throw new Error(`duplicate export symbol: ${exportName}`);
     }

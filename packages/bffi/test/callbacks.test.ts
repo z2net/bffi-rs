@@ -100,12 +100,7 @@ function makeCallbackMock() {
       out[0] = handle;
       return 0;
     },
-    bffi_callback_invoke: (
-      handle: bigint,
-      _argsPtr: unknown,
-      _len: number,
-      out: BigUint64Array,
-    ) => {
+    bffi_callback_invoke: (handle: bigint, _argsPtr: unknown, _len: number, out: BigUint64Array) => {
       const native = natives.get(handle);
       if (!native) {
         return 4; // InvalidHandle
@@ -115,8 +110,7 @@ function makeCallbackMock() {
       out[0] = store(encoded);
       return 0;
     },
-    bffi_callback_revoke: (handle: bigint) =>
-      natives.delete(handle) || jsBinds.delete(handle) ? 0 : 4,
+    bffi_callback_revoke: (handle: bigint) => (natives.delete(handle) || jsBinds.delete(handle) ? 0 : 4),
   } as unknown as FfiLib;
 
   return {
@@ -154,9 +148,7 @@ describe("callbacks over the mock ABI", () => {
 
   test("invokeCallback surfaces dead handles as a thrown error", () => {
     const mock = makeCallbackMock();
-    expect(() => invokeCallback(mock.lib, 999n)).toThrow(
-      "bffi_callback_invoke failed: 4",
-    );
+    expect(() => invokeCallback(mock.lib, 999n)).toThrow("bffi_callback_invoke failed: 4");
   });
 
   test("bindJsCallback stores the pointer under a handle and revokes", () => {
@@ -196,13 +188,13 @@ describe("callbacks over the mock ABI", () => {
 
 test("explicit revoke, handle revoke and library disposal share retirement", () => {
   const mock = makeCallbackMock();
-  const first = bindJsCallback(mock.lib, {ret: "i32", params: []}, () => 1);
+  const first = bindJsCallback(mock.lib, { ret: "i32", params: [] }, () => 1);
   first.revoke();
   expect(() => first[Symbol.dispose]()).not.toThrow();
-  const second = bindJsCallback(mock.lib, {ret: "i32", params: []}, () => 2);
+  const second = bindJsCallback(mock.lib, { ret: "i32", params: [] }, () => 2);
   revokeCallback(mock.lib, second.handle);
   expect(() => second[Symbol.dispose]()).not.toThrow();
-  const third = bindJsCallback(mock.lib, {ret: "i32", params: []}, () => 3);
+  const third = bindJsCallback(mock.lib, { ret: "i32", params: [] }, () => 3);
   expect(mock.lib.bffi_callback_revoke?.(third.handle)).toBe(0);
   expect(() => disposeLib(mock.lib)).not.toThrow();
   expect(() => third[Symbol.dispose]()).not.toThrow();
@@ -211,12 +203,12 @@ test("explicit revoke, handle revoke and library disposal share retirement", () 
 
 test("self-revoke leaves the trampoline executable until return", async () => {
   const mock = makeCallbackMock();
-  const bound = bindJsCallback(mock.lib, {ret: "i32", params: []}, () => {
+  const bound = bindJsCallback(mock.lib, { ret: "i32", params: [] }, () => {
     bound.revoke();
     return 42;
   });
   const pointer = Number(mock.jsBinds.get(bound.handle)?.jsPtr) as ReturnType<typeof ptr>;
-  const call = CFunction({ptr: pointer, args: [], returns: "i32"});
+  const call = CFunction({ ptr: pointer, args: [], returns: "i32" });
   try {
     expect(call()).toBe(42);
     expect(mock.jsBinds.has(bound.handle)).toBe(false);
@@ -237,7 +229,7 @@ test("a failed bind closes the JS trampoline", () => {
     original.call(this);
   };
   try {
-    expect(() => bindJsCallback(mock.lib, {ret: "i32", params: []}, () => 1)).toThrow();
+    expect(() => bindJsCallback(mock.lib, { ret: "i32", params: [] }, () => 1)).toThrow();
     expect(closed).toBe(1);
   } finally {
     JSCallback.prototype.close = original;

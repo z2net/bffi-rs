@@ -1,5 +1,9 @@
 # AGENTS.md - Правила для AI-агентов и контрибьюторов
 
+В bffi линия Bun 1.5.x обозначена LTS. Разработка, обязательный CI и выпуск
+используют 1.5.0. Bun 1.4.x начиная с 1.4.2 поддерживается по возможности
+(BE), без отдельной реализации. Это политика bffi.
+
 [English](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) | **[Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/AGENTS.md)** | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/AGENTS.md)
 
 Этот файл определяет, как люди и AI-агенты должны работать над **bffi-rs**.
@@ -133,15 +137,16 @@ bun install
 ### Часто используемые команды
 
 ```bash
-bun run lint          # oxlint
-bun run typecheck     # tsc
+bun run lint          # bun lint --no-script
+bun run typecheck     # bun check --no-script
 bun run build         # собирает эталонную cdylib (release)
-bun run test:js       # прогоняет юнит-тесты пакетов (bun test packages)
+bun run test:js       # прогоняет юнит-тесты пакетов (bun test packages scripts/profiling)
 bun run ci            # полный CI-паритет: lint, typecheck, fmt, clippy, тесты, JS-тесты
 cargo check
-cargo test
-cargo fmt
-cargo clippy
+bun run test
+bun run fmt
+bun run fmt:check
+bun run clippy
 ```
 
 ### Стиль коммитов

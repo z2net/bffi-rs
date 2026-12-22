@@ -18,7 +18,6 @@ export type { Api };
  * integrity digest (`Bun.file` readers are async). */
 export async function createNative(libraryPath?: string): Promise<Api> {
   return createApiFromJson(
-    libraryPath ??
-      (await resolvePlatformBinary("@z2net/bffi-native", { binary: "bffi_native" })),
+    libraryPath ?? (await resolvePlatformBinary("@z2net/bffi-native", { binary: "bffi_native" })),
   );
 }

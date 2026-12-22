@@ -7,6 +7,36 @@ any minor).
 
 ## [Unreleased]
 
+### Integration
+
+- Validate named records, enum payloads and nullable sequences before
+  code generation or inspection. Report the offending JSON path for
+  unknown types and inline cycles. See [wire validation](docs/WIRE-VALIDATION.md).
+- Keep inspector JSON v1 and exit codes, add staged failures, native
+  verification status and `comparison.structuredChanges`. Shared validation
+  now rejects incompatible known TS and ABI pairs.
+- Register multiple trusted crates by alias in `Bun.build`, retain
+  `bffi:local` (including JS without Bun types) and expose `openCallbacks()`.
+  Registry declaration generation uses `@types/bun`. Rebuild emitters that omit
+  the ABI version or exports hash. Ship sidecars with the application.
+- Migrate profiler reports to `schemaVersion: 2` and `runs[].scenarios`.
+  Iterations count operations per scenario, with stream elements separate.
+  `--mode aot` runs AOT alone and `--aot` retains the JIT/AOT pair.
+- Select the short profiling smoke independently from the native matrix.
+  Full profiling stays manual. Linux x64 verified locally, other hosts pending.
+
+### Developer tools
+
+- Inspect local manifests with `bffi inspect` or `inspect()`. Native
+  handshake requires an explicit trusted library path.
+- Build one trusted Cargo project via `@z2net/bffi/plugin` and ship the
+  sidecar. Add bounded host measurements via `bun run profile`.
+- Designate Bun 1.5.x as the bffi LTS line and 1.4.x from 1.4.2 as
+  best effort. Keep 1.5.0 required and Linux 1.4 smoke checks advisory.
+- Use Bun's built-in lint, check, fmt and test commands. Preserve custom
+  lint rules, remove direct Oxlint and TypeScript dependencies and format
+  authored TypeScript separately from generated files.
+
 ### Diagnostics
 
 - Add opt-in `check` and `doctor` JSON v1 and bounded `--diff` locations.

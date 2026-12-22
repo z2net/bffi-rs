@@ -44,9 +44,7 @@ const wireTextDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true 
  * `1..=0xFFFFFFFF`. */
 export function setMaxWirePayload(limit: number): void {
   if (!Number.isInteger(limit) || limit <= 0 || limit > 0xffffffff) {
-    throw new Error(
-      `invalid max wire payload: ${limit} (must be an integer between 1 and 4294967295)`,
-    );
+    throw new Error(`invalid max wire payload: ${limit} (must be an integer between 1 and 4294967295)`);
   }
   maxWirePayload = limit;
 }
@@ -54,15 +52,7 @@ export function setMaxWirePayload(limit: number): void {
 /** A decoded wire value: composites decode positionally, an error
  * item decodes into an `Error` instance. */
 export type WireValue =
-  | undefined
-  | number
-  | bigint
-  | boolean
-  | string
-  | Uint8Array
-  | WireValue[]
-  | { fields: WireValue[] }
-  | Error;
+  undefined | number | bigint | boolean | string | Uint8Array | WireValue[] | { fields: WireValue[] } | Error;
 /**
  * Decodes one `[tag][payload]` record into a JS value. The bytes view
  * MUST be a subarray starting at the record; `Bytes` payloads are
@@ -92,11 +82,7 @@ export function decodeAt(bytes: Uint8Array, offset: number, depth = 0): Decoded 
   if (tag === undefined) {
     throw new Error(`truncated wire payload at offset ${offset}`);
   }
-  const view = new DataView(
-    bytes.buffer,
-    bytes.byteOffset,
-    bytes.byteLength,
-  );
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   switch (tag) {
     case TAG_UNIT:
       return { value: undefined, next: offset + 1 };
@@ -195,9 +181,7 @@ function requireHeader(bytes: Uint8Array, offset: number, size: number): void {
 /** Builds the truncated-payload error (`declared N bytes at offset X,
  * have M`). */
 function truncated(declared: number, offset: number, have: number): Error {
-  return new Error(
-    `wire payload truncated: declared ${declared} bytes at offset ${offset}, have ${have}`,
-  );
+  return new Error(`wire payload truncated: declared ${declared} bytes at offset ${offset}, have ${have}`);
 }
 
 /** Builds the over-ceiling error for a declared length/count. */

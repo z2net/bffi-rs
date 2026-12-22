@@ -23,10 +23,18 @@ export async function diagnose(command: "check" | "doctor", argv: string[]): Pro
   try {
     const root = config ? rootFromConfigPath(config) : await findProjectRoot(start);
     if ("config" in args.flags && (!config || !/(?:^|[\\/])\.bffi[\\/]bffi\.json$/.test(config))) {
-      results = [{ id: "config", name: "config", ok: false, detail: "expected --config <project>/.bffi/bffi.json" }];
+      results = [
+        { id: "config", name: "config", ok: false, detail: "expected --config <project>/.bffi/bffi.json" },
+      ];
     } else if (!root) {
-      results = [{ id: "config", name: "config (.bffi/bffi.json)", ok: false,
-        detail: `not found from ${start}. Run bffi init or pass --root <project>` }];
+      results = [
+        {
+          id: "config",
+          name: "config (.bffi/bffi.json)",
+          ok: false,
+          detail: `not found from ${start}. Run bffi init or pass --root <project>`,
+        },
+      ];
     } else {
       const run = command === "doctor" ? runDoctorChecks : runProjectChecks;
       results = (await run(root, diff)).results;
@@ -35,7 +43,10 @@ export async function diagnose(command: "check" | "doctor", argv: string[]): Pro
     results = [{ id: "project", name: "project", ok: false, detail: describeError(error) }];
   }
   const checks = results.map(({ id, name, ok, detail }) => ({
-    id, name: describeError(name), ok, detail: describeError(detail),
+    id,
+    name: describeError(name),
+    ok,
+    detail: describeError(detail),
   }));
   const ok = checks.every((item) => item.ok);
   if (flagBool(args, "json")) writeOut(JSON.stringify({ version: 1, command, ok, checks }));

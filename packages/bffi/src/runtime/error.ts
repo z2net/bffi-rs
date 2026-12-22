@@ -150,9 +150,7 @@ export function makeTakeError(lib: FfiLib): (status?: number) => BffiNativeError
         const sLen = Number(stackLen(handle));
         const sPointer = stackPtr(handle) as unknown as number;
         if (sLen > 0 && sPointer) {
-          error.nativeStack = decoder.decode(
-            readPointer(sPointer, sLen),
-          );
+          error.nativeStack = decoder.decode(readPointer(sPointer, sLen));
         }
       }
       return error;

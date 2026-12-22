@@ -8,8 +8,7 @@ import { joinOut } from "@z2net/bffi";
 import { flagBool, flagString, parseArgs, type ParsedArgs } from "#cli/args.ts";
 import { EXIT, writeErr, writeOut } from "#cli/output.ts";
 
-export const usage =
-  `bffi fetch --repo <owner/repo> --tag <v> --asset <file> [--sha256 <hex>] [--allow-unsigned] [--out <dir>]`;
+export const usage = `bffi fetch --repo <owner/repo> --tag <v> --asset <file> [--sha256 <hex>] [--allow-unsigned] [--out <dir>]`;
 
 /** How the digest check should run for one download. */
 export interface DigestPolicy {
@@ -24,10 +23,7 @@ export interface DigestPolicy {
  * then the sidecar digest applies, else "required" without a digest
  * (the caller must refuse to install). Digests are normalized to
  * lowercase hex. */
-export function resolveDigestPolicy(
-  args: ParsedArgs,
-  sidecarDigest: string | undefined,
-): DigestPolicy {
+export function resolveDigestPolicy(args: ParsedArgs, sidecarDigest: string | undefined): DigestPolicy {
   const flagged = flagString(args, "sha256")?.trim().toLowerCase();
   if (flagged !== undefined && flagged !== "") {
     return { mode: "required", digest: flagged };
@@ -103,7 +99,9 @@ export async function fetchCmd(argv: string[]): Promise<number> {
     hasher.update(bytes);
     const actual = hasher.digest("hex");
     if (actual !== policy.digest) {
-      writeErr(`fetch: sha256 mismatch (expected ${policy.digest}, got ${actual}). Verify the release and trusted digest before retrying`);
+      writeErr(
+        `fetch: sha256 mismatch (expected ${policy.digest}, got ${actual}). Verify the release and trusted digest before retrying`,
+      );
       return EXIT.fail;
     }
   }

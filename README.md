@@ -12,6 +12,12 @@
 
 </div>
 
+bffi designates Bun 1.5.x as its LTS line for active development.
+Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
+from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
+legacy implementation or dependencies. These labels describe bffi policy
+and imply no upstream LTS designation or guarantee for untested versions.
+
 **Experimental 0.x developer preview.** The declared Bun floor is a compatibility target. Only load trusted code. See the [roadmap](ROADMAP.md) and [CI checks](docs/CI-CD.md).
 
 Regenerate bindings after updating the loader. Both API factories check the ABI. Use `using` for classes, streams and the API. Dispose requests cancellation, so pump the owning loop until pending promises settle. Older binaries without revocable v2 wakes use polling.
@@ -28,7 +34,7 @@ See [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) 
 - [docs/CONTRIBUTING.md](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) - how to contribute (branching, commits, PRs)
 - [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) - engineering rules for humans and AI agents
 - [packages/bffi](https://github.com/z2net/bffi-rs/blob/main/packages/bffi) - `@z2net/bffi`: the typed loader + build pipeline (see its README)
-- [packages/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli) - `@z2net/bffi-cli`: the `bffi` CLI (init, build, check, doctor, codegen, pack, fetch)
+- [packages/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli) - `@z2net/bffi-cli`: the `bffi` CLI (init, inspect, build, check, doctor, codegen, pack, fetch)
 - [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native) - `@z2net/bffi-native`: the reference native module (platform npm package family)
 - [bffi-examples](https://github.com/z2net/bffi-examples) - example modules, each doubling as an e2e suite (sqlite, records, streams, errors, async, event-loop, callbacks, workers, wry)
 - [SECURITY.md](https://github.com/z2net/bffi-rs/blob/main/SECURITY.md) - security policy
@@ -50,15 +56,16 @@ See [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) 
 | `crates/bffi-macros` | The proc-macro crate ([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)): `#[bffi]`, `#[bffi_async]`, `#[bffi_class]`, `#[bffi_impl]`, `#[bffi_constructor]` |
 | `crates/bffi-native` | The reference cdylib (`add`/`shout`/`version` + runtime ABI); source of the `@z2net/bffi-native` platform package family |
 | `packages/bffi` | Bun-only JS integration package: config, full pipeline (build → json → api.gen), typed loader (npm: `@z2net/bffi`) |
-| `packages/bffi-cli` | The `bffi` CLI: init, build, codegen, pack, fetch, check, doctor (npm: `@z2net/bffi-cli`) |
+| `packages/bffi-cli` | The `bffi` CLI: init, inspect, build, codegen, pack, fetch, check, doctor (npm: `@z2net/bffi-cli`) |
 
 ## Getting started
 
 ```sh
-bun install          # installs dependencies + git hooks (lefthook)
+bun install --frozen-lockfile
+bun run lefthook install  # optional local hooks
 bun run build        # builds the reference cdylib (release)
-bun run test:js      # runs the package unit tests (bun test packages)
-bun run check        # oxlint + tsc + cargo check
+bun run test:js      # runs the package unit tests (bun test packages scripts/profiling)
+bun run check        # bun lint + bun check + cargo check
 bun run ci           # full CI parity: lint, typecheck, fmt, clippy, tests, JS tests
 ```
 
@@ -83,7 +90,7 @@ and diff.
 The generated factory emits one SPECIALIZED wrapper per function,
 method and field - the native symbol and the out-slot are hoisted,
 argument encoding and result decoding are inlined, and every
-signature is annotated against the embedded schema so `tsc` checks
+signature is annotated against the embedded schema so `bun check` checks
 the generated file with the exact types you consume.
 
 This illustrative module exports a pump wrapper around `bffi::pump()` in addition to its application functions.
@@ -157,6 +164,22 @@ published packages (the repo's CI runs the suites): sqlite (the full
 pipeline over rusqlite, the entry example), records, streams, errors,
 async, event-loop, callbacks, workers and wry.
 
+## Inspect, build and profile
+
+- `bun bffi inspect crates/bffi-native/.bffi/bffi.api.json --json` reads
+  metadata. Add `--compare other.json` for changes. Only `--library` loads
+  a trusted local binary. The [inspector](docs/ABI-INSPECTOR.md) reports
+  structured changes and review hints. Schema v1 has no Rust source signatures.
+- [Build trusted local crates](docs/BUN-PLUGIN.md) with `@z2net/bffi/plugin`.
+  Register specific aliases or retain the single `bffi:local` form. Ship
+  every emitted native library with the bundle, including standalone apps.
+- [Build the profiling fixture](scripts/profiling/README.md) and run
+  `bun run profile --json` for schema 2 measurements. Use `--mode aot`
+  for a prebuilt AOT worker alone or `--aot` for a paired run. These
+  experimental paths were tested on Linux x64. Windows and macOS await verification.
+- See [tested runtime versions](docs/CI-CD.md#runtime-policy) and
+  `bun run fmt:check` for the combined TypeScript and Rust format check.
+
 ## Benchmarks
 
 JS boundary throughput of the reference library `bffi-native`,
@@ -178,7 +201,7 @@ never from a maintainer's machine.
 ## Conventions
 
 - Conventional Commits are enforced by a `commit-msg` hook (`scripts/commit-msg.sh`).
-- Pre-commit runs oxlint, `tsc --noEmit`, `cargo fmt --check` and clippy.
+- Pre-commit runs `bun lint`, `bun check`, `bun fmt --check`, `cargo fmt --check` and clippy.
 - Pre-push runs the workspace tests.
 - GitHub Actions CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main` / `dev/main` (Rust matrix: ubuntu / windows / macos, plus a JS job); `bun run ci` remains the local parity command.
 

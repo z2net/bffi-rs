@@ -99,7 +99,10 @@ describe("bffi check / doctor", () => {
   });
 
   test("invalid ABI reports expected and actual once, without dependent drift noise", async () => {
-    await Bun.write(`${BFFI_DIR}/bffi.api.json`, JSON.stringify({ ...JSON.parse(VALID_LOADER_JSON), abiVersion: 7 }));
+    await Bun.write(
+      `${BFFI_DIR}/bffi.api.json`,
+      JSON.stringify({ ...JSON.parse(VALID_LOADER_JSON), abiVersion: 7 }),
+    );
     try {
       const { code, stdout } = runCli(["doctor", "--json", "--root", ROOT]);
       expect(code).toBe(2);
@@ -137,10 +140,7 @@ describe("bffi check / doctor", () => {
   });
 
   test("doctor fails when the config version is unsupported", async () => {
-    await Bun.write(
-      `${BFFI_DIR}/bffi.json`,
-      JSON.stringify({ ...VALID_CONFIG, bffi: 99 }, null, 2),
-    );
+    await Bun.write(`${BFFI_DIR}/bffi.json`, JSON.stringify({ ...VALID_CONFIG, bffi: 99 }, null, 2));
     const { code, stdout } = runCli(["doctor", "--root", ROOT]);
     expect(code).toBe(2);
     expect(stdout).toContain("config");

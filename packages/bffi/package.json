@@ -33,6 +33,7 @@
     "./loader": "./src/loader/index.ts",
     "./pipeline": "./src/pipeline/index.ts",
     "./codegen": "./src/codegen/index.ts",
+    "./plugin": "./src/plugin/index.ts",
     "./package.json": "./package.json"
   },
   "files": [

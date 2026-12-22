@@ -74,9 +74,10 @@ export function wrapTask<T extends WireValue = WireValue>(
               // The ret ts is the promised spelling (`Promise<Sample>` /
               // `Promise<Sample | null>`): the wire payload is the
               // inner value's encoding.
-              const inner = retTs.startsWith("Promise<") && retTs.endsWith(">")
-                ? retTs.slice("Promise<".length, -1)
-                : retTs;
+              const inner =
+                retTs.startsWith("Promise<") && retTs.endsWith(">")
+                  ? retTs.slice("Promise<".length, -1)
+                  : retTs;
               // `Option::None` rides the unit record (undefined) and
               // maps to `null` for the `| null` spellings.
               if (inner.endsWith(" | null") && decoded === undefined) {
@@ -85,9 +86,7 @@ export function wrapTask<T extends WireValue = WireValue>(
               }
               const tables = tablesOf(json);
               if (isCompositeTs(inner, tables)) {
-                const bare = inner.endsWith(" | null")
-                  ? inner.slice(0, -" | null".length)
-                  : inner;
+                const bare = inner.endsWith(" | null") ? inner.slice(0, -" | null".length) : inner;
                 resolve(wireToJs(tables, bare, decoded, "task") as T);
                 return;
               }
@@ -117,16 +116,16 @@ export function wrapTask<T extends WireValue = WireValue>(
       activeCallbacks.add(rejectCb);
       unregister = registerDisposer(lib, dispose);
       const out = new Uint32Array(1);
-      const status = sym(lib, "bffi_async_attach")(
-        task,
-        BigInt(resolveCb.ptr),
-        BigInt(rejectCb.ptr),
-        out,
-      );
+      const status = sym(lib, "bffi_async_attach")(task, BigInt(resolveCb.ptr), BigInt(rejectCb.ptr), out);
       if (status !== ErrorCode.Ok) {
         cleanup();
         const takeError = makeTakeError(lib);
-        reject(Object.assign(takeError(Number(status)) ?? new Error(`bffi_async_attach failed: ${String(status)}`), { stage: "async.attach", code: Number(status) }));
+        reject(
+          Object.assign(
+            takeError(Number(status)) ?? new Error(`bffi_async_attach failed: ${String(status)}`),
+            { stage: "async.attach", code: Number(status) },
+          ),
+        );
       }
     } catch (error) {
       cleanup();
@@ -146,7 +145,10 @@ export function wrapTask<T extends WireValue = WireValue>(
  */
 export async function pumpUntil<T>(promise: Promise<T>, pump: () => unknown): Promise<T> {
   const settled = Promise.withResolvers<true>();
-  void promise.then(() => settled.resolve(true), () => settled.resolve(true));
+  void promise.then(
+    () => settled.resolve(true),
+    () => settled.resolve(true),
+  );
   for (;;) {
     // The loop condition is the race result itself: the settle signal
     // (fired from the promise callbacks above) versus a fresh tick,

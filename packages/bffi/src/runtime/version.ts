@@ -22,21 +22,14 @@ function parseTuple(version: string): [number, number, number] | undefined {
   if (!match) {
     return undefined;
   }
-  return [
-    Number(match[1]),
-    Number(match[2]),
-    match[3] === undefined ? 0 : Number(match[3]),
-  ];
+  return [Number(match[1]), Number(match[2]), match[3] === undefined ? 0 : Number(match[3])];
 }
 
 /**
  * Whether `version` satisfies the minimum. `undefined` (no Bun
  * runtime) and unparsable strings are `false`.
  */
-export function bunVersionSatisfies(
-  version: string | undefined,
-  min: string = MIN_BUN_VERSION,
-): boolean {
+export function bunVersionSatisfies(version: string | undefined, min: string = MIN_BUN_VERSION): boolean {
   const current = version === undefined ? undefined : parseTuple(version);
   const required = parseTuple(min);
   if (current === undefined || required === undefined) {

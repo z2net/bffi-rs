@@ -1,5 +1,8 @@
 # AGENTS.md - AI 代理与贡献者规则
 
+bffi 将 Bun 1.5.x 作为项目的 LTS 系列，开发、必需的 CI 和发布固定使用 1.5.0。
+Bun 1.4.x 从 1.4.2 起仅尽力兼容 (BE)，不维护独立实现。这是 bffi 自身的支持策略。
+
 [English](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/AGENTS.md) | **简体中文**
 
 本文件定义了人类与 AI 代理在 **bffi-rs** 上工作时必须遵循的规则。
@@ -130,15 +133,16 @@ bun install
 ### 常用命令
 
 ```bash
-bun run lint          # oxlint
-bun run typecheck     # tsc
+bun run lint          # bun lint --no-script
+bun run typecheck     # bun check --no-script
 bun run build         # 构建参考 cdylib(release)
-bun run test:js       # 运行包的单元测试(bun test packages)
+bun run test:js       # 运行包的单元测试(bun test packages scripts/profiling)
 bun run ci            # full CI parity: lint, typecheck, fmt, clippy, tests, JS tests
 cargo check
-cargo test
-cargo fmt
-cargo clippy
+bun run test
+bun run fmt
+bun run fmt:check
+bun run clippy
 ```
 
 ### 提交风格

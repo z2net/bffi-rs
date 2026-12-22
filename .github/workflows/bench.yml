@@ -29,15 +29,14 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build the reference library (release)
-        run: cargo build --locked --release -p bffi-native
+        run: bun run build:native
 
       - name: Run the boundary benchmark
-        run: bun scripts/bench/bench.ts
+        run: bun run bench
 
       - name: Profile native operations on the host
         run: |
-          cargo build --locked --release --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile
-          target/profile/release/profile-fixture > target/profile/module.json
+          bun run build:profile
           bun build --compile --aot scripts/profiling/worker.ts --outfile target/profile/worker-aot
           BFFI_PROFILE_E2E=1 BFFI_PROFILE_AOT=1 bun test scripts/profiling
           bun run profile

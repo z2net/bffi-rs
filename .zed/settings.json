@@ -63,18 +63,18 @@
     },
     "TypeScript": {
       "language_servers": ["!typescript-language-server", "vtsls", "..."],
-      "format_on_save": "on",
+      "format_on_save": "off",
       "formatter": "language_server",
       "tab_size": 2,
     },
     "TSX": {
       "language_servers": ["!typescript-language-server", "vtsls", "..."],
-      "format_on_save": "on",
+      "format_on_save": "off",
       "formatter": "language_server",
     },
     "JavaScript": {
       "language_servers": ["!typescript-language-server", "vtsls", "..."],
-      "format_on_save": "on",
+      "format_on_save": "off",
       "formatter": "language_server",
       "tab_size": 2,
     },

@@ -6,4 +6,5 @@
 # automatically and the repository pin stays untouched. Never merge
 # this file with the repository one.
 [toolchain]
-channel = "nightly"
+channel = "nightly-2026-08-21"
+profile = "minimal"

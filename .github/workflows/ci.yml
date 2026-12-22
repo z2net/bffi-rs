@@ -1,6 +1,6 @@
 name: CI
 
-# CI parity with `bun run ci`, spread across the operating systems the
+# Local `bun run ci` checks plus selected jobs across the operating systems the
 # foundation is expected to support. The macOS runner is arm64, which
 # exercises the aarch64 NEON UTF-8 validation path.
 on:
@@ -84,15 +84,13 @@ jobs:
       # covering the optimized build of the lock-free and SIMD code
       - name: cargo test (release)
         if: matrix.os == 'ubuntu-latest'
-        run: bun run test:rust --release
+        run: bun run test:release
 
       # the tokio opt-in feature of the async module: keep the gated code
       # compiling and tested (one OS keeps the matrix cheap)
       - name: cargo test bffi-async (tokio feature)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo clippy --locked -p bffi --features tokio --all-targets -- -D warnings
-          cargo test --locked -p bffi --features tokio
+        run: bun run test:tokio
 
       # minimal feature slices must compile: the facade re-exports are
       # feature-gated, and this step keeps them from rotting (one OS,
@@ -101,19 +99,7 @@ jobs:
       # historical spellings.
       - name: cargo check bffi (feature slices)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo check --locked -p bffi --no-default-features
-          cargo check --locked -p bffi --no-default-features --features core
-          cargo check --locked -p bffi --no-default-features --features types
-          cargo check --locked -p bffi --no-default-features --features error
-          cargo check --locked -p bffi --no-default-features --features dts
-          cargo check --locked -p bffi --no-default-features --features object
-          cargo check --locked -p bffi --no-default-features --features build
-          cargo check --locked -p bffi --no-default-features --features callback
-          cargo check --locked -p bffi --no-default-features --features event-loop
-          cargo check --locked -p bffi --no-default-features --features stream
-          cargo check --locked -p bffi --no-default-features --features class
-          cargo check --locked -p bffi --no-default-features --features macros,async
+        run: bun run check:features
 
   js:
     needs: plan
@@ -153,10 +139,8 @@ jobs:
       - name: Prepare the bounded Linux profile smoke
         if: needs.plan.outputs.profile == 'true'
         run: |
-          cargo fmt --manifest-path scripts/profiling/fixture/Cargo.toml --check
-          cargo clippy --locked --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile --all-targets -- -D warnings
-          cargo build --locked --release --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile
-          target/profile/release/profile-fixture > target/profile/module.json
+          bun run check:profile
+          bun run build:profile
 
       - name: Bun unit tests and selected profile smoke
         env:
@@ -190,48 +174,10 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Build the release cdylib
-        run: cargo build --locked --release -p bffi-native
-
-      - name: Verify native descriptor and generated API copies
-        shell: bash
-        run: |
-          cargo run --locked --release -p bffi-native --bin emit-json
-          bun run codegen crates/bffi-native/.bffi/bffi.api.json -o target/reference.gen.ts
-          git diff --exit-code -- crates/bffi-native/.bffi/bffi.api.json
-          diff -b target/reference.gen.ts packages/native/src/api.gen.ts
-          diff -b target/reference.gen.ts crates/bffi-native/.bffi/api.gen.ts
-
-      # Both E2E tests otherwise skip when the library is missing. Fail
-      # explicitly instead of accepting a green run with skipped tests.
-      - name: Verify native library is present
-        run: >-
-          bun -e "const f = process.platform === 'win32' ? 'bffi_native.dll' : process.platform === 'darwin' ? 'libbffi_native.dylib' : 'libbffi_native.so'; if (!(await Bun.file('target/release/' + f).exists())) throw Error('missing release cdylib: ' + f)"
-
-      # Separate processes keep the process-global Rust callback state
-      # in one test suite from leaking into the next.
-      - name: E2E real callback string round trip
-        run: bun test packages/bffi/test/e2e-string-return.test.ts
-
-      - name: E2E real cross-worker callback delivery
-        run: bun test packages/bffi/test/e2e-workers.test.ts
-
-      - name: Build mixed async and stream fixture
-        run: cargo build --locked --release --manifest-path packages/bffi/test/testdata/async-fixture/Cargo.toml --target-dir target/async-fixture
-
-      - name: E2E real generated and generic mixed module
-        run: bun test packages/bffi/test/e2e-async.test.ts
-
-      - name: E2E CLI init, build, import and check
-        run: bun test packages/bffi-cli/test/scaffold-e2e.test.ts
-
-      - name: Verify the mixed fixture with the inspector
-        run: bun test packages/bffi-cli/test/inspect.test.ts -t "trusted mixed"
-
-      - name: Relocate single and mixed plugin consumers
+      - name: Build, check generated API and run isolated native suites
         env:
           BFFI_COMPAT_OUTPUT: ${{ runner.temp }}/bffi-consumer
-        run: bun test packages/bffi/test/e2e-plugin.test.ts packages/bffi/test/e2e-plugin-registry.test.ts -t "bundle a trusted|two same-name cdylibs"
+        run: bun run test:native
 
       - name: Best-effort Bun 1.4 compatibility (Linux x64)
         if: runner.os == 'Linux'
@@ -263,7 +209,7 @@ jobs:
           exit "$failed"
 
       - name: Smoke-test generated and generic loaders
-        run: bun scripts/bench/bench.ts --smoke
+        run: bun run bench --smoke
 
   # supply-chain policy: license/ban/source checks are strict, the
   # RUSTSEC advisory scan is informational until 1.0 (known advisories
@@ -284,17 +230,21 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
       - uses: taiki-e/install-action@cargo-deny
 
       - name: cargo deny check (advisories, bans, licenses, sources)
-        run: cargo deny check
+        run: bun run deny
 
-      # advisories are informational until 1.0
+      # cargo-deny blocks vulnerabilities. Only this extra audit is informational.
       - uses: taiki-e/install-action@cargo-audit
 
       - name: cargo audit
         continue-on-error: true
-        run: cargo audit
+        run: bun run audit:rust
 
 
   # Require this stable check in branch protection. Skips are only valid

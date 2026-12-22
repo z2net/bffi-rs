@@ -7,6 +7,19 @@ any minor).
 
 ## [Unreleased]
 
+### Development
+
+- Give parallel hazard tests distinct marker addresses to avoid observing
+  another test’s active publication.
+- Share Bun entry points for release, Tokio, feature checks, native tests,
+  profiling fixtures and packaging builds across local development and CI.
+  `bun run build` now emits the reference metadata and target/reference.gen.ts.
+- Check the locked dependency policy with optional features enabled.
+  Update serde_json and Tokio for RustSec advisories and replace yanked
+  serde family and pin-project-lite versions in Cargo.lock.
+- Pin the isolated fuzz nightly and add bounded host-aware smoke runs.
+  Align editor tasks and translated contributor guides with Bun 1.5.0.
+
 ### Integration
 
 - Validate named records, enum payloads and nullable sequences before

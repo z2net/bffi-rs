@@ -1,11 +1,11 @@
 # Lefthook config - https://lefthook.dev
-# Install/refresh hooks after edits: bunx lefthook install
+# Install/refresh hooks after edits: bun run lefthook install
 
 pre-commit:
   commands:
     bun-lint:
       tags: js lint
-      glob: "*.{ts,tsx,js,mjs,cjs}"
+      glob: "*.{ts,tsx,js,mjs,cjs,mts,cts}"
       exclude:
         - "*.d.ts"
       run: bun run lint

@@ -1,6 +1,6 @@
 # bffi
 
-**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the minimum runtime target. Raw callback, resolver and stream wake addresses require explicit unsafe contracts. Keep trampolines alive through delivery. Pump outstanding tasks after cancellation and discard unattached tasks. Rebuild the native library to opt into revocable stream wakes via `bffi_stream_set_wake_v2`.
+**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Raw callback, resolver and stream wake addresses require explicit unsafe contracts. Keep trampolines alive through delivery. Pump outstanding tasks after cancellation and discard unattached tasks. Rebuild the native library to opt into revocable stream wakes via `bffi_stream_set_wake_v2`.
 
 [![Crates.io](https://img.shields.io/crates/v/bffi)](https://crates.io/crates/bffi)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3DA639)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)

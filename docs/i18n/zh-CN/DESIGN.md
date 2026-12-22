@@ -39,7 +39,7 @@ flowchart LR
 
 **Rust 侧,自底向上。** 发布的 crate `bffi` 以 feature 门控的模块形式容纳整个技术栈,并保留合并前的名称(`bffi::bffi_core`、`bffi::bffi_types` 等):`bffi-core` 是地基(世代句柄、对象注册表、边界策略);其上是 `bffi-error`(`BffiError` -> JS Error 的映射)、`bffi-types`(类型转换、SIMD UTF-8、共享的 wire 编解码)、`bffi-object`(ObjectWrap)、`bffi-callback`(双向回调与泛型回调 ABI)、`bffi-event-loop`(队列与排空)、`bffi-async`(把 Rust future 变成 JS Promise)、`bffi-dts`(描述符 IR 与渲染器)、`bffi-build`(运行时 ABI 导出与 loader JSON)。独立的过程宏 crate `bffi-macros`(物理上不可避免:过程宏无法存在于普通 crate 内)提供 `#[bffi]`、`#[bffi_async]` 与类宏,内部实现在其 `support`/`class` 模块中共享。门面以扁平方式再导出一切,外加宏展开默认引用的 `core`/`types`/`dts`/`object`/`build`/`r#async` 命名空间。`bffi-native` 是参考 cdylib。
 
-**JS 侧。** `@z2net/bffi`(packages/bffi)是配置驱动的流水线 - cargo build、loader JSON、生成 TypeScript、dlopen - 外加类型化的运行时加载器。`@z2net/bffi-cli`(packages/bffi-cli)是 `bffi` CLI:init、build、check、doctor、codegen、pack、fetch。`@z2net/bffi-native`(packages/native)是已发布的参考原生模块家族。
+**JS 侧。** `@z2net/bffi`(packages/bffi)是配置驱动的流水线 - cargo build、loader JSON、生成 TypeScript、dlopen - 外加类型化的运行时加载器。`@z2net/bffi-cli`(packages/bffi-cli)是 `bffi` CLI:init、inspect、build、check、doctor、codegen、pack、fetch。`@z2net/bffi-native`(packages/native)是已发布的参考原生模块家族。
 
 **一个导出是如何流转的。** 每个被注解的条目在编译期产出两样东西:一个 ABI 形状统一(状态码 + out 参数)的薄 C 包装函数(shim),以及一个描述符。描述符按 crate 聚合成单一的模块定义;这份聚合就是关于导出的完整、机器可读的事实。正因为这份模式是完整的,JS 侧才能泛型地驱动一切 - 符号查找、参数编组、结果与错误解码 - 无需任何手写绑定。
 

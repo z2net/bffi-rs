@@ -17,7 +17,7 @@ the flags, and the exit-code contract.
 
 ```sh
 bun add -d @z2net/bffi-cli      # installs the `bffi` executable
-bunx bffi --help                # or run without installing
+bun bffi --help                 # run the local executable
 ```
 
 The `bin` entry is `bin/bffi.ts` with a `#!/usr/bin/env bun` shebang -
@@ -213,7 +213,7 @@ Build locally from the repo root:
 
 ```sh
 bun run compile:cli              # current host target only (default)
-bun scripts/compile-cli.ts --all # every shipped target
+bun run compile:cli --all # every shipped target
 ```
 
 Output lands in `target/compiled/bffi-<triple>[.exe]` (gitignored),

@@ -60,13 +60,22 @@ See [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) 
 
 ## Getting started
 
+In a Bun project, install the loader and local CLI.
+
+```sh
+bun add @z2net/bffi
+bun add -d @z2net/bffi-cli
+bun bffi --help
+```
+
+For repository development see the [command table](docs/CONTRIBUTING.md#useful-commands).
+The build emits the reference cdylib, metadata and target/reference.gen.ts.
+
 ```sh
 bun install --frozen-lockfile
-bun run lefthook install  # optional local hooks
-bun run build        # builds the reference cdylib (release)
-bun run test:js      # runs the package unit tests (bun test packages scripts/profiling)
-bun run check        # bun lint + bun check + cargo check
-bun run ci           # full CI parity: lint, typecheck, fmt, clippy, tests, JS tests
+bun run build
+bun run ci
+bun run test:native
 ```
 
 The internal modules (core, types, error, object, dts, build,
@@ -201,9 +210,9 @@ never from a maintainer's machine.
 ## Conventions
 
 - Conventional Commits are enforced by a `commit-msg` hook (`scripts/commit-msg.sh`).
-- Pre-commit runs `bun lint`, `bun check`, `bun fmt --check`, `cargo fmt --check` and clippy.
+- Pre-commit uses the Bun scripts for lint, format checks, types and Clippy.
 - Pre-push runs the workspace tests.
-- GitHub Actions CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `main` / `dev/main` (Rust matrix: ubuntu / windows / macos, plus a JS job); `bun run ci` remains the local parity command.
+- CI selects jobs by changed paths. See [CI and releases](docs/CI-CD.md).
 
 ## License
 

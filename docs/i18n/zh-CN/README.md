@@ -54,17 +54,18 @@ Bun 的绑定框架 - [Bun](https://bun.sh) 的 napi-rs 等价物,构建于 `bun
 
 ## 快速开始
 
-```sh
-bun install          # 安装依赖 + git 钩子(lefthook)
-bun run build        # 构建参考 cdylib(release)
-bun run test:js      # 运行包的单元测试(bun test packages scripts/profiling)
-bun run check        # bun lint + bun check + cargo check
-bun run ci           # 完整 CI 对齐:lint、typecheck、fmt、clippy、测试、JS 测试
-```
+在 Bun 项目中运行 `bun add @z2net/bffi` 和 `bun add -d @z2net/bffi-cli`，
+然后用 `bun bffi --help` 验证安装。Rust 端使用 `bffi` 并启用所需特性。
 
-编写原生模块时,依赖 [`bffi`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi)
-(门面:一个依赖覆盖整个栈);使用属性宏时,还需依赖其展开所引用的
-`bffi-core`/`bffi-types`/`bffi-dts` 等 crate。
+在仓库根目录开发时请参阅[命令表](../../CONTRIBUTING.md#useful-commands)。
+构建会生成 cdylib、元数据和 target/reference.gen.ts。
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun run ci
+bun run test:native
+```
 
 ## 生成的 TypeScript API
 
@@ -96,9 +97,9 @@ await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_asy
 ## 约定
 
 - Conventional Commits 由 `commit-msg` 钩子(`scripts/commit-msg.sh`)强制执行。
-- pre-commit 运行 `bun lint`、`bun check`、`bun fmt --check`、`cargo fmt --check` 和 clippy。
+- pre-commit 使用 Bun 脚本运行 lint、格式检查、类型检查和 Clippy。
 - pre-push 运行 workspace 测试。
-- GitHub Actions CI(`.github/workflows/ci.yml`)在每个 pull request 以及向 `main` / `dev/main` 的推送上运行(Rust 矩阵:ubuntu / windows / macos,外加一个 JS 作业);`bun run ci` 仍是本地的对齐命令。
+- CI 根据变更路径选择检查。详见 [CI 与发布](../../CI-CD.md)。
 
 ## 许可证
 

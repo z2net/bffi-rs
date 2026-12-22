@@ -63,9 +63,9 @@ jobs:
           RUSTFLAGS: ${{ matrix.musl == 'true' && '-C target-feature=-crt-static' || '' }}
         run: |
           if [ -n "${{ matrix.target }}" ]; then
-            cargo build --locked --release -p bffi-native --target ${{ matrix.target }}
+            bun run build:native --target ${{ matrix.target }}
           else
-            cargo build --locked --release -p bffi-native
+            bun run build:native
           fi
 
       - name: Assemble the platform package (bffi pack)
@@ -76,7 +76,7 @@ jobs:
           else
             ARTIFACT="target/release/${{ matrix.artifact }}"
           fi
-          bun packages/bffi-cli/bin/bffi.ts pack \
+          bun run bffi pack \
             --src "$ARTIFACT" \
             --triple ${{ matrix.triple }} \
             --name @z2net/bffi-native \

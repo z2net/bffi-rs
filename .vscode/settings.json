@@ -6,7 +6,6 @@
   "editor.formatOnSaveMode": "file",
   "editor.codeActionsOnSave": {
     "source.fixAll": "explicit",
-    "source.fixAll.oxc": "explicit",
     "source.organizeImports": "explicit",
   },
   "editor.rulers": [80],
@@ -107,8 +106,6 @@
   // ============================================================
   // TypeScript / JavaScript / Bun
   // ============================================================
-  "typescript.tsdk": "node_modules/typescript/lib",
-  "typescript.enablePromptUseWorkspaceTsdk": true,
   "typescript.preferences.importModuleSpecifier": "relative",
   "typescript.preferences.importModuleSpecifierEnding": "minimal",
   "typescript.updateImportsOnFileMove.enabled": "always",
@@ -120,16 +117,6 @@
   "javascript.preferences.quoteStyle": "double",
 
   // ============================================================
-  // Oxlint / Oxc
-  // ============================================================
-  "oxc.enable": true,
-  "oxc.lint.enable": true,
-  "oxc.fmt.enable": true,
-  "oxc.typeAware": true,
-  "oxc.fixKind": "all",
-  "oxc.disableNestedConfig": false,
-
-  // ============================================================
   // Per-language formatter assignments
   // ============================================================
   "[rust]": {
@@ -138,16 +125,16 @@
     "editor.semanticHighlighting.enabled": true,
   },
   "[typescript]": {
-    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": false,
   },
   "[typescriptreact]": {
-    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": false,
   },
   "[javascript]": {
-    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": false,
   },
   "[javascriptreact]": {
-    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": false,
   },
   "[json]": {
     "editor.defaultFormatter": "vscode.json-language-features",

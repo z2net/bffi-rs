@@ -1,6 +1,6 @@
 # bffi-macros
 
-**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the minimum runtime target. Use matching versions of the facade, loader and CLI. Regenerate TypeScript when descriptors change. The loader checks ABI version, return slots and the supplied exports hash.
+**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Use matching versions of the facade, loader and CLI. Regenerate TypeScript when descriptors change. The loader checks ABI version, return slots and the supplied exports hash.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3DA639)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.98.0-DEA584?logo=rust&logoColor=white)](https://github.com/z2net/bffi-rs/blob/main/rust-toolchain.toml)
@@ -281,7 +281,7 @@ loader ships with the `bffi` crate and the `@z2net/bffi` npm package.
 ## Testing
 
 ```sh
-cargo test -p bffi-macros          # everything
+bun run test:rust                  # workspace, including macro UI tests
 ```
 
 Suites:

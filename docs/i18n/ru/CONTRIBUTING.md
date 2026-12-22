@@ -30,29 +30,25 @@
 ```bash
 # Установка / выбор тулчейна Rust
 rustup toolchain install 1.98.0
-rustup default 1.98.0
 
 # Клонирование
 git clone https://github.com/z2net/bffi-rs.git
 cd bffi-rs
 
 # JS-инструментарий
-bun install
+bun install --frozen-lockfile
 ```
 
 ### Полезные команды
 
-```bash
-bun run lint          # bun lint --no-script
-bun run typecheck     # проверка TypeScript
-bun run build         # собирает эталонную cdylib (release)
-bun run test:js       # прогоняет юнит-тесты пакетов (bun test packages scripts/profiling)
-bun run ci            # полный CI-паритет: lint, typecheck, fmt, clippy, тесты, JS-тесты
-bun run fmt
+Для разработки из корня репозитория используйте [таблицу команд](../../CONTRIBUTING.md#useful-commands).
+Сборка создаёт cdylib, метаданные и target/reference.gen.ts.
+
+```sh
+bun run check
 bun run fmt:check
-bun run clippy
-cargo check
-bun run test
+bun run ci
+bun run test:native
 ```
 
 ---

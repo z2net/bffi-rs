@@ -49,7 +49,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Compile the CLI for every target
-        run: bun scripts/compile-cli.ts --all
+        run: bun run compile:cli --all
 
       - name: Smoke-test Linux x64 CLI
         run: target/compiled/bffi-linux-x64 --help

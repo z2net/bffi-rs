@@ -5,9 +5,9 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Rust: Debug bffi-rs binary",
+      "name": "Rust: Debug emit-json",
       "cargo": {
-        "args": ["build", "--workspace"],
+        "args": ["build", "--locked", "-p", "bffi-native", "--bin", "emit-json"],
         "problemMatcher": "$rustc",
       },
       "sourceLanguages": ["rust"],
@@ -52,8 +52,7 @@
       "type": "lldb",
       "request": "attach",
       "name": "Rust: Attach to process",
-      "program": "${workspaceFolder}/target/debug/bffi-rs",
-      "pid": "${command:pickProcess}",
+        "pid": "${command:pickProcess}",
       "sourceLanguages": ["rust"],
     },
 
@@ -89,7 +88,7 @@
     {
       "name": "Rust + Bun (full stack)",
       "configurations": [
-        "Rust: Debug bffi-rs binary",
+        "Rust: Debug emit-json",
         "Bun: Launch bffi CLI",
       ],
       "stopAll": true,

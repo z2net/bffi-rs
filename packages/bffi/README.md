@@ -1,6 +1,6 @@
 # @z2net/bffi
 
-**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the minimum runtime target. Regenerate wrappers with the matching CLI and loader. Generated and generic APIs check the ABI before use. Release classes, iterators and APIs with `using`. API disposal requests cancellation. Continue pumping the owning event loop until outstanding promises settle. Libraries without `bffi_stream_set_wake_v2` use polling.
+**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Regenerate wrappers with the matching CLI and loader. Generated and generic APIs check the ABI before use. Release classes, iterators and APIs with `using`. API disposal requests cancellation. Continue pumping the owning event loop until outstanding promises settle. Libraries without `bffi_stream_set_wake_v2` use polling.
 
 Bun-only typed loader and build pipeline for
 [bffi-rs](https://github.com/z2net/bffi-rs) native modules. You write
@@ -18,7 +18,7 @@ Rust crate  ──cargo build──►  cdylib (.dll/.so/.dylib)
 ```
 
 - **Bun only** (>= 1.4.2, enforced at import time - see
-  [Version gate](#version-gate)); no Node.js or Deno support.
+  [Version gate](#11-the-version-gate)); no Node.js or Deno support.
 - **Zero runtime dependencies.** Everything is built on `bun:ffi`,
   `Bun.file`/`Bun.write`, `Bun.resolveSync` and standard Web APIs.
 - License: MIT ([LICENSE](./LICENSE)).

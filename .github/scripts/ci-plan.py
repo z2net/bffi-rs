@@ -29,7 +29,7 @@ def classify(paths):
             return FULL.copy()
         if path.startswith("docs/") and p.suffix.lower() in {".md", ".png", ".svg", ".jpg", ".jpeg"}:
             continue
-        if p.suffix.lower() == ".md" and ("/" not in path or path.startswith(("crates/", "packages/", "scripts/"))):
+        if p.suffix.lower() == ".md" and ("/" not in path or path.startswith(("crates/", "packages/", "scripts/", "fuzz/"))):
             continue
         if path.startswith("scripts/profiling/"):
             if not (path.startswith("scripts/profiling/fixture/") or p.suffix == ".ts"):
@@ -43,7 +43,11 @@ def classify(paths):
         }:
             result["js"] = True
             continue
-        if path == "scripts/check-library.ts":
+        if path in {"scripts/check-features.ts", "scripts/test-native.ts", "scripts/bench/bench.ts"}:
+            result["js"] = True
+            result["rust" if path == "scripts/check-features.ts" else "native"] = True
+            continue
+        if path in {"scripts/check-library.ts", "scripts/fuzz-smoke.ts"}:
             result["js"] = True
             continue
         if path.startswith("crates/"):

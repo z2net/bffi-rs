@@ -44,6 +44,13 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classify(["packages/bffi-cli/src/commands/doctor.ts"]),
                          {**EMPTY, "js": True})
 
+    def test_bun_runners(self):
+        self.assertEqual(classify(["fuzz/README.md"]), EMPTY)
+        self.assertEqual(classify(["scripts/fuzz-smoke.ts"]), {**EMPTY, "js": True})
+        self.assertEqual(classify(["scripts/check-features.ts"]), {**EMPTY, "js": True, "rust": True})
+        for path in ["scripts/test-native.ts", "scripts/bench/bench.ts"]:
+            self.assertEqual(classify([path]), {**EMPTY, "js": True, "native": True})
+
     def test_library_probe(self):
         self.assertEqual(classify(["scripts/check-library.ts"]), {**EMPTY, "js": True})
 

@@ -57,15 +57,19 @@
 
 ## Быстрый старт
 
-```sh
-bun install          # зависимости + git-хуки (lefthook)
-bun run build        # собирает эталонную cdylib (release)
-bun run test:js      # прогоняет юнит-тесты пакетов (bun test packages scripts/profiling)
-bun run check        # bun lint + bun check + cargo check
-bun run ci           # полный CI-паритет: lint, typecheck, fmt, clippy, тесты, JS-тесты
-```
+В проекте Bun установите загрузчик и CLI через `bun add @z2net/bffi` и
+`bun add -d @z2net/bffi-cli`. Проверьте установку через `bun bffi --help`.
+Для Rust достаточно крейта `bffi` с нужными возможностями.
 
-Для своего нативного модуля зависите на [`bffi`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi) (фасад: одна зависимость на весь стек) и - при использовании атрибутных макросов - на отдельных крейтах `bffi-core`/`bffi-types`/`bffi-dts`, которые упоминают их раскрытия.
+Для разработки из корня репозитория используйте [таблицу команд](../../CONTRIBUTING.md#useful-commands).
+Сборка создаёт cdylib, метаданные и target/reference.gen.ts.
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun run ci
+bun run test:native
+```
 
 ## Генерируемый типизированный API
 
@@ -88,9 +92,9 @@ await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_asy
 ## Конвенции
 
 - Conventional Commits проверяются хуком `commit-msg` (`scripts/commit-msg.sh`).
-- Pre-commit запускает `bun lint`, `bun check`, `bun fmt --check`, `cargo fmt --check` и clippy.
+- Pre-commit вызывает Bun-скрипты для линта, форматирования, проверки типов и Clippy.
 - Pre-push запускает тесты workspace.
-- GitHub Actions CI (`.github/workflows/ci.yml`) запускается на каждом pull request и на пушах в `main` / `dev/main` (Rust-матрица: ubuntu / windows / macos, плюс JS-джоба); `bun run ci` остаётся командой локального паритета.
+- CI выбирает проверки по изменённым путям. См. [CI и выпуск](../../CI-CD.md).
 
 ## Лицензия
 

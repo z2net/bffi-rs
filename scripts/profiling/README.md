@@ -9,8 +9,7 @@ Bun 1.4.x runs from 1.4.2 are best effort under the project policy.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
-cargo build --locked --release --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile
-target/profile/release/profile-fixture > target/profile/module.json
+bun run build:profile
 bun run profile
 bun run profile --scenario all --mode jit --iterations 1000 --warmup 3 --repeats 10
 bun run profile --scenario buffer --sizes 64,4096,1048576 --mode jit

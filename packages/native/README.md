@@ -98,9 +98,12 @@ const native = await createNative("D:/path/to/bffi_native.dll");
 
 ## Rebuilding locally
 
+Run in the bffi-rs checkout after `bun install --frozen-lockfile`. This example targets Windows x64.
+
 ```sh
-cargo build --release -p bffi-native
-bunx @z2net/bffi-cli pack --src target/release/bffi_native.dll \
+bun run build
+bun run check:generated
+bun run bffi pack --src target/release/bffi_native.dll \
   --triple win32-x64-msvc --name @z2net/bffi-native
 ```
 

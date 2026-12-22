@@ -8,24 +8,29 @@ is a test target. Do not silently introduce a 1.5-only runtime API.
 ```sh
 bun install --frozen-lockfile
 bun run ci
-cargo build --locked --release -p bffi-native
-```
-
-The unit run skips real native tests. Run each native suite in a separate
-process after building the release library above. The scaffold test
-creates temporary projects and needs the Cargo dependencies available.
-
-```sh
-cargo build --locked --release --manifest-path packages/bffi/test/testdata/async-fixture/Cargo.toml --target-dir target/async-fixture
-BFFI_E2E=1 bun test packages/bffi/test/e2e-string-return.test.ts
-BFFI_E2E=1 bun test packages/bffi/test/e2e-workers.test.ts
-BFFI_E2E=1 bun test packages/bffi/test/e2e-async.test.ts
-BFFI_E2E=1 bun test packages/bffi-cli/test/scaffold-e2e.test.ts
-BFFI_E2E=1 bun test packages/bffi/test/inspect.test.ts packages/bffi-cli/test/inspect.test.ts
-BFFI_E2E=1 bun test packages/bffi/test/e2e-plugin*.test.ts
+bun run test:native
 python3 .github/scripts/test-ci-plan.py
 python3 .github/scripts/check-release.py
 ```
+
+See the [root scripts](CONTRIBUTING.md#useful-commands). The Rust job runs
+debug tests on each planned OS and adds release, Tokio and feature checks on
+Linux. The native job builds the reference cdylib, emits metadata, checks
+both generated copies and builds the mixed fixture. Each native suite runs
+in a separate Bun process with `BFFI_E2E=1`. The plugin suites share one
+process. The scaffold and plugin tests build temporary trusted projects.
+The compatibility step reuses the libraries and relocated plugin consumer.
+
+The blocking `bun run deny` applies [deny.toml](../deny.toml) to the locked
+workspace including optional features such as Tokio. RustSec vulnerabilities
+fail the check. Unmaintained and unsound advisories use cargo-deny's direct
+workspace dependency scope. Yanked crates and duplicate versions warn.
+Unapproved licenses and unknown sources fail. Only the additional
+`bun run audit:rust` is advisory. Both commands need their Cargo subcommands
+and access to the advisory database. No ignore list is maintained.
+
+[Bounded fuzzing](../fuzz/README.md) runs weekly or on manual dispatch
+in its own nightly workspace. It is outside the PR gate.
 
 ### Change-aware pull requests
 
@@ -39,6 +44,9 @@ runs a path-filtered workflow that would leave a required check absent.
 | CLI / JS mock tests, inspector API and CLI | Bun lint, format check, typecheck, unit tests |
 | Profiler code or fixture | JS plus one bounded Linux JIT smoke in the JS job |
 | Plugin registry, aliases and plugin fixtures | JS plus single and multi-crate E2E in the native plan |
+| Feature check runner | JS and Rust |
+| Native test runner or loader benchmark | JS and native smoke |
+| Fuzz runner TypeScript | JS checks only, fuzzing stays scheduled or manual |
 | Rust tests only | Rust lint/tests and feature checks on Linux |
 | Rust source / macros / native ABI | Rust, JS, native E2E on Linux and Windows |
 | JS loader, generator, native fixture or CLI build path | JS + native E2E on Linux and Windows |

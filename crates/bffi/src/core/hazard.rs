@@ -93,10 +93,10 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
-    static MARKER: AtomicUsize = AtomicUsize::new(0);
-
     #[test]
     fn publish_and_clear_roundtrip() {
+        // The global hazard scan also sees markers published by parallel tests.
+        static MARKER: AtomicUsize = AtomicUsize::new(0);
         let value = &MARKER as *const AtomicUsize as *const u8;
         publish(value);
         assert!(is_protected(value));
@@ -106,6 +106,7 @@ mod tests {
 
     #[test]
     fn distinct_pointers_are_not_protected() {
+        static MARKER: AtomicUsize = AtomicUsize::new(0);
         publish(&MARKER as *const AtomicUsize as *const u8);
         let other = &SLOT_COUNT as *const AtomicUsize as *const u8;
         assert!(!is_protected(other), "another address must not match");

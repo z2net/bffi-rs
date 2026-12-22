@@ -5,8 +5,8 @@
     {
       "label": "cargo: build (debug)",
       "type": "shell",
-      "command": "cargo",
-      "args": ["build", "--workspace"],
+      "command": "bun",
+      "args": ["run", "build:workspace"],
       "group": {
         "kind": "build",
         "isDefault": true,
@@ -21,8 +21,8 @@
     {
       "label": "cargo: build (release)",
       "type": "shell",
-      "command": "cargo",
-      "args": ["build", "--release", "--workspace"],
+      "command": "bun",
+      "args": ["run", "build:workspace", "--release"],
       "problemMatcher": ["$rustc"],
     },
 
@@ -30,8 +30,8 @@
     {
       "label": "cargo: test (all)",
       "type": "shell",
-      "command": "cargo",
-      "args": ["test", "--workspace"],
+      "command": "bun",
+      "args": ["run", "test:rust"],
       "group": {
         "kind": "test",
         "isDefault": true,
@@ -47,10 +47,10 @@
       },
     },
     {
-      "label": "bun: test (all)",
+      "label": "bun: JS tests",
       "type": "shell",
       "command": "bun",
-      "args": ["test"],
+      "args": ["run", "test:js"],
       "group": "test",
       "presentation": {
         "reveal": "always",
@@ -69,37 +69,30 @@
     {
       "label": "cargo: clippy (strict)",
       "type": "shell",
-      "command": "cargo",
-      "args": [
-        "clippy",
-        "--workspace",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-      ],
+      "command": "bun",
+      "args": ["run", "clippy"],
       "problemMatcher": ["$rustc"],
     },
     {
-      "label": "cargo: fmt check",
+      "label": "bun: fmt check",
       "type": "shell",
-      "command": "cargo",
-      "args": ["fmt", "--check"],
+      "command": "bun",
+      "args": ["run", "fmt:check"],
     },
     {
-      "label": "cargo: fmt (write)",
+      "label": "bun: fmt (write)",
       "type": "shell",
-      "command": "cargo",
-      "args": ["fmt"],
+      "command": "bun",
+      "args": ["run", "fmt"],
     },
     {
-      "label": "bun: lint (oxlint)",
+      "label": "bun: lint",
       "type": "shell",
       "command": "bun",
       "args": ["run", "lint"],
     },
     {
-      "label": "bun: typecheck (tsc)",
+      "label": "bun: typecheck",
       "type": "shell",
       "command": "bun",
       "args": ["run", "typecheck"],
@@ -107,17 +100,10 @@
 
     // --- Compound: full check -----------------------------------
     {
-      "label": "full check (CI parity)",
-      "dependsOrder": "sequence",
-      "dependsOn": [
-        "cargo: fmt check",
-        "cargo: clippy (strict)",
-        "bun: lint (oxlint)",
-        "bun: typecheck (tsc)",
-        "cargo: test (all)",
-        "bun: test (all)",
-      ],
-      "problemMatcher": [],
+      "label": "bun: local CI",
+      "type": "shell",
+      "command": "bun",
+      "args": ["run", "ci"],
     },
   ],
 }

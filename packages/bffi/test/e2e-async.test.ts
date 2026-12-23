@@ -8,7 +8,7 @@ import { dlopen, JSCallback } from "bun:ffi";
 import { pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { createApi, renderModule, wrapTask, pumpUntil, type FfiLib, sym } from "#bffi";
-import { disposeLib } from "#bffi/runtime/dispose.ts";
+import { disposeLib, manageSession } from "#bffi/runtime/dispose.ts";
 
 const binary =
   process.platform === "win32"
@@ -123,9 +123,46 @@ test.skipIf(!gate)(
         expect(() => counter.doubled()).toThrow();
         const stream = api.items();
         api[Symbol.dispose]();
+        expect(await manageSession(api).close({ pump, timeoutMs: 1000 })).toBe("closed");
         expect((await stream.next()).done).toBeTrue();
       }
     }
   },
   10000,
+);
+
+function send(worker: Worker, data: unknown) {
+  return new Promise<unknown>((resolve, reject) => {
+    worker.addEventListener("message", (event) => resolve(event.data), { once: true });
+    worker.addEventListener("error", (event) => reject(event.error ?? new Error(event.message)), {
+      once: true,
+    });
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Worker channel
+    worker.postMessage(data);
+  });
+}
+const spawn = () => new Worker(join(import.meta.dir, "testdata", "session-worker.ts"));
+
+test.skipIf(!gate)(
+  "mixed sessions close independently in two Workers",
+  async () => {
+    const emit = Bun.spawnSync([
+      join(dirname(path), process.platform === "win32" ? "async-fixture.exe" : "async-fixture"),
+    ]);
+    expect(emit.exitCode).toBe(0);
+    const json = JSON.parse(emit.stdout.toString());
+    const a = spawn();
+    const b = spawn();
+    try {
+      expect(
+        await Promise.all([send(a, { path, json, marker: 1 }), send(b, { path, json, marker: 2 })]),
+      ).toEqual(["ready", "ready"]);
+      expect(await send(a, "close")).toBe("closed");
+      expect(await send(b, "close")).toBe("closed");
+    } finally {
+      a.terminate();
+      b.terminate();
+    }
+  },
+  15000,
 );

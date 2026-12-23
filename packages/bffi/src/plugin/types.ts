@@ -4,8 +4,9 @@ import type { BffiConfig } from "#bffi/pipeline/config.ts";
 interface SharedOptions {
   /** Trust the selected Cargo projects, their dependencies and build environment. */
   trust: "explicit";
-  /** executable is for a second-stage bun build --compile with sidecars. */
-  assetBase?: "module" | "executable";
+  /** executable is for a second-stage bun build --compile with sidecars.
+   * embedded requires an offline installation on Bun 1.5 Linux x64. */
+  assetBase?: "module" | "executable" | "embedded";
 }
 
 /** Original bffi:local contract. */
@@ -31,7 +32,8 @@ export interface BffiRegistryOptions extends SharedOptions {
 
 export interface Registration extends BffiModule {
   alias: string;
-  assetBase: "module" | "executable";
+  assetBase: "module" | "executable" | "embedded";
+  embeddedRoot?: string;
   legacy: boolean;
 }
 
@@ -64,4 +66,19 @@ export function failure(alias: string, stage: Stage, file: string, cause: unknow
   return Object.assign(new Error(`bffi plugin ${alias} [${stage}] ${file}: ${String(cause)}`, { cause }), {
     stage,
   });
+}
+
+/** Outputs of one imported alias. Absolute local paths never go into the bundle. */
+export interface BffiArtifact {
+  alias: string;
+  id: string;
+  declaration: string;
+  pointer: string;
+  manifest: string;
+  asset: string;
+}
+
+export interface BffiBuildManifest {
+  modules: BffiArtifact[];
+  compilerOptions: { paths: Record<string, string[]> };
 }

@@ -150,8 +150,9 @@ export async function resolvePlatformBinary(base: string, options: ResolveOption
   } catch (error) {
     throw new Error(
       `native package ${packageName} is not installed or failed to resolve ` +
-        `(${String(error)}). Install it explicitly or pass an absolute ` +
-        `library path instead.`,
+        `from ${from} (${String(error)}). Check that the pinned platform version is available ` +
+        `and optional dependencies are enabled. If the lockfile lacks the platform package, ` +
+        `retry in a clean project and review dependency changes before updating the lockfile.`,
       { cause: error },
     );
   }

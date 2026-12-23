@@ -107,7 +107,12 @@ fn expand_input(input: &Input) -> syn::Result<TokenStream2> {
     let mut fields = Vec::new();
     for (ident, ty, attrs) in &input.fields {
         let kind = FieldKind::classify(ty, ident)?;
-        fields.push((ident.clone(), kind, extract_docs(attrs)));
+        fields.push((
+            ident.clone(),
+            kind,
+            extract_docs(attrs),
+            crate::support::evidence::field(ty),
+        ));
     }
 
     let alias = &input.alias;

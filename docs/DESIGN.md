@@ -68,6 +68,12 @@ JavaScript runs on one thread **per isolate**. Three roles cooperate around it:
 
 Task resolution and callback invocations that originate off a JS thread are **delivered, not executed**: they are enqueued and run on a JS thread while it drains. A call made from the wrong thread is rejected (marshalled through the queue), never smuggled onto JavaScript. Deliveries whose target is a specific isolate (its `JSCallback` trampolines: JS-bound callbacks, stream wakes, async resolvers) are **targeted** to the owning thread's slot queue - a job never crosses an isolate boundary.
 
+**Session shutdown.** [manageSession](SESSION-LIFECYCLE.md) shares the
+library disposer and admission state for a symbol table in one isolate.
+The owner starts calls synchronously and explicitly pumps completion.
+A closed session confirms tracked JS cleanup only. Native workers and
+other isolates may still be active. Class instances retain separate owners.
+
 **Stream wake lifetime.** Every wake registration is an owner-thread
 revocable token. Replacement, explicit drop, and observed terminal
 results invalidate any queued deliveries before a JS trampoline can

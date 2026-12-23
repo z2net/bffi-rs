@@ -11,3 +11,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bffi = { path = "../../../crates/bffi" }
+
+[features]
+comparison = []

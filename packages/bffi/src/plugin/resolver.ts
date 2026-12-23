@@ -2,9 +2,13 @@
 import type { PluginBuilder } from "bun";
 import { resolveModule } from "./config.ts";
 import { prepare } from "./coordinator.ts";
-import { failure, type Registration } from "./types.ts";
+import { failure, type BffiBuildManifest, type Registration } from "./types.ts";
 
-export function register(builder: PluginBuilder, entries: Registration[]) {
+export function register(
+  builder: PluginBuilder,
+  entries: Registration[],
+  onReady?: (manifest: BffiBuildManifest) => void | Promise<void>,
+) {
   const config = builder.config;
   const names = entries.map((item) => item.alias).join(", ");
   if (
@@ -28,6 +32,23 @@ export function register(builder: PluginBuilder, entries: Registration[]) {
     pending.clear();
     resolved = undefined;
   });
+  // onDispose fires after Bun.build returns and is unavailable on BE.
+  // onEnd runs after asset reads on both success and failure.
+  builder.onEnd(async (result) => {
+    const outcomes = await Promise.allSettled(pending.values());
+    const ready = outcomes.flatMap((outcome) => (outcome.status === "fulfilled" ? [outcome.value] : []));
+    try {
+      if (!result.success || !onReady || ready.length !== outcomes.length) return;
+      const modules = ready
+        .map((output) => output.artifact)
+        .toSorted((a, b) => a.alias.localeCompare(b.alias));
+      const paths = Object.fromEntries(modules.map((module) => [module.alias, [module.declaration]]));
+      await onReady({ modules, compilerOptions: { paths } });
+    } finally {
+      await Promise.all(ready.map(async (output) => output.release()));
+      pending.clear();
+    }
+  });
   for (const [index, item] of entries.entries()) {
     // Aliases are validated identifiers with no regexp metacharacters.
     builder.onResolve({ filter: new RegExp("^" + item.alias + "$") }, () => {
@@ -46,12 +67,12 @@ export function register(builder: PluginBuilder, entries: Registration[]) {
       // Preflight the entire registry before starting any Cargo process.
       resolved ??= entries.map(resolveModule);
       const existing = pending.get(item.alias);
-      if (existing) return existing;
+      if (existing) return existing.then(({ path }) => ({ path }));
       const module = resolved[index];
       if (!module) throw failure(item.alias, "resolve", item.crateDir, "missing registration");
       const task = prepare(module);
       pending.set(item.alias, task);
-      return task;
+      return task.then(({ path }) => ({ path }));
     });
   }
 }

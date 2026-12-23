@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from "bun:test";
-import { cp, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { bffiPlugin, type BffiPluginOptions } from "@z2net/bffi/plugin";
+import { existsSync } from "node:fs";
+import { cp, mkdir, mkdtemp, rename, rm, readdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { bffiPlugin, maintainBffiCache, type BffiArtifact, type BffiPluginOptions } from "@z2net/bffi/plugin";
 
 const options = {
   trust: "explicit",
@@ -37,6 +38,46 @@ test("reject non-Bun targets before reading a manifest", async () => {
   await expect(bundle()).rejects.toThrow("requires target bun");
 });
 
+test("unsupported build modes fail during setup before Cargo", async () => {
+  const plugin = bffiPlugin({ ...options, crateDir: join(options.crateDir, "missing") });
+  for (const flags of [
+    { watch: true },
+    { rebuild: true },
+    { incremental: true },
+    { hot: true },
+    { splitting: true },
+    { naming: { asset: "native/[name].[ext]" } },
+    { compile: true },
+    { publicPath: "/native/" },
+  ]) {
+    const bundle = async () =>
+      Bun.build({ entrypoints: [import.meta.path], target: "bun", ...flags, plugins: [plugin] });
+    await expect(bundle()).rejects.toThrow("[configuration]");
+  }
+  expect(() => bffiPlugin({ ...options, target: "cross" } as BffiPluginOptions)).toThrow("target");
+  if (!Bun.version.startsWith("1.5.") || process.platform !== "linux" || process.arch !== "x64")
+    expect(() => bffiPlugin({ ...options, assetBase: "embedded" })).toThrow("Linux x64 Bun 1.5");
+});
+
+test("host builds reject an explicit Cargo target before resolving the crate", async () => {
+  const previous = process.env.CARGO_BUILD_TARGET;
+  try {
+    process.env.CARGO_BUILD_TARGET = "cross";
+    const result = await Bun.build({
+      entrypoints: [join(options.crateDir, "main.ts.in")],
+      loader: { ".in": "ts" },
+      target: "bun",
+      plugins: [bffiPlugin(options)],
+      throw: false,
+    });
+    expect(result.success).toBe(false);
+    expect(result.logs.map(String).join()).toContain("only native host builds are supported");
+  } finally {
+    if (previous === undefined) delete process.env.CARGO_BUILD_TARGET;
+    else process.env.CARGO_BUILD_TARGET = previous;
+  }
+});
+
 test.skipIf(process.env.BFFI_E2E !== "1")(
   "bundle a trusted local cdylib and run a relocated typed consumer",
   async () => {
@@ -50,7 +91,11 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
           recursive: true,
         });
       }
-      const plugin = bffiPlugin({ ...options, crateDir });
+      const config = { ...options, crateDir };
+      const history: BffiArtifact[] = [];
+      const plugin = bffiPlugin(config, (report) => {
+        history.push(...report.modules);
+      });
       const main = join(crateDir, "main.ts");
       const outdir = join(dir, "dist");
       const bundle = (use = plugin) =>
@@ -105,6 +150,62 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
           const source = Bun.file(join(crateDir, "src/lib.rs"));
           await Bun.write(source, (await source.text()).replace("wrapping_add(1)", "wrapping_add(2)"));
         }
+      }
+      const [old, repeated, active] = history;
+      if (!old || !active) throw new Error("missing snapshots");
+      expect(repeated?.id).toBe(old.id);
+      expect(active.id).not.toBe(old.id);
+      const clean = (remove: string) => maintainBffiCache(config, "bffi:local", { offline: true, remove });
+      await expect(clean(active.id)).rejects.toThrow("in use");
+      await expect(clean("../other")).rejects.toThrow("snapshot id");
+      const unowned = join(dirname(old.asset), "user.txt");
+      await Bun.write(unowned, "mine");
+      await expect(clean(old.id)).rejects.toThrow("changed snapshot");
+      expect(await Bun.file(unowned).text()).toBe("mine");
+      await rm(unowned);
+      await clean(old.id);
+      expect(await Bun.file(old.asset).exists()).toBe(false);
+      expect(await Bun.file(active.asset).exists()).toBe(true);
+      const rerun = Bun.spawnSync([process.execPath, join(dir, "relocated 1/main.js")], { cwd: parent });
+      expect(rerun.stdout.toString().trim()).toBe("42 true");
+
+      await cp(join(options.crateDir, "build.ts.in"), join(crateDir, "build.ts"));
+      const unavailable = Bun.spawnSync([process.execPath, "build.ts", "absent"], {
+        cwd: crateDir,
+        env: { ...process.env, PATH: "" },
+      });
+      expect(unavailable.exitCode).not.toBe(0);
+      expect(unavailable.stderr.toString()).toContain("cargo not found on PATH");
+
+      const children = ["one", "two"].map((name) =>
+        Bun.spawn([process.execPath, "build.ts", name], {
+          cwd: crateDir,
+          stderr: "inherit",
+          stdout: "ignore",
+        }),
+      );
+      try {
+        const start = performance.now();
+        for (const name of ["one", "two"]) {
+          const ready = join(crateDir, name + ".ready");
+          while (!existsSync(ready)) {
+            if (children.some((child) => child.exitCode !== null) || performance.now() - start > 20000)
+              throw new Error("concurrent build did not become ready");
+            await Bun.sleep(25);
+          }
+          expect(await Bun.file(ready).text()).toBe(active.id);
+        }
+        const competing = await bundle(bffiPlugin({ ...config, assetBase: "executable" }));
+        expect(competing.success).toBe(false);
+        expect(competing.logs.map((log) => log.message).join()).toContain("in use");
+        expect(await Bun.file(active.pointer).text()).toContain(active.id);
+      } finally {
+        await Bun.write(join(crateDir, "finish"), "done");
+        expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0]);
+      }
+      for (const name of ["one", "two"]) {
+        const run = Bun.spawnSync([process.execPath, join(crateDir, name, "main.js")], { cwd: parent });
+        expect(run.stdout.toString().trim()).toBe("43 true");
       }
       if (process.platform === "linux" && Bun.semver.satisfies(Bun.version, ">=1.5.0")) {
         const result = await bundle(bffiPlugin({ ...options, crateDir, assetBase: "executable" }));
@@ -161,6 +262,13 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
         ),
       );
       await reject("validate schema", "invalid loader JSON from emit");
+      expect(history).toHaveLength(3);
+      const host = dirname(dirname(dirname(active.manifest)));
+      expect(
+        (await readdir(host)).filter((name) => name === ".building" || name.startsWith(".using-")),
+      ).toEqual([]);
+      expect((await readdir(join(host, "modules"))).filter((name) => name.startsWith(".stage-"))).toEqual([]);
+      expect((await readdir(join(crateDir, ".bffi"))).filter((name) => name.endsWith(".json"))).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

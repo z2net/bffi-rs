@@ -217,6 +217,12 @@ pub fn executor_kind() -> ExecutorKind {
 /// Returns `false` when the handle is invalid or the task already
 /// reached a terminal state.
 pub fn cancel(handle: Handle) -> bool {
+    cancel_inner(handle, false)
+}
+pub(crate) fn cancel_owned(handle: Handle) -> bool {
+    cancel_inner(handle, true)
+}
+fn cancel_inner(handle: Handle, owned: bool) -> bool {
     let Some(record) = task::record(handle) else {
         return false;
     };
@@ -228,7 +234,11 @@ pub fn cancel(handle: Handle) -> bool {
     // future at its next await point - then the live count drops and
     // the delivery is enqueued.
     executor::run_aborter(handle);
-    executor::task_finished(handle);
+    if owned {
+        executor::retire_owned(handle);
+    } else {
+        executor::task_finished(handle);
+    }
     executor::try_deliver(handle, &record);
     true
 }
@@ -239,6 +249,12 @@ pub fn cancel(handle: Handle) -> bool {
 /// Raw Rust callers that never attach resolvers must discard their
 /// task handles when no longer needed.
 pub fn discard(handle: Handle) -> bool {
+    discard_inner(handle, false)
+}
+pub(crate) fn discard_owned(handle: Handle) -> bool {
+    discard_inner(handle, true)
+}
+fn discard_inner(handle: Handle, owned: bool) -> bool {
     let Some(record) = task::record(handle) else {
         return false;
     };
@@ -247,7 +263,11 @@ pub fn discard(handle: Handle) -> bool {
     }
     if record.mark_cancelled() {
         executor::run_aborter(handle);
-        executor::task_finished(handle);
+        if owned {
+            executor::retire_owned(handle);
+        } else {
+            executor::task_finished(handle);
+        }
     }
     task::release(handle);
     true
@@ -391,4 +411,22 @@ where
             },
         }
     }
+}
+
+/// Attach the v2 completion to the same single-winner state as v1.
+///
+/// # Safety
+/// The caller retains the (u32, u64) trampoline on this registered owner
+/// until queued delivery returns. The handle is internal to a v2 ticket.
+pub(crate) unsafe fn bind_v2(handle: Handle, ticket: Handle, complete: usize) -> Result<(), u32> {
+    if complete == 0 {
+        return Err(9);
+    }
+    if crate::bffi_callback::binding_thread() == 0 {
+        return Err(12);
+    }
+    let record = task::record(handle).ok_or(4u32)?;
+    record.bind(complete, 0, Some(ticket)).map_err(|_| 4u32)?;
+    executor::try_deliver(handle, &record);
+    Ok(())
 }

@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+import { bffiPlugin } from "@z2net/bffi/plugin";
+import { basename } from "node:path";
+
+for (const assetBase of ["module", "executable", "embedded"] as const) {
+  const next = Bun.argv[2] === "next";
+  const inline = assetBase === "embedded";
+  if (next && !inline) continue;
+  const outdir = next ? "next" : assetBase;
+  const entry = inline ? "embedded.ts" : "main.ts";
+  const plugin = bffiPlugin(
+    {
+      trust: "explicit",
+      root: import.meta.dir,
+      assetBase,
+      modules: {
+        "bffi:mixed": {
+          crateDir: "mixed",
+          package: "bffi-plugin-example",
+          binary: "arithmetic",
+          emitter: "emit",
+        },
+      },
+    },
+    async ({ compilerOptions, modules }) => {
+      const item = modules[0];
+      if (!item || !item.declaration.endsWith("/surface.d.ts")) throw new Error("missing Bun DTS");
+      await Bun.write(
+        "tsconfig.json",
+        JSON.stringify({
+          extends: "./base.json",
+          include: [entry, "build.ts"],
+          compilerOptions,
+        }),
+      );
+      const digest = new Bun.CryptoHasher("sha256").update(await Bun.file(item.asset).bytes()).digest("hex");
+      await Bun.write(outdir + ".sha256", digest);
+    },
+  );
+  const result = await Bun.build({
+    target: "bun",
+    entrypoints: [entry],
+    outdir,
+    plugins: [plugin],
+  });
+  const assets = result.outputs.filter((out) => out.kind === "asset");
+  const asset = assets[0];
+  if (!result.success || (inline ? assets.length !== 0 : assets.length !== 1 || !asset || !basename(asset.path).endsWith(".so"))) {
+    throw new Error("unexpected native asset count");
+  }
+  const check = Bun.spawnSync([process.execPath, "check", "--no-script", "-p", "."], {
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  if (check.exitCode !== 0) throw new Error("typed consumer failed");
+}

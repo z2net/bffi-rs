@@ -97,6 +97,8 @@ pub mod bffi_stream;
 #[cfg(feature = "types")]
 #[path = "types/mod.rs"]
 pub mod bffi_types;
+#[cfg(feature = "async")]
+pub mod v2;
 
 // Every re-export below is gated on the feature that owns the
 // module: a minimal build (`--no-default-features` plus the slices
@@ -155,8 +157,9 @@ pub use crate::bffi_types::{
 // `::bffi::r#async`, so enable the `async` feature to use it.
 #[cfg(feature = "macros")]
 pub use bffi_macros::{
-    BffiEnum, BffiError, BffiRecord, bffi, bffi_async, bffi_class, bffi_constructor, bffi_impl,
-    bffi_impl_wire, bffi_stream,
+    BffiEnum, BffiError, BffiErrorV2, BffiRecord, BffiTyped, bffi, bffi_async, bffi_class,
+    bffi_class_v2, bffi_constructor, bffi_impl, bffi_impl_v2, bffi_impl_wire, bffi_pull_v2,
+    bffi_push_v2, bffi_stream, bffi_sync_v2, bffi_task_v2,
 };
 
 /// THE single zero-copy door (DESIGN §6.3). Zero-copy is allowed only

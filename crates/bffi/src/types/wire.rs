@@ -80,6 +80,10 @@ pub const MAX_WIRE_PAYLOAD: u32 = 64 * 1024 * 1024;
 /// hostile buffers; adjust via [`set_max_wire_depth`].
 pub const MAX_WIRE_DEPTH: u32 = 64;
 
+#[cfg(any(feature = "callback", feature = "async"))]
+pub(crate) const BOUNDED_CHILDREN: usize = 1 << 18;
+#[cfg(any(feature = "callback", feature = "async"))]
+pub(crate) const BOUNDED_NODES: usize = 1 << 20;
 static WIRE_PAYLOAD_LIMIT: AtomicU32 = AtomicU32::new(MAX_WIRE_PAYLOAD);
 static WIRE_DEPTH_LIMIT: AtomicU32 = AtomicU32::new(MAX_WIRE_DEPTH);
 

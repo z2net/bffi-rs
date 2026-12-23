@@ -7,6 +7,134 @@ any minor).
 
 ## [Unreleased]
 
+### Experimental owner bindings and delivery
+
+- Rotate ready owner generations on a shared delivery thread while preserving
+  FIFO within each owner and among legacy jobs. Retain callback admission
+  charges through deferred close.
+- Add opt-in `activity-v1` observations for owner polls, registered native
+  handlers and delivered task and stream errors. Preserve the existing
+  owner and registry layouts. Require the new native checks in Linux CI.
+
+- Add opt-in `bffi_impl_v2(async_owned)` methods and revocable
+  `bffi_impl_v2(callback)` Rust handlers with bounded E1 errors and
+  immediate cause accounting. Regenerate typed bindings for these
+  descriptors. V1 remains the default.
+- Run the extended fixture beside the existing Linux native v2 profiles.
+- Add explicit private installation and offline retirement for trusted
+  embedded Linux x64 AOT applications. Sidecars remain the default.
+- Rehearse local package installation, missing dependency recovery and
+  pinned downstream examples with the manual distribution runner.
+
+### Generated v2 bindings
+
+- Typed `load` now accepts inline `diagnostics: "registry-v1"` on owner
+  options. Regenerate existing typed bindings to update their declarations.
+  Classes and push still require an owner. The native ABI is unchanged.
+
+### Native CI
+
+- Run the bounded-1 suites in the existing Linux native job for affected
+  changes. Check for skipped tests and reuse the same builds for Bun 1.4
+  compatibility, including a fixture without registry-v1.
+
+### Bounded-1 inspection and registry snapshots
+
+- Add [`bffi inspect --v2`](docs/ABI-INSPECTOR.md#experimental-bounded-1-report)
+  for bounded-1 metadata, comparisons and explicit trusted probes. Keep v1
+  as the default. Cross-version comparisons cover only a limited projection.
+- Add experimental [`registry-v1`](docs/RUNTIME-DIAGNOSTICS.md#experimental-registry-v1-companion)
+  for owner-local class instances, task and stream handles and push wake
+  slots. Older libraries report unavailable when the companion is missing.
+  The original owner statistics and required ABI checks remain unchanged.
+
+### Experimental classes and diagnostics
+
+- Negotiate `classes` (bit 6) for [owner-local typed classes](docs/TYPE-SUPPORT.md#owner-local-classes-and-callbacks).
+  Release instances explicitly on their creating thread, including after close.
+- Bound structural callback arguments and results on the existing callback ABI.
+  Malformed or trailing result data now fails validation.
+- Export [`runtimeSnapshot`](docs/RUNTIME-DIAGNOSTICS.md), `RuntimeSnapshot` and
+  `SnapshotOptions` from `@z2net/bffi`. Read existing owner counters, safe error
+  labels and optional memory metrics at explicit checkpoints.
+
+### Event loop and experimental owner-v1
+
+- Synchronize global wakeups and the final stop check with each registered
+  runner's wait lock. Bound the regression test's waits for delivery and exit.
+- Resolve bounded-1 export names once per binding and reuse the completion
+  handler for pending owner tasks. Local sync timings improved. See the
+  [measurement limits](ROADMAP.md#session-and-measurement-evidence).
+
+### Installed packages and enum types
+
+- Match v1 enum inference to runtime values. Unit-only variants use
+  strings even with explicit empty field lists. A nonempty payload
+  selects tagged objects for the entire enum.
+- Resolve `createNative()` platform dependencies from the installed
+  module. Keep explicit paths and direct resolver defaults unchanged.
+  Report the lookup directory and recovery steps for missing packages.
+
+### Typed streams and standalone lab
+
+- Batch [typed pull](docs/TYPE-SUPPORT.md#batched-pull-and-bounded-push)
+  and add experimental bounded push for a single owned Rust iterator.
+  Push requires owner-v1, with targeted wakeups and explicit pumping.
+- Add a [Linux standalone lab](docs/BUN-STANDALONE-LAB.md) for sidecar
+  delivery and a one-shot embedded fixture with manual retirement.
+
+### Mixed typed delivery and plugin declarations
+
+- Add [mixed typed bindings](docs/TYPE-SUPPORT.md) for sync, tasks and
+  ready pull. E1 distinguishes error families sharing a code and carries
+  positional payloads and an optional immediate cause.
+- Expose declaration paths for imported aliases through the optional
+  [Bun plugin callback](docs/BUN-PLUGIN.md). Coordinate writers per target,
+  retain immutable snapshots and provide explicit offline maintenance.
+
+### Dispatch and typed sync
+
+- Reduce argument copying in generic v1 calls and select the numeric
+  argument path once after validation. Keep arity and status checks.
+- Add an experimental [typed sync aggregation](docs/TYPE-SUPPORT.md)
+  under bounded-1 with source-derived descriptors, explicit generic
+  opt-in and generated bindings. It supports multiple arguments and
+  nested data with framework E1 failures. It cannot mix with the
+  original task and stream aggregation.
+
+### Experimental owner lifecycle
+
+- Add opt-in [owner-v1](docs/RUNTIME-V2.md#experimental-owner-v1) for
+  bounded-1. Managed close waits for tracked native work and JS cleanup.
+  The default loader keeps request-only disposal. Per-context limits,
+  delivery counters and bounded pumping leave the shared executor running.
+
+### Opt-in runtime v2
+
+- Add [bounded-1](docs/RUNTIME-V2.md) for one u64 input and a u32
+  result or stream item. Generic and generated callers verify the BFF2
+  probe and receive BFER errors on supported channels. The existing
+  static profile stays non-loadable. The CLI and default runtime use v1.
+
+### Wire encoding and static metadata
+
+- Share one wire v1 writer across generated and generic composite argument
+  paths. Each call owns its bytes. The existing `encodeValue` append API,
+  v1 metadata and wire tags are preserved.
+- Add optional Rust descriptors and [static schema v2](docs/SCHEMA-V2.md)
+  sealing, validation and comparison. The experimental profile rejects
+  native loading. Default bindings and the CLI continue to use v1.
+
+### Sessions and profiling
+
+- Add opt-in `manageSession` at the package root and `@z2net/bffi/runtime`.
+  Closing seals new starts and reports `closed`, `pending` or `timeout`.
+  Supply a nonblocking owner-thread pump to drain outstanding deliveries.
+  Legacy disposal still requests cleanup and keeps the library mapped.
+- Add the manual Linux `bun run profile:compare` baseline for direct,
+  generated and generic calls in JIT and AOT. Standard profile JSON stays
+  at schema 2. The separate comparison document uses comparisonSchema 1.
+
 ### Development
 
 - Give parallel hazard tests distinct marker addresses to avoid observing

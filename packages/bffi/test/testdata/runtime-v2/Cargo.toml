@@ -1,0 +1,21 @@
+[package]
+name = "runtime-v2"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bffi = { path = "../../../../../crates/bffi" }
+sha2 = "0.10"
+
+[features]
+typed = []
+mixed=["typed"]
+push=["mixed"]
+classes=["mixed"]
+extended=["classes"]

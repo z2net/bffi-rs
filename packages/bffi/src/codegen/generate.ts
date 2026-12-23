@@ -40,7 +40,7 @@ type RuntimeName =
   | "makeLibDisposer"
   | "decodeAt"
   | "decodeUtf8"
-  | "encodeValue"
+  | "encodeArgs"
   | "jsToWire"
   | "makeReadBuffer"
   | "makeRelease"
@@ -106,7 +106,7 @@ function collectFnNeeds(fn: CanonFn, tables: ReturnType<typeof tablesOf>, needs:
     } else if (param.abi === "ptr_len") {
       needs.needPtr = true;
       if (isCompositeTs(param.ts, tables)) {
-        needs.runtimeImports.add("encodeValue");
+        needs.runtimeImports.add("encodeArgs");
         needs.runtimeImports.add("jsToWire");
         needs.runtimeImports.add("tablesOf");
       }
@@ -491,9 +491,7 @@ function renderFactory(m: CanonModule, needs: Needs, tables: ReturnType<typeof t
   if (needs.runtimeImports.has("jsToWire")) {
     lines.push(`  const wireBytes = (ts: string, value: unknown, ctx: string): Uint8Array => {`);
     lines.push(`    const record = jsToWire(tables, ts, value, ctx);`);
-    lines.push(`    const bytes: number[] = [];`);
-    lines.push(`    encodeValue(bytes, record);`);
-    lines.push(`    return new Uint8Array(bytes);`);
+    lines.push(`    return encodeArgs([record]);`);
     lines.push(`  };`);
   }
   for (const fn of m.functions) {

@@ -19,11 +19,23 @@ import {
 import { wrapTask } from "#bffi/runtime/async.ts";
 import { openStreamLib, streamItemTs, wrapStream } from "#bffi/runtime/stream.ts";
 import { isCompositeTs, jsToWire, tablesOf, wireToJs } from "#bffi/loader/composite.ts";
-import { decodeAt, encodeValue } from "#bffi/runtime/wire.ts";
+import { decodeAt, encodeArgs } from "#bffi/runtime/wire.ts";
 import { makeLibDisposer } from "#bffi/runtime/dispose.ts";
 import type { ApiOf } from "#bffi/loader/api-types.ts";
 
 const decoder = new TextDecoder();
+const numericArgs: ReadonlySet<string> = new Set([
+  "i8",
+  "i16",
+  "i32",
+  "i64",
+  "u8",
+  "u16",
+  "u32",
+  "u64",
+  "f32",
+  "f64",
+]);
 
 /**
  * Opens the native library at `libraryPath` with the dlopen
@@ -174,8 +186,16 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
       throw new Error(`missing export: ${exportName}`);
     }
     const out = outName === undefined ? undefined : allocOut(outName);
-    const full = out === undefined ? args : [...args, out];
-    const status = Number(symbol(...full));
+    // Avoid rebuilding short argument lists. Longer lists are private to this call.
+    let status: number;
+    if (out === undefined) status = Number(symbol(...args));
+    else if (args.length === 0) status = Number(symbol(out));
+    else if (args.length === 1) status = Number(symbol(args[0], out));
+    else if (args.length === 2) status = Number(symbol(args[0], args[1], out));
+    else {
+      args.push(out);
+      status = Number(symbol(...args));
+    }
     if (status !== ErrorCode.Ok) {
       throw takeError(status) ?? new Error(`${exportName} failed: ${String(status)}`);
     }
@@ -183,9 +203,15 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   };
 
   const callFunction = (fn: FunctionJson): ((...args: unknown[]) => unknown) => {
+    // Numeric parameters already have the native argument layout. Decide
+    // once, after schema validation. Other shapes need the full encoder.
+    const { name, export: exportName, out, params } = fn;
+    const arity = params.length;
+    const passThrough = params.every(({ abi }) => numericArgs.has(abi));
     return (...jsArgs: unknown[]) => {
-      const args = encodeNativeArgs(fn.params, jsArgs, fn.name, json);
-      const raw = call(fn.export, args, fn.out);
+      if (passThrough) checkArity(name, arity, jsArgs.length);
+      const args = passThrough ? jsArgs : encodeNativeArgs(params, jsArgs, name, json);
+      const raw = call(exportName, args, out);
       return decodeReturn(fn, raw, readBuffer, lib, json);
     };
   };
@@ -212,6 +238,12 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   return Object.assign(api, makeLibDisposer(lib)) as unknown as ApiOf<J>;
 }
 
+function checkArity(fnName: string, expected: number, actual: number): void {
+  if (actual !== expected) {
+    throw new Error(`${fnName}: expected ${String(expected)} argument(s), got ${String(actual)}`);
+  }
+}
+
 /**
  * Encodes JS arguments onto the ABI: booleans coerce to `0`/`1`
  * (dlopen `"u8"`), an empty `Uint8Array` passes a null data pointer
@@ -227,9 +259,7 @@ export function encodeNativeArgs(
   fnName: string,
   json: ModuleJson,
 ): unknown[] {
-  if (jsArgs.length !== params.length) {
-    throw new Error(`${fnName}: expected ${String(params.length)} argument(s), got ${String(jsArgs.length)}`);
-  }
+  checkArity(fnName, params.length, jsArgs.length);
   const tables = tablesOf(json);
   const args: unknown[] = [];
   for (const [index, param] of params.entries()) {
@@ -269,9 +299,7 @@ export function encodeNativeArgs(
         const bare = param.ts.replace(/ \| null$/, "");
         if (isCompositeTs(bare, tables)) {
           const wire = jsToWire(tables, bare, value, `${fnName}(${param.name})`);
-          const out: number[] = [];
-          encodeValue(out, wire);
-          const bytes = new Uint8Array(out);
+          const bytes = encodeArgs([wire]);
           args.push(bytes.length > 0 ? bytes : null);
           args.push(bytes.length);
           break;

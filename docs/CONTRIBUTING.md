@@ -74,6 +74,7 @@ Run these commands at the repository root. Use Bun 1.5.0 for tooling.
 | `bun run bench --smoke` | After native build, check two loaders. Omit the flag for timings. |
 | `bun run check:profile` / `bun run build:profile` | Check or build the detached profile fixture and emit metadata |
 | `bun run profile` | Run [local profiling](../scripts/profiling/README.md) after fixture build |
+| `bun run profile:compare` | Manual [JIT/AOT comparison](../scripts/profiling/baseline/README.md) on Linux. Restore with `bun run build:profile` |
 | `bun run deny` / `bun run audit:rust` | Required cargo-deny policy and additional cargo-audit report |
 | `bun run fuzz:smoke` | [Four bounded targets](../fuzz/README.md) with cargo-fuzz and isolated nightly |
 

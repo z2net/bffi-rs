@@ -1,6 +1,8 @@
 import { inspect, type Inspection, type FunctionJson } from "@z2net/bffi";
 import { EXIT, describeError, writeErr, writeOut } from "#cli/output.ts";
 
+import { failV2, inspectV2Cmd } from "./inspect-v2.ts";
+
 export const usage =
   "bffi inspect <manifest.json> [--compare <other.json>] [--library <trusted-cdylib>] [--json]";
 
@@ -67,13 +69,18 @@ function render(report: Inspection): string {
 // Parse strictly: a misspelled or repeated flag must never opt into dlopen.
 export async function inspectCmd(argv: string[]): Promise<number> {
   const json = argv.includes("--json");
+  const v2 = argv.includes("--v2");
   const fail = (code: number, error: string, stage = "usage") => {
+    if (v2) return failV2(json);
     const verification = stage === "mismatch" ? "mismatch" : stage === "library" ? "error" : "unchecked";
     if (json)
       writeOut(JSON.stringify({ version: 1, command: "inspect", ok: false, error, stage, verification }));
     else writeErr(error);
     return code;
   };
+  let sawV2 = false,
+    typed = false;
+  let compareV1: string | undefined;
   let sawJson = false;
   let path: string | undefined;
   let compare: string | undefined;
@@ -81,21 +88,31 @@ export async function inspectCmd(argv: string[]): Promise<number> {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (!arg) return fail(EXIT.usage, usage);
+    if (arg === "--v2" && !sawV2) {
+      sawV2 = true;
+      continue;
+    }
+    if (v2 && arg === "--typed" && !typed) {
+      typed = true;
+      continue;
+    }
     if (arg === "--json") {
       if (sawJson) return fail(EXIT.usage, usage);
       sawJson = true;
       continue;
     }
-    if (arg === "--library" || arg === "--compare") {
+    if (arg === "--library" || arg === "--compare" || (v2 && arg === "--compare-v1")) {
       const value = argv[++i];
       if (!value || value.startsWith("-")) return fail(EXIT.usage, usage);
       if (arg === "--library" && !library) library = value;
-      else if (arg === "--compare" && !compare) compare = value;
+      else if (arg === "--compare" && !compare && !compareV1) compare = value;
+      else if (arg === "--compare-v1" && !compare && !compareV1) compareV1 = value;
       else return fail(EXIT.usage, usage);
     } else if (arg.startsWith("-") || path !== undefined) return fail(EXIT.usage, usage);
     else path = arg;
   }
   if (!path) return fail(EXIT.usage, usage);
+  if (v2) return inspectV2Cmd(path, { typed, compare, compareV1, ...(library ? { library } : {}) }, json);
   try {
     const report = await inspect(path, { compare, library });
     const ok = report.comparison?.equal ?? true;

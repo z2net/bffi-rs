@@ -38,11 +38,11 @@ export function wrapTask<T extends WireValue = WireValue>(
   const readBuffer = makeReadBuffer(lib);
   return new Promise<T>((resolve, reject) => {
     let settled = false;
+    let requested = false;
     let resolveCb: JSCallback | undefined;
     let rejectCb: JSCallback | undefined;
     let unregister: Set<() => void> | undefined;
     const cleanup = (): void => {
-      unregister?.delete(dispose);
       for (const cb of [resolveCb, rejectCb]) {
         if (cb !== undefined) {
           activeCallbacks.delete(cb);
@@ -51,12 +51,14 @@ export function wrapTask<T extends WireValue = WireValue>(
       }
       resolveCb = undefined;
       rejectCb = undefined;
+      unregister?.delete(dispose);
     };
     const dispose = (): void => {
       // Cancel queues a rejection; it does not retract a queued
       // resolution. Keep callbacks alive until either delivery runs.
-      if (!settled) {
+      if (!settled && !requested) {
         symOptional(lib, "bffi_async_cancel")?.(task);
+        requested = true;
       }
     };
     try {
@@ -114,7 +116,7 @@ export function wrapTask<T extends WireValue = WireValue>(
       }
       activeCallbacks.add(resolveCb);
       activeCallbacks.add(rejectCb);
-      unregister = registerDisposer(lib, dispose);
+      unregister = registerDisposer(lib, dispose, true);
       const out = new Uint32Array(1);
       const status = sym(lib, "bffi_async_attach")(task, BigInt(resolveCb.ptr), BigInt(rejectCb.ptr), out);
       if (status !== ErrorCode.Ok) {

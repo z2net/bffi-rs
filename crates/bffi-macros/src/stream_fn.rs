@@ -15,6 +15,8 @@ use crate::support::{abi, classify};
 
 /// A validated `#[bffi_stream]` function.
 pub(crate) struct StreamFnModel {
+    /// Exact pre-projection evidence.
+    pub evidence: proc_macro2::TokenStream,
     /// Function identifier.
     pub ident: syn::Ident,
     /// Doc lines, one leading space trimmed.
@@ -180,6 +182,8 @@ pub(crate) enum StreamModel {
 
 /// A validated push producer.
 pub(crate) struct PushModel {
+    /// Exact pre-projection evidence.
+    pub evidence: proc_macro2::TokenStream,
     /// Function identifier.
     pub ident: syn::Ident,
     /// Doc lines, one leading space trimmed.
@@ -254,6 +258,12 @@ fn parse_push(func: &syn::ItemFn, paths: PathCtx) -> syn::Result<StreamModel> {
     }
 
     Ok(StreamModel::Push(PushModel {
+        evidence: crate::support::evidence::signature(
+            &func.sig,
+            &paths.dts,
+            Some((item_ty, true)),
+            false,
+        ),
         ident: func.sig.ident.clone(),
         docs: extract_docs(&func.attrs),
         paths,
@@ -312,9 +322,16 @@ fn parse_pull(func: &syn::ItemFn, paths: PathCtx) -> syn::Result<StreamFnModel> 
             "the fn must return `impl Iterator<Item = T> + Send`",
         ));
     };
-    let item = parse_impl_iterator(ret_ty)?;
+    let item_ty = parse_impl_iterator(ret_ty)?;
+    let item = StreamItem::classify(item_ty)?;
 
     Ok(StreamFnModel {
+        evidence: crate::support::evidence::signature(
+            &func.sig,
+            &paths.dts,
+            Some((item_ty, false)),
+            false,
+        ),
         ident: func.sig.ident.clone(),
         docs: extract_docs(&func.attrs),
         paths,
@@ -324,7 +341,7 @@ fn parse_pull(func: &syn::ItemFn, paths: PathCtx) -> syn::Result<StreamFnModel> 
 }
 
 /// Extracts the `Item` binding from `impl Iterator<Item = T> ...`.
-fn parse_impl_iterator(ret_ty: &syn::Type) -> syn::Result<StreamItem> {
+pub(crate) fn parse_impl_iterator(ret_ty: &syn::Type) -> syn::Result<&syn::Type> {
     let syn::Type::ImplTrait(impl_trait) = ret_ty else {
         return Err(stream_shape(
             ret_ty.span(),
@@ -351,7 +368,7 @@ fn parse_impl_iterator(ret_ty: &syn::Type) -> syn::Result<StreamItem> {
             if assoc.ident != "Item" {
                 continue;
             }
-            return StreamItem::classify(&assoc.ty);
+            return Ok(&assoc.ty);
         }
     }
     Err(stream_shape(
@@ -456,6 +473,7 @@ pub(crate) fn stream_meta(model: &StreamFnModel) -> TokenStream {
     let module_doc = format!(
         "Metadata for the `{js_name}` stream descriptor (consumed by bffi-dts / bffi-build)."
     );
+    let evidence = &model.evidence;
     let const_doc = format!("The `FunctionDef` descriptor for `{js_name}`.");
 
     let docs = model.docs.iter().map(|doc| quote! { #doc });
@@ -480,6 +498,8 @@ pub(crate) fn stream_meta(model: &StreamFnModel) -> TokenStream {
     quote! {
         #[doc = #module_doc]
         pub mod #module {
+            /// Experimental static metadata.
+            pub const V2: #dts::v2::Function = (FUNCTION, #evidence);
             #[doc = #const_doc]
             pub const FUNCTION: #dts::FunctionDef = #dts::FunctionDef {
                 js_name: #js_name,
@@ -520,6 +540,7 @@ pub(crate) fn push_meta(model: &PushModel) -> TokenStream {
     let module_doc = format!(
         "Metadata for the `{js_name}` stream descriptor (consumed by bffi-dts / bffi-build)."
     );
+    let evidence = &model.evidence;
     let const_doc = format!("The `FunctionDef` descriptor for `{js_name}`.");
 
     let docs = model.docs.iter().map(|doc| quote! { #doc });
@@ -544,6 +565,8 @@ pub(crate) fn push_meta(model: &PushModel) -> TokenStream {
     quote! {
         #[doc = #module_doc]
         pub mod #module {
+            /// Experimental static metadata.
+            pub const V2: #dts::v2::Function = (FUNCTION, #evidence);
             #[doc = #const_doc]
             pub const FUNCTION: #dts::FunctionDef = #dts::FunctionDef {
                 js_name: #js_name,

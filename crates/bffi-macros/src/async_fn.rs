@@ -53,6 +53,8 @@ impl AsyncParam {
 
 /// A validated `#[bffi_async]` function.
 pub(crate) struct AsyncFnModel {
+    /// Exact pre-projection evidence.
+    pub evidence: proc_macro2::TokenStream,
     /// Function identifier.
     pub ident: syn::Ident,
     /// Doc lines, one leading space trimmed.
@@ -147,6 +149,7 @@ impl AsyncFnModel {
         let docs = crate::support::util::extract_docs(&func.attrs);
 
         Ok(Self {
+            evidence: crate::support::evidence::signature(&func.sig, &paths.dts, None, false),
             ident: func.sig.ident.clone(),
             docs,
             paths,
@@ -343,7 +346,7 @@ pub(crate) fn expand(model: &AsyncFnModel) -> TokenStream {
 /// The boundary kind of an owned async parameter at the ABI level:
 /// `String` crosses as a cstring pointer, `Vec<u8>` as a `(ptr, len)`
 /// view (the shim copies both into the future before the spawn).
-fn abi_kind(kind: AsyncParam) -> crate::support::kind::ShimKind {
+pub(crate) fn abi_kind(kind: AsyncParam) -> crate::support::kind::ShimKind {
     match kind {
         AsyncParam::Prim(prim) => crate::support::kind::ShimKind::Prim(prim),
         AsyncParam::BigInt(big) => crate::support::kind::ShimKind::BigInt(big),
@@ -360,6 +363,7 @@ pub(crate) fn async_meta(model: &AsyncFnModel) -> TokenStream {
     let module_doc = format!(
         "Metadata for the `{js_name}` async task descriptor (consumed by bffi-dts / bffi-build)."
     );
+    let evidence = &model.evidence;
     let const_doc = format!("The `FunctionDef` descriptor for `{js_name}`.");
 
     let docs = model.docs.iter().map(|doc| quote! { #doc });
@@ -376,6 +380,8 @@ pub(crate) fn async_meta(model: &AsyncFnModel) -> TokenStream {
     quote! {
         #[doc = #module_doc]
         pub mod #module {
+            /// Experimental static metadata.
+            pub const V2: #dts::v2::Function = (FUNCTION, #evidence);
             #[doc = #const_doc]
             pub const FUNCTION: #dts::FunctionDef = #dts::FunctionDef {
                 js_name: #js_name,

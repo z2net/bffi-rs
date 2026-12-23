@@ -22,8 +22,9 @@ import { JSCallback, ptr } from "bun:ffi";
 import { ErrorCode, type FfiLib, makeTakeError, sym } from "#bffi/runtime/error.ts";
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
 import {
-  decodeValue,
-  encodeValue,
+  decodeCallbackResult,
+  encodeCallbackArgs,
+  wireBounds,
   TAG_BOOL,
   TAG_F64,
   TAG_I32,
@@ -99,6 +100,7 @@ export function bindJsCallback(
   [Symbol.dispose](): void;
 } {
   const takeError = makeTakeError(lib);
+  if (sig.params.length > wireBounds.children) throw new RangeError("callback arguments");
   // Snapshot the shape: user code may mutate the caller's signature later.
   sig = { ret: sig.ret, params: [...sig.params] };
   let depth = 0;
@@ -159,14 +161,14 @@ export function bindJsCallback(
       setTimeout(close, 0);
       return;
     }
-    closed = true;
     wrapped.close();
+    closed = true;
+    disposers.delete(dispose);
   };
   let retired = false;
   const retire = (): void => {
     if (retired) return;
     retired = true;
-    disposers.delete(dispose);
     boundClosers.get(lib)?.delete(handle);
     if (depth !== 0) setTimeout(close, 0);
     else close();
@@ -182,7 +184,7 @@ export function bindJsCallback(
     }
     retire();
   };
-  const disposers = registerDisposer(lib, dispose);
+  const disposers = registerDisposer(lib, dispose, true);
   let closers = boundClosers.get(lib);
   if (!closers) {
     closers = new Map();
@@ -207,12 +209,8 @@ export function bindJsCallback(
  */
 export function invokeCallback(lib: FfiLib, handle: bigint, ...args: readonly WireValue[]): WireValue {
   const takeError = makeTakeError(lib);
-  const readBuffer = makeReadBuffer(lib);
-  const bytes: number[] = [];
-  for (const arg of args) {
-    encodeValue(bytes, arg);
-  }
-  const encoded = new Uint8Array(bytes);
+  const readBuffer = makeReadBuffer(lib, wireBounds.bytes);
+  const encoded = encodeCallbackArgs(args);
   const out = new BigUint64Array(1);
   const status = sym(lib, "bffi_callback_invoke")(
     handle,
@@ -223,7 +221,7 @@ export function invokeCallback(lib: FfiLib, handle: bigint, ...args: readonly Wi
   if (status !== ErrorCode.Ok) {
     throw takeError() ?? new Error(`bffi_callback_invoke failed: ${String(status)}`);
   }
-  return decodeValue(readBuffer(out[0] ?? 0n));
+  return decodeCallbackResult(readBuffer(out[0] ?? 0n));
 }
 
 /**

@@ -9,6 +9,7 @@
  *
  * Run with `bun test packages/bffi`.
  */
+import { decodeCallbackResult, encodeCallbackArgs } from "#bffi/runtime/wire.ts";
 import { describe, expect, test } from "bun:test";
 import { CFunction, JSCallback, ptr } from "bun:ffi";
 
@@ -26,7 +27,7 @@ import {
   TAG_U64,
   type WireValue,
 } from "#bffi";
-import { disposeLib } from "#bffi/runtime/dispose.ts";
+import { disposeLib, makeLibDisposer, manageSession } from "#bffi/runtime/dispose.ts";
 import type { FfiLib } from "#bffi/runtime/error.ts";
 
 /** Mock-side wire encoder: a `WireValue` into the transient buffer
@@ -213,7 +214,9 @@ test("self-revoke leaves the trampoline executable until return", async () => {
     expect(call()).toBe(42);
     expect(mock.jsBinds.has(bound.handle)).toBe(false);
     expect(() => bound[Symbol.dispose]()).not.toThrow();
-    await Bun.sleep(10);
+    const session = manageSession(makeLibDisposer(mock.lib));
+    expect(await session.close({ timeoutMs: 0 })).toBe("pending");
+    expect(await session.close({ pump: () => 0, timeoutMs: 1000 })).toBe("closed");
   } finally {
     call.close();
   }
@@ -234,4 +237,14 @@ test("a failed bind closes the JS trampoline", () => {
   } finally {
     JSCallback.prototype.close = original;
   }
+});
+
+test("bounded callback composites share the argument budget and return exactly one root", () => {
+  let value: WireValue = true;
+  for (let i = 0; i < 64; i++) value = [value];
+  const bytes = encodeCallbackArgs([value]);
+  expect(decodeCallbackResult(bytes)).toEqual(value);
+  expect(() => encodeCallbackArgs([[value]])).toThrow("depth");
+  expect(() => decodeCallbackResult(encodeCallbackArgs([value, 1]))).toThrow("trailing data");
+  expect(encodeCallbackArgs([])).toHaveLength(0);
 });

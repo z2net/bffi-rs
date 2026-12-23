@@ -34,6 +34,7 @@
     "check:aot": "bun check --no-script --aot packages/bffi-cli/bin/bffi.ts",
     "compile:cli": "bun scripts/compile-cli.ts",
     "profile": "bun scripts/profiling/profile.ts",
+    "profile:compare": "cargo build --locked --release --features comparison --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile && target/profile/release/profile-fixture > target/profile/module.json && bun scripts/profiling/baseline/compare.ts",
     "test:js": "bun test packages scripts/profiling",
     "check": "bun run lint && bun run typecheck && cargo check --locked --workspace",
     "ci": "bun run lint && bun run typecheck && bun run fmt:check && bun run clippy && bun run test",

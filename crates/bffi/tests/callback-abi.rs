@@ -360,3 +360,32 @@ fn abi_rejects_nonzero_pointer_bound_from_unregistered_thread() {
     assert_eq!(status, ErrorCode::WrongThread);
     assert_eq!(slot, 123);
 }
+
+#[test]
+fn callback_depth_and_single_result_boundary() {
+    let mut value = vec![wire::TAG_UNIT];
+    for _ in 0..wire::MAX_WIRE_DEPTH {
+        let mut layer = vec![wire::TAG_SEQ, 1, 0, 0, 0];
+        layer.extend(value);
+        value = layer;
+    }
+    assert!(decode_args(&value).is_ok());
+    let mut outer = vec![wire::TAG_RECORD, 1, 0, 0, 0];
+    outer.extend(&value);
+    assert!(decode_args(&outer).is_err());
+    // A concatenation is legal for two arguments only.
+    value.push(wire::TAG_UNIT);
+    assert_eq!(decode_args(&value).unwrap().len(), 2);
+    let h = register(
+        CallbackSig::new(ValueType::Wire, &[]),
+        Arc::new(move |_| Value::Wire(value.clone())),
+    )
+    .unwrap();
+    let mut slot = 0;
+    // SAFETY: valid output slot for this synchronous invocation.
+    let status = unsafe { invoke_body(h.as_u64(), &[], &mut slot) };
+    assert_eq!(status, ErrorCode::InvalidArgument);
+    assert_eq!(slot, 0);
+    assert!(take_last_error().is_some());
+    assert_eq!(revoke_body(h.as_u64()), ErrorCode::Ok.as_u32());
+}

@@ -70,6 +70,7 @@ pub(crate) struct AttachedResolvers {
     pub(crate) resolve: usize,
     pub(crate) reject: usize,
     pub(crate) thread: u64,
+    pub(crate) completion: Option<Handle>,
 }
 
 #[derive(Default)]
@@ -148,6 +149,15 @@ impl TaskRecord {
     /// caller attaches from its own JS thread), and the delivery is
     /// targeted there.
     pub(crate) fn attach(&self, resolve: usize, reject: usize) -> Result<(), AttachError> {
+        self.bind(resolve, reject, None)
+    }
+
+    pub(crate) fn bind(
+        &self,
+        resolve: usize,
+        reject: usize,
+        completion: Option<Handle>,
+    ) -> Result<(), AttachError> {
         let mut resolvers = self
             .resolvers
             .lock()
@@ -161,6 +171,7 @@ impl TaskRecord {
             resolve,
             reject,
             thread: crate::bffi_callback::binding_thread(),
+            completion,
         });
         Ok(())
     }

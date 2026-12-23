@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { directory, guarded, pin } from "./guard.ts";
+import { basename, dirname, join } from "node:path";
 import { buildCrate } from "#bffi/pipeline/build.ts";
 import { nativeBytes, publish, snapshotId } from "./artifacts.ts";
 import { generate } from "./bindings.ts";
@@ -27,23 +29,40 @@ export function coordinator<T>() {
   };
 }
 
-const schedule = coordinator<Snapshot>();
-const packageFiles = coordinator<{ path: string }>();
+// Only remove a verified Cargo release alias, never an arbitrary file
+// placed at its expected path. Cargo may hard-link or copy its deps output.
+async function dropReleaseAlias(path: string) {
+  const parent = dirname(path);
+  if (!lstatSync(parent, { throwIfNoEntry: false })) return;
+  directory(parent);
+  const alias = lstatSync(path, { throwIfNoEntry: false });
+  if (!alias) return;
+  const deps = join(parent, "deps");
+  directory(deps);
+  const source = join(deps, basename(path));
+  const original = lstatSync(source);
+  if (
+    !alias.isFile() ||
+    !original.isFile() ||
+    !(
+      (alias.ino && alias.ino === original.ino && alias.dev === original.dev) ||
+      readFileSync(source).equals(readFileSync(path))
+    )
+  ) {
+    throw new Error(`unrecognized Cargo release alias ${path}`);
+  }
+  await rm(path);
+}
 
 async function compile(item: Resolved): Promise<Snapshot> {
-  const { crateDir, config, target, artifact } = item;
+  const { crateDir, config, artifact } = item;
   const input = join(crateDir, ".bffi", config.files[0] ?? "bffi.api.json");
-  const lock = join(target, ".building");
+  let started = false;
   try {
-    await mkdir(target, { recursive: true });
-    await mkdir(lock);
-  } catch (cause) {
-    throw failure(item.alias, "cargo build", lock, cause);
-  }
-  try {
-    // Drop only the release alias so a target override cannot select stale
-    // output. Cargo keeps its dependency graph and incremental artifacts.
-    await rm(artifact, { force: true });
+    directory(join(crateDir, ".bffi"), true);
+    if (lstatSync(input, { throwIfNoEntry: false })) throw new Error("emitter scratch path already exists");
+    await dropReleaseAlias(artifact);
+    started = true;
     await buildCrate(config, { root: crateDir });
     return { ...(await generate(item, input)), bytes: await nativeBytes(item) };
   } catch (cause) {
@@ -56,13 +75,92 @@ async function compile(item: Resolved): Promise<Snapshot> {
       cause,
     );
   } finally {
-    await Promise.all([rm(input, { force: true }), rm(lock, { recursive: true, force: true })]);
+    if (started) await rm(input, { force: true });
+  }
+}
+
+type Publication = Awaited<ReturnType<typeof publish>>;
+type Pinned = Publication & { release: () => void };
+const schedule = coordinator<Map<string, Pinned>>();
+const batches = new Map<string, { token: string; requests: Map<string, Resolved> }>();
+
+// Different aliases of a single native request share Cargo and metadata.
+// Seal the batch after compilation. Later generations queue behind publication.
+async function buildBatch(item: Resolved, requests: Map<string, Resolved>, seal: () => void) {
+  const outputs = new Map<string, Pinned>();
+  try {
+    await guarded(item, async () => {
+      const snapshot = await compile(item);
+      seal();
+      const published = new Map<string, Publication>();
+      for (const [token, registration] of requests) {
+        const id = snapshotId(registration, snapshot);
+        const output = published.get(id) ?? (await publish(registration, snapshot, id));
+        published.set(id, output);
+        outputs.set(token, { ...output, release: pin(registration, id) });
+      }
+    });
+    return outputs;
+  } catch (cause) {
+    for (const output of outputs.values()) output.release();
+    throw cause;
+  } finally {
+    seal();
   }
 }
 
 export async function prepare(item: Resolved) {
-  const key = JSON.stringify([item.manifest, item.package, item.binary, item.emitter, "release"]);
-  const snapshot = await schedule(item.target, key, () => compile(item));
-  const id = snapshotId(item, snapshot);
-  return packageFiles(item.target, id, () => publish(item, snapshot, id));
+  const { alias, crateDir } = item;
+  if (!Bun.which(item.config.rust, { cwd: crateDir })) {
+    throw failure(
+      alias,
+      "cargo build",
+      item.manifest,
+      "cargo not found on PATH. Install Rust and check cargo --version",
+    );
+  }
+  try {
+    Bun.resolveSync("@z2net/bffi", crateDir);
+  } catch (cause) {
+    throw failure(
+      alias,
+      "resolve",
+      crateDir,
+      new Error("install @z2net/bffi where this crate can resolve it", { cause }),
+    );
+  }
+  if (item.emitDts) {
+    try {
+      Bun.resolveSync("@types/bun/package.json", crateDir);
+    } catch (cause) {
+      throw failure(
+        alias,
+        "generate bindings",
+        crateDir,
+        new Error("run bun add -d @types/bun@1.5.0 and include bun in compilerOptions.types", { cause }),
+      );
+    }
+  }
+  const key = JSON.stringify([
+    item.manifest,
+    item.package,
+    item.binary,
+    item.emitter,
+    "release",
+    item.target,
+    item.legacy,
+    item.assetBase,
+    item.emitDts,
+  ]);
+  const batch = batches.get(key) ?? { token: crypto.randomUUID(), requests: new Map<string, Resolved>() };
+  const request = crypto.randomUUID();
+  batch.requests.set(request, item);
+  batches.set(key, batch);
+  const seal = () => {
+    if (batches.get(key) === batch) batches.delete(key);
+  };
+  const outputs = await schedule(item.target, batch.token, () => buildBatch(item, batch.requests, seal));
+  const output = outputs.get(request);
+  if (!output) throw failure(alias, "package artifact", item.target, "missing publication");
+  return output;
 }

@@ -61,6 +61,7 @@
 pub mod ident;
 pub mod ir;
 pub mod render;
+pub mod v2;
 
 pub use ident::sanitize;
 pub use ir::{

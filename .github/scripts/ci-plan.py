@@ -11,7 +11,7 @@ import os
 import subprocess
 from pathlib import PurePosixPath
 
-FULL = {"rust": True, "js": True, "native": True, "supply": True, "profile": True}
+FULL = {"rust": True, "js": True, "native": True, "v2": True, "supply": True, "profile": True}
 EMPTY = {k: False for k in FULL}
 
 
@@ -37,17 +37,35 @@ def classify(paths):
             # One short host run in JS, independent of the native OS matrix.
             result["js"] = result["profile"] = True
             continue
+        # These tests share the same Linux emitter and cdylib profiles. In
+        # particular registry-v1 and CLI comparisons need several at once.
+        if path.startswith("packages/bffi/test/testdata/runtime-v2/") or path in {
+            "scripts/test-native-v2.ts", "packages/bffi/src/diagnostics.ts",
+            "packages/bffi/src/inspect/runtime-v2.ts", "packages/bffi/src/inspect/evidence.ts",
+            "packages/bffi-cli/src/commands/inspect.ts", "packages/bffi-cli/src/commands/inspect-v2.ts",
+            "packages/bffi-cli/bin/bffi.ts", "packages/bffi-cli/src/args.ts", "packages/bffi-cli/src/output.ts",
+            "packages/bffi-cli/test/inspect-v2.test.ts",
+            "packages/bffi-cli/test/testdata/classes-v2.json",
+            "packages/bffi/test/runtime-v2.test.ts", "packages/bffi/test/typed-v2.test.ts",
+            "packages/bffi/test/mixed-v2.test.ts", "packages/bffi/test/streams-v2.test.ts",
+            "packages/bffi/test/classes-v2.test.ts", "packages/bffi/test/diagnostics.test.ts",
+            "packages/bffi/test/registry-v1.test.ts",
+        }:
+            result["js"] = result["v2"] = True
+            continue
         if path.startswith("packages/bffi/src/inspect/") or path in {
-            "packages/bffi-cli/src/commands/inspect.ts", "packages/bffi/test/inspect.test.ts",
+            "packages/bffi/test/inspect.test.ts",
             "packages/bffi-cli/test/inspect.test.ts",
         }:
             result["js"] = True
             continue
         if path in {"scripts/check-features.ts", "scripts/test-native.ts", "scripts/bench/bench.ts"}:
             result["js"] = True
+            if path == "scripts/test-native.ts":
+                result["v2"] = True
             result["rust" if path == "scripts/check-features.ts" else "native"] = True
             continue
-        if path in {"scripts/check-library.ts", "scripts/fuzz-smoke.ts"}:
+        if path in {"scripts/check-library.ts", "scripts/fuzz-smoke.ts", "scripts/distribution/accept.ts"}:
             result["js"] = True
             continue
         if path.startswith("crates/"):
@@ -60,6 +78,8 @@ def classify(paths):
             # Test/bench-only changes need Rust checks, not JS consumers.
             if len(p.parts) < 3 or p.parts[2] not in {"tests", "benches"}:
                 result["native"] = result["js"] = result["profile"] = True
+                if p.parts[1] != "bffi-native":
+                    result["v2"] = True
             continue
         if path.startswith("packages/"):
             if len(p.parts) < 3 or p.parts[1] not in {"bffi", "bffi-cli", "native"} or p.parts[2] not in {"src", "test", "bin", "package.json"}:
@@ -69,7 +89,7 @@ def classify(paths):
                 return FULL.copy()
             if path.startswith(("packages/bffi/src/loader/", "packages/bffi/src/runtime/",
                                 "packages/bffi/src/codegen/")) or path == "packages/bffi/src/index.ts":
-                result["profile"] = True
+                result["v2"] = result["profile"] = True
             # Loader/codegen/runtime and native wrapper all consume the ABI.
             # Any direct native E2E test edit must execute the real test.
             if path.startswith("packages/native/") or (
@@ -121,13 +141,25 @@ def plan(event_name, event, force_full=False):
         return FULL.copy(), True
 
 
+def workflow_outputs(result, full_matrix):
+    # The single gate expects native-e2e whenever either suite is selected.
+    rust_os = ["ubuntu-latest"]
+    native_os = ["ubuntu-latest"]
+    if result["native"]:
+        native_os.append("windows-latest")
+    if full_matrix:
+        rust_os += ["windows-latest", "macos-latest"]
+        native_os = rust_os
+    jobs = {**result, "native-v1": result["native"], "native": result["native"] or result["v2"]}
+    return {**{k: str(v).lower() for k, v in jobs.items()},
+            "rust-os": json.dumps(rust_os), "native-os": json.dumps(native_os)}
+
+
 if __name__ == "__main__":
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as file:
         event = json.load(file)
     result, full_matrix = plan(os.environ["GITHUB_EVENT_NAME"], event, os.environ.get("FORCE_FULL") == "true")
-    outputs = {**{k: str(v).lower() for k, v in result.items()},
-               "rust-os": json.dumps(["ubuntu-latest", "windows-latest", "macos-latest"] if full_matrix else ["ubuntu-latest"]),
-               "native-os": json.dumps(["ubuntu-latest", "windows-latest", "macos-latest"] if full_matrix else ["ubuntu-latest", "windows-latest"])}
+    outputs = workflow_outputs(result, full_matrix)
     print(json.dumps(outputs, indent=2))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
         for key, value in outputs.items():

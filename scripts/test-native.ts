@@ -1,5 +1,13 @@
 // Native tests keep process-global callbacks. Use a fresh Bun process per suite.
 import { suffix } from "bun:ffi";
+import { testNativeV2 } from "./test-native-v2.ts";
+
+const mode = process.argv[2];
+if (mode === "--v2-only" || mode === "--v2-reuse") {
+  await testNativeV2(mode === "--v2-reuse");
+  process.exit(0);
+}
+if (mode && mode !== "--v1-only") throw new Error("Unknown native test selection: " + mode);
 
 for (const [dir, name] of [
   ["", "bffi_native"],
@@ -24,3 +32,5 @@ for (const args of [
 ]) {
   await Bun.$`${process.execPath} test ${args}`.env(env);
 }
+
+if (!mode && process.platform === "linux") await testNativeV2(false);

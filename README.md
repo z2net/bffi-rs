@@ -173,15 +173,62 @@ published packages (the repo's CI runs the suites): sqlite (the full
 pipeline over rusqlite, the entry example), records, streams, errors,
 async, event-loop, callbacks, workers and wry.
 
+For explicit shutdown of a trusted module, see [session ownership](docs/SESSION-LIFECYCLE.md).
+Use `manageSession` to stop new calls and drain tracked deliveries on the owner thread.
+
 ## Inspect, build and profile
 
 - `bun bffi inspect crates/bffi-native/.bffi/bffi.api.json --json` reads
   metadata. Add `--compare other.json` for changes. Only `--library` loads
   a trusted local binary. The [inspector](docs/ABI-INSPECTOR.md) reports
   structured changes and review hints. Schema v1 has no Rust source signatures.
+- For [experimental static metadata](docs/SCHEMA-V2.md), use `inspectV2`
+  from `@z2net/bffi`. The static profile rejects native loading.
+- `bun bffi inspect --v2 --typed module.json --json` reads an exact
+  [bounded-1 manifest](docs/ABI-INSPECTOR.md#experimental-bounded-1-report).
+  Omit `--typed` for the fixed surface. Without `--library` the result is
+  unchecked. A trusted probe verifies ABI, capabilities and contract hash.
+  It cannot authenticate the file. The default CLI reader remains v1.
+- [Runtime snapshots](docs/RUNTIME-DIAGNOSTICS.md) can request owner-scoped
+  class, task, stream and push wake counts with the optional `registry-v1`
+  companion. Missing telemetry is reported as unavailable.
+  Select `diagnostics: "activity-v1"` at owner creation and pass
+  `activity: true` to `runtimeSnapshot` for active polls, registered Rust
+  handlers and delivered task and stream errors. These counts are local
+  to the owner and loader.
+- For a trusted dual library, opt into [bounded-1](docs/RUNTIME-V2.md)
+  with `loadRuntimeV2` or `renderRuntimeV2`. The original aggregation
+  supports one u64 argument, u32 results and one typed error family
+  across sync, task and pull-stream calls. Keep pumping after disposal
+  until outstanding tasks settle. For per-context limits and native
+  acknowledgement of tracked work, explicitly request [owner-v1](docs/RUNTIME-V2.md#experimental-owner-v1)
+  and use `await manageSession(api).close({ pump: api.pump, timeoutMs: 500 })`.
+  Check the result before exiting the isolate. Other contexts keep running.
+- The [typed aggregation](docs/TYPE-SUPPORT.md) supports sync-only bindings
+  or mixed sync, task and ready pull calls. Mixed bindings can distinguish
+  application errors by family and code. A stream error item allows another
+  pull. A producer failure rejects one pull and ends the iterator.
+  Pass `{ typed: true }` to `loadRuntimeV2`. Generated bindings select the
+  form from the validated manifest. Each library exports one v2 aggregation.
+  [Batched pull and bounded push](docs/TYPE-SUPPORT.md#batched-pull-and-bounded-push)
+  preserve item order. Any push binding requires `owner-v1` for both loaders
+  and an explicit pump. Each stream has one cooperative Rust iterator.
+- [Experimental owner classes](docs/TYPE-SUPPORT.md#experimental-async-methods-and-native-callables)
+  support opt-in async methods on shared Rust receivers and synchronous
+  JS-to-Rust handlers. Release blocks new calls. Keep pumping admitted tasks
+  and cancel them separately if needed. Handlers use revocable instance
+  tickets. Arbitrary JS callback parameters remain unsupported.
 - [Build trusted local crates](docs/BUN-PLUGIN.md) with `@z2net/bffi/plugin`.
-  Register specific aliases or retain the single `bffi:local` form. Ship
-  every emitted native library with the bundle, including standalone apps.
+  Register specific aliases or retain the single `bffi:local` form. The
+  optional build callback receives declaration paths for imported aliases.
+  Retain snapshots while consumers use them. Clean up explicitly offline. Ship
+  native sidecars by default. The [embedded AOT option](docs/BUN-PLUGIN.md#opt-in-embedded-aot-for-a-trusted-local-project)
+  requires Linux x64, Bun 1.5.x and an explicit install in a trusted private
+  directory. Stop all readers before offline retirement. See the
+  [standalone lab](docs/BUN-STANDALONE-LAB.md) for the Bun 1.5.0 run.
+- [Rehearse package installation](scripts/distribution/README.md) against
+  pinned examples. Linux x64 GNU evidence covers eight console suites.
+  Wry requires a separate interactive Windows run.
 - [Build the profiling fixture](scripts/profiling/README.md) and run
   `bun run profile --json` for schema 2 measurements. Use `--mode aot`
   for a prebuilt AOT worker alone or `--aot` for a paired run. These

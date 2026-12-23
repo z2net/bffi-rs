@@ -119,7 +119,16 @@ pub fn check_input(ptr: *const u8, len: u64) -> Result<(), ErrorCode> {
             "input length exceeds isize::MAX",
         )));
     }
+    if len > u64::from(wire::MAX_WIRE_PAYLOAD) {
+        return Err(store(limit("bytes", 0)));
+    }
     Ok(())
+}
+fn limit(reason: &str, offset: usize) -> BffiError {
+    BffiError::new(
+        ErrorCode::InvalidArgument,
+        format!("callback {reason} at byte {offset}"),
+    )
 }
 
 /// Decodes the concatenated `[tag][payload]` argument records into
@@ -131,10 +140,22 @@ pub fn check_input(ptr: *const u8, len: u64) -> Result<(), ErrorCode> {
 /// [`CallbackError::SignatureMismatch`] is never produced here; only
 /// the malformed-shape [`BffiError`] (returned, not stored).
 pub fn decode_args(bytes: &[u8]) -> Result<Vec<Value>, BffiError> {
+    if bytes.len() > wire::MAX_WIRE_PAYLOAD as usize {
+        return Err(limit("bytes", 0));
+    }
+    let mut remaining = wire::BOUNDED_NODES;
     let mut values = Vec::new();
     let mut offset = 0_usize;
     while offset < bytes.len() {
+        if values.len() == wire::BOUNDED_CHILDREN {
+            return Err(limit("arguments", offset));
+        }
         let tag = bytes[offset];
+        if !matches!(tag, wire::TAG_RECORD | wire::TAG_SEQ) {
+            remaining = remaining
+                .checked_sub(1)
+                .ok_or_else(|| limit("nodes", offset))?;
+        }
         let malformed = || {
             BffiError::new(
                 ErrorCode::InvalidArgument,
@@ -171,8 +192,10 @@ pub fn decode_args(bytes: &[u8]) -> Result<Vec<Value>, BffiError> {
                 .map(|(payload, next)| (Value::Bytes(CopiedBuf::from_slice(payload)), next)),
             // Composite records ride as pre-encoded `Wire` payloads:
             // the whole span (header + children) re-emits verbatim.
-            wire::TAG_RECORD | wire::TAG_SEQ => record_end(bytes, offset, 0)
-                .map(|end| (Value::Wire(bytes[offset..end].to_vec()), end)),
+            wire::TAG_RECORD | wire::TAG_SEQ => {
+                let end = record_end(bytes, offset, 0, &mut remaining)?;
+                Some((Value::Wire(bytes[offset..end].to_vec()), end))
+            }
             _ => None,
         };
         let (value, next) = decoded.ok_or_else(malformed)?;
@@ -182,45 +205,87 @@ pub fn decode_args(bytes: &[u8]) -> Result<Vec<Value>, BffiError> {
     Ok(values)
 }
 
-/// The offset just past the value record starting at `offset`
-/// (fixed-width payloads, length-prefixed payloads, and recursively
-/// the children of a composite header). `None` when the record is
-/// truncated, its declared length/count exceeds the wire limits, or
-/// the nesting runs deeper than the wire depth limit.
-fn record_end(bytes: &[u8], offset: usize, depth: u32) -> Option<usize> {
-    if depth > wire::max_wire_depth() {
-        return None;
-    }
-    let tag = *bytes.get(offset)?;
-    let len_at = |at: usize| -> Option<(usize, usize)> {
-        let len = wire::read_u32_le(bytes, at)?;
-        if len > wire::max_wire_payload() {
-            return None;
-        }
-        Some((len as usize, at + 4))
+/// Validate every child before copying a pre-encoded composite. The
+/// remaining node count spans all top-level arguments in this call.
+fn record_end(
+    bytes: &[u8],
+    offset: usize,
+    depth: u32,
+    remaining: &mut usize,
+) -> Result<usize, BffiError> {
+    *remaining = remaining
+        .checked_sub(1)
+        .ok_or_else(|| limit("nodes", offset))?;
+    let malformed = || limit("malformed record", offset);
+    let tag = *bytes.get(offset).ok_or_else(malformed)?;
+    let length = || {
+        wire::read_u32_le(bytes, offset + 1)
+            .filter(|n| *n <= wire::max_wire_payload())
+            .ok_or_else(malformed)
     };
     let end = match tag {
         wire::TAG_UNIT => offset + 1,
-        wire::TAG_I32 => offset + 1 + 4,
-        wire::TAG_I64 | wire::TAG_U64 | wire::TAG_F64 => offset + 1 + 8,
-        wire::TAG_BOOL => offset + 1 + 1,
+        wire::TAG_BOOL => offset + 2,
+        wire::TAG_I32 => offset + 5,
+        wire::TAG_I64 | wire::TAG_U64 | wire::TAG_F64 => offset + 9,
         wire::TAG_STR | wire::TAG_BYTES | wire::TAG_ERROR => {
-            let (len, start) = len_at(offset + 1)?;
-            start + len
+            let start = offset + 5;
+            let end = start + length()? as usize;
+            let data = bytes.get(start..end).ok_or_else(malformed)?;
+            if tag != wire::TAG_BYTES {
+                std::str::from_utf8(data).map_err(|_| malformed())?;
+            }
+            end
         }
         wire::TAG_RECORD | wire::TAG_SEQ => {
-            let (count, mut at) = len_at(offset + 1)?;
-            for _ in 0..count {
-                at = record_end(bytes, at, depth + 1)?;
+            if depth >= wire::MAX_WIRE_DEPTH.min(wire::max_wire_depth()) {
+                return Err(limit("depth", offset));
             }
-            at
+            let count = length()? as usize;
+            if count > wire::BOUNDED_CHILDREN {
+                return Err(limit("children", offset));
+            }
+            if count > *remaining {
+                return Err(limit("nodes", offset));
+            }
+            let mut next = offset + 5;
+            for _ in 0..count {
+                next = record_end(bytes, next, depth + 1, remaining)?;
+            }
+            next
         }
-        _ => return None,
+        _ => return Err(malformed()),
     };
     if end > bytes.len() {
-        return None;
+        return Err(malformed());
     }
-    Some(end)
+    Ok(end)
+}
+fn checked_result(value: Value) -> Result<Vec<u8>, BffiError> {
+    let max = wire::MAX_WIRE_PAYLOAD as usize;
+    let len = match value {
+        Value::Str(ref s) => s.len(),
+        Value::Bytes(ref b) => b.as_slice().len(),
+        Value::Wire(bytes) => {
+            if bytes.len() > max {
+                return Err(limit("bytes", 0));
+            }
+            if !matches!(bytes.first(), Some(&wire::TAG_RECORD | &wire::TAG_SEQ)) {
+                return Err(limit("expected composite", 0));
+            }
+            let mut remaining = wire::BOUNDED_NODES;
+            let end = record_end(&bytes, 0, 0, &mut remaining)?;
+            if end != bytes.len() {
+                return Err(limit("trailing data", end));
+            }
+            return Ok(bytes);
+        }
+        _ => 0,
+    };
+    if len > max - 5 {
+        return Err(limit("bytes", 0));
+    }
+    Ok(encode_result(value))
 }
 
 /// Encodes the callback result into the wire record stored in the
@@ -268,6 +333,9 @@ pub unsafe fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut
             ));
         }
     };
+    if sig_params.len() > wire::BOUNDED_CHILDREN {
+        return store(limit("arguments", 0));
+    }
     let mut params = Vec::with_capacity(sig_params.len());
     for (index, tag) in sig_params.iter().enumerate() {
         match ValueType::from_wire_tag(*tag) {
@@ -316,7 +384,10 @@ pub unsafe fn invoke_body(handle: u64, args: &[u8], __ret: *mut u64) -> ErrorCod
     };
     match invoke(Handle::from_raw(handle), &values) {
         Ok(value) => {
-            let bytes = encode_result(value);
+            let bytes = match checked_result(value) {
+                Ok(bytes) => bytes,
+                Err(e) => return store(e),
+            };
             match bffi_build::runtime::store_bytes(CopiedBuf::from_vec(bytes)) {
                 Ok(buffer) => {
                     // SAFETY: `__ret` is non-null (checked above) and

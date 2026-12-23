@@ -4,6 +4,7 @@ export const USAGE = `bffi - CLI for bffi-rs native modules (Bun-only)
 Usage:
   bffi init     [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]
   bffi inspect  <manifest.json> [--compare <other.json>] [--library <trusted-cdylib>] [--json]
+  bffi inspect  --v2 [--typed] <bounded-1.json> [--compare <v2.json> | --compare-v1 <v1.json>] [--library <trusted-cdylib>] [--json]
   bffi build    [--config <p>] [--skip-build] [--debug]
   bffi check    [--config <p>] [--root <d>] [--json] [--diff]
   bffi codegen  <input.json> -o <out.ts> [--runtime <module>]

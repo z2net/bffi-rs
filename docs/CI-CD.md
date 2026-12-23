@@ -15,11 +15,38 @@ python3 .github/scripts/check-release.py
 
 See the [root scripts](CONTRIBUTING.md#useful-commands). The Rust job runs
 debug tests on each planned OS and adds release, Tokio and feature checks on
-Linux. The native job builds the reference cdylib, emits metadata, checks
-both generated copies and builds the mixed fixture. Each native suite runs
-in a separate Bun process with `BFFI_E2E=1`. The plugin suites share one
-process. The scaffold and plugin tests build temporary trusted projects.
-The compatibility step reuses the libraries and relocated plugin consumer.
+Linux. The native job selects v1 and v2 independently.
+The v1 step builds the reference cdylib, checks both generated copies,
+builds the async fixture and runs the existing isolated suites. The plugin
+suites share one process. The scaffold and plugin tests build temporary
+trusted projects.
+
+On Linux `bun run test:native` also runs the v2 suites. CI selects the
+same parts with `bun run test:native --v1-only` and
+`bun scripts/test-native.ts --v2-only`. The latter builds the locked
+`packages/bffi/test/testdata/runtime-v2` manifest once per configuration.
+Fixed, typed, mixed, push, classes and extended each have a separate release directory
+under `target/`. The CLI comparison needs typed and classes together.
+Registry tests use fixed, classes and push, plus a no-companion build.
+
+The compatibility build reconstructs the Wave10 fixed fixture by omitting
+the final registry export in a temporary copy. The runner checks the SHA256
+of both Rust sources against tree `ff16c3cd757988f1ce149a1382e4464aa76de994`.
+It uses current workspace dependencies to test the missing optional symbol.
+If the source check fails, review the reference fixture before changing the
+pins. Historical binary compatibility needs a separate release check.
+
+All seven emitters and libraries must exist and be nonempty. The runner sets
+`BFFI_V2_E2E`, `BFFI_TYPED_E2E`, `BFFI_MIXED_E2E`, `BFFI_PUSH_E2E`,
+`BFFI_CLASSES_E2E`, `BFFI_EXTENDED_E2E` and `BFFI_OLD_FIXTURE` for isolated
+processes. The classes suite must run both the original Counter and the
+[extended Reader and Filter](TYPE-SUPPORT.md#experimental-async-methods-and-native-callables).
+Each suite must meet its JUnit test minimum with zero skips and failures.
+The runtime-v2 suite requires at least nine tests, including owner rotation,
+nested completion and opt-in activity. The previous-companion fixture omits
+the registry macro on the same sources. It checks missing symbols only.
+`bun scripts/test-native.ts --v2-reuse` runs against those same outputs
+without Cargo. The Linux BE step reuses only the selected artifacts.
 
 The blocking `bun run deny` applies [deny.toml](../deny.toml) to the locked
 workspace including optional features such as Tokio. RustSec vulnerabilities
@@ -41,15 +68,19 @@ runs a path-filtered workflow that would leave a required check absent.
 | Changes | Validation |
 | --- | --- |
 | Documentation only | Planner, stable gate |
-| CLI / JS mock tests, inspector API and CLI | Bun lint, format check, typecheck, unit tests |
+| JS mock tests, static-only inspector helpers, unrelated CLI commands | Bun lint, format check, typecheck, unit tests |
 | Profiler code or fixture | JS plus one bounded Linux JIT smoke in the JS job |
 | Plugin registry, aliases and plugin fixtures | JS plus single and multi-crate E2E in the native plan |
 | Feature check runner | JS and Rust |
-| Native test runner or loader benchmark | JS and native smoke |
+| V2 fixture, gated v2 suites, diagnostics and bounded Inspector | JS and Linux v2 within native E2E |
+| Shared native test runner | JS, v1 native matrix and Linux v2 |
+| Loader benchmark | JS and v1 native smoke |
+| Distribution runner | JS checks only, installation rehearsal stays manual |
 | Fuzz runner TypeScript | JS checks only, fuzzing stays scheduled or manual |
 | Rust tests only | Rust lint/tests and feature checks on Linux |
-| Rust source / macros / native ABI | Rust, JS, native E2E on Linux and Windows |
-| JS loader, generator, native fixture or CLI build path | JS + native E2E on Linux and Windows |
+| Rust core, macros and shared ABI | Rust, JS, v1 native on Linux and Windows, v2 on Linux |
+| JS loader, runtime, generator or root barrel | JS, v1 native on Linux and Windows, v2 on Linux |
+| Reference wrapper, v1 fixture or CLI build path | JS and v1 native on Linux and Windows |
 | Dependency/config/workflow or unknown paths | Full checks, including dependency policy |
 | Code push to main/dev/main; release | Full Linux, Windows, macOS matrix |
 
@@ -58,6 +89,14 @@ Unknown paths or missing git refs fail open to the full plan. The
 In branch protection for `dev/main` and `main`, require this stable
 check and the review policy in AGENTS.md. Do not require dynamic
 matrix job names that are deliberately absent on unrelated changes.
+
+## Local package acceptance
+
+Run the [pinned downstream rehearsal](../scripts/distribution/README.md) on
+each native host before claiming an installation result. It uses the existing
+build and pack commands, a temporary loopback registry and a copy of the
+examples. This manual check does not publish or replace the CI gate.
+A successful platform upload alone leaves installation and execution untested.
 
 ## Release
 
@@ -106,10 +145,10 @@ and imply no upstream LTS designation or guarantee for untested versions.
 
 The minimum remains 1.4.2. Native PRs add an advisory Linux x64 smoke
 on 1.4.2. Mainline and release checks include all four listed 1.4 builds.
-They reuse the same native outputs and relocated JS bundle, without an
+They reuse the selected native outputs and any relocated JS bundle, without an
 OS-by-version matrix. The required 1.5.0 build and tests run independently
-of legacy results. Legacy failures produce warnings. The trusted inspector
-test runs only in the native plan against the same mixed fixture. Plugin
+of legacy results. Legacy failures produce warnings. The trusted v1 inspector
+test uses the same mixed fixture. Plugin
 E2E runs on selected native hosts. Linux checks standalone sidecars.
 Windows and macOS are planned checks, pending actual execution.
 

@@ -82,3 +82,79 @@ hash. With `abi-and-hash` the reported ABI and exports hash match
 A `mismatch` includes the loader's diagnostic or a manifest/runtime version
 conflict detected before loading. A library failure is `error`.
 `runtimeAbiVersion` always describes the loader.
+
+## Experimental bounded-1 report
+
+The default command remains the v1 reader. Select the negotiated contract
+format explicitly. Use the exact canonical file emitted by the Rust module.
+Pretty printing or adding a newline changes the input accepted by the reader.
+
+```sh
+bffi inspect --v2 module.json --json
+bffi inspect --v2 --typed module.json --compare next.json
+bffi inspect --v2 module.json --compare-v1 legacy.json --json
+bffi inspect --v2 --typed module.json --library ./trusted.so --json
+```
+
+The first three commands read local metadata only. The last one loads
+trusted local code in this process. No command builds a crate, discovers
+a native file or falls back to another reader. The library option checks
+the **first** input after all metadata passes validation. A library can
+stay mapped. The probe does not call application functions or open an owner
+session. Matching the contract digest establishes agreement with the probe,
+without authenticating the file or proving behavior.
+
+The API entry is `inspectRuntimeV2(path, { typed: true })`. Omit the
+`library` property for static inspection. The runtime reader and CLI
+use the same bounded parser, normalization, canonical digest and native
+negotiation as the loaders. The independent experimental-static-1 schema
+remains available via `inspectV2` and cannot be negotiated. The CLI
+rejects that profile on the bounded path.
+
+| Report field | Static | Successful library probe |
+| --- | --- | --- |
+| metadataEvidence | Validated module, versions, digest, requirements and descriptor summary | Same |
+| support / supportedProfile | unknown / null | verified / bounded-1 |
+| negotiatedCapabilities | null | Recognized bits returned by this probe |
+| verification | unchecked | abi-capabilities-and-hash |
+| transportFidelity | unchecked | E1 negotiated |
+| rustSignatures | null | null |
+
+The CLI emits a version 2 summary. The in-process API also keeps the
+validated manifest, libraryCheck and detailed comparison. Surface
+`fixed` covers the original bounded entrypoints. Surface `typed` follows
+the shared descriptor predicate. The additional `--typed` flag requires
+that surface for the first file. The typed-wire bit alone cannot distinguish
+them. Read required capabilities and modes per module. Task, stream, push
+and class availability vary. Push and classes require owner-v1 for use.
+The [extended fixture](TYPE-SUPPORT.md#experimental-async-methods-and-native-callables)
+describes async methods and registered native handlers. A handler's
+synchronous JS-to-Rust invocation is distinct from legacy JS callbacks.
+E1 negotiation does not observe an actual error delivery. No native stack,
+arbitrary callback signature, callback error family or general Rust type
+support is inferred.
+
+### Comparing reports
+
+Choose one comparison option. Both run from the first file to the second.
+`--compare` validates two bounded-1 contracts of one moduleId family.
+Top-level function, class and type additions are labelled added. Name
+changes are source-facing. Other changes are conservatively marked
+potentially-breaking. Positional fields keep their order. A changed
+contract still requires an exactly matching library, even for an addition.
+
+`--compare-v1` uses the existing static v1 reader. Only the module name
+and top-level functions by logical name, ordered ABI parameters, return
+transport and out slot participate. Ambiguous names fail. The report uses
+projectionEqual. Compatibility and v1 error fidelity remain unknown.
+This projection omits classes, error bindings, ownership and hidden slots.
+A v1 manifest cannot establish whether a delivery was legacy-rich, partial
+or text-only. Hashes from the two schemes are never compared.
+
+Exit 0 means success with no reported differences. Exit 1 indicates usage.
+Exit 2 means drift or failure. A drift report can have a successful probe.
+A failure carries input role, stage, reason and a descriptor path or option.
+Stages include shape, semantics, canonical-hash, load, probe and negotiate.
+Unsupported profiles or versions are explicit. CLI summaries omit raw
+diff values, exception causes, native paths, addresses and stack traces.
+Human output is bounded at 65,536 UTF-16 code units.

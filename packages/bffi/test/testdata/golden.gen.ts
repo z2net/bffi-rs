@@ -12,8 +12,8 @@ import {
   type ModuleJson,
   type TsOf,
   decodeUtf8,
+  encodeArgs,
   encodeNativeArgs,
-  encodeValue,
   initializeLib,
   jsToWire,
   makeLibDisposer,
@@ -215,9 +215,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
   const tables = tablesOf(moduleJson);
   const wireBytes = (ts: string, value: unknown, ctx: string): Uint8Array => {
     const record = jsToWire(tables, ts, value, ctx);
-    const bytes: number[] = [];
-    encodeValue(bytes, record);
-    return new Uint8Array(bytes);
+    return encodeArgs([record]);
   };
   const out_add = new Uint32Array(1);
   const sym_add = sym("bffi_add");

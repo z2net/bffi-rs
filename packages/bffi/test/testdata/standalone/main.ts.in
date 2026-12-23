@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT
+import { open, openCallbacks } from "bffi:mixed";
+import { pumpUntil } from "@z2net/bffi";
+async function run(seed: number) {
+  using callbacks = openCallbacks();
+  using api = open();
+  using bound = callbacks.bind({ ret: "i32", params: ["i32"] }, (x) => Number(x) + seed);
+  const value: bigint = api.project({ x: 40 }, 2n);
+  const nullable: bigint = api.project({ x: 42 }, null);
+  const stream = api.items();
+  const first = await stream.next();
+  await stream.return?.();
+  const done = (await stream.next()).done;
+  const items = await Array.fromAsync(api.items());
+  const answer = await pumpUntil(api.answer(), api.drain);
+  return [
+    api.increment(seed),
+    String(value),
+    String(nullable),
+    api.notify(bound.handle),
+    first.value,
+    done,
+    items.join(","),
+    answer,
+  ].join(" ");
+}
+if (Bun.isMainThread) {
+  console.log("main", await run(22));
+  const worker = new Worker(import.meta.url);
+  const reply = await new Promise<string>((resolve, reject) => {
+    worker.onmessage = (e) => resolve(e.data);
+    worker.onerror = (e) => reject(new Error(e.message));
+  });
+  console.log("worker", reply);
+} else {
+  postMessage(await run(23));
+}

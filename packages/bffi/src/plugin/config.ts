@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { realpathSync, readFileSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative as relativePath, resolve } from "node:path";
 import { version } from "../../package.json";
 import { validateConfig } from "#bffi/pipeline/config.ts";
 import { localArtifactPath } from "#bffi/pipeline/pipeline.ts";
@@ -42,9 +42,14 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
   if (options?.trust !== "explicit")
     throw failure("registry", "configuration", "trust", 'requires trust: "explicit"');
   const assetBase = options.assetBase === undefined ? "module" : options.assetBase;
-  if (assetBase !== "module" && assetBase !== "executable") {
-    throw failure("registry", "configuration", "assetBase", "expected module or executable");
+  if (assetBase !== "module" && assetBase !== "executable" && assetBase !== "embedded") {
+    throw failure("registry", "configuration", "assetBase", "expected module, executable or embedded");
   }
+  if (
+    assetBase === "embedded" &&
+    (process.platform !== "linux" || process.arch !== "x64" || !Bun.version.startsWith("1.5."))
+  )
+    throw failure("registry", "configuration", "assetBase", "embedded requires Linux x64 Bun 1.5.x");
   const legacy = !("modules" in options);
   fields("registry", options, [
     "trust",
@@ -97,6 +102,7 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
       binary: item.binary,
       emitter: item.emitter,
       assetBase,
+      ...(assetBase === "embedded" ? { embeddedRoot: root } : {}),
       legacy,
     });
   }
@@ -123,6 +129,11 @@ export function resolveModule(item: Registration): Resolved {
   try {
     const crateDir = realpathSync(item.crateDir);
     manifest = resolve(crateDir, "Cargo.toml");
+    if (item.embeddedRoot) {
+      const path = relativePath(realpathSync(item.embeddedRoot), crateDir);
+      if (path === ".." || path.startsWith("../") || isAbsolute(path) || realpathSync(manifest) !== manifest)
+        throw new Error("embedded crate and manifest must be inside project root");
+    }
     const data = Bun.TOML.parse(readFileSync(manifest, "utf8")) as {
       package?: { name?: string };
       lib?: { name?: string; "crate-type"?: string[] };
@@ -148,7 +159,7 @@ export function resolveModule(item: Registration): Resolved {
       ...item,
       crateDir,
       manifest,
-      emitDts: emitDeclarations(item.legacy, crateDir),
+      emitDts: item.assetBase === "embedded" || emitDeclarations(item.legacy, crateDir),
       config,
       target: resolve(crateDir, targetDir),
       artifact: localArtifactPath(config, crateDir),

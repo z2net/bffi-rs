@@ -386,6 +386,24 @@ describe("createApiFromLib", () => {
     expect(api.add(2, 3)).toBe(5);
   });
 
+  test("numeric calls check arity before dispatch and isolate nested out slots", () => {
+    const symbols = mockLib();
+    let calls = 0;
+    symbols.bffi_add = (a, b, out) => {
+      calls++;
+      out[0] = a + b;
+      if (a === 1) expect(nested.add(4, 5)).toBe(9);
+      return 0;
+    };
+    using nested = createApiFromLib(FIXTURE, asLib(symbols));
+    const add = nested.add as (...args: number[]) => number;
+    expect(() => add(1)).toThrow("add: expected 2 argument(s), got 1");
+    expect(() => add(1, 2, 3)).toThrow("add: expected 2 argument(s), got 3");
+    expect(calls).toBe(0);
+    expect(add(1, 2)).toBe(3);
+    expect(calls).toBe(2);
+  });
+
   test("decodes buffer returns into strings", () => {
     expect(api.shout("yo")).toBe("HELLO!");
   });

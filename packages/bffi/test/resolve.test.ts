@@ -87,15 +87,19 @@ describe("resolvePlatformBinary", () => {
   });
 
   test("a missing platform package produces an actionable error", async () => {
-    await expect(
-      resolvePlatformBinary("@z2net/mylib", {
-        triple: "linux-x64-gnu",
-        binary: "bffi_mylib",
-        resolveSync: () => {
-          throw new Error("MODULE_NOT_FOUND");
-        },
-      }),
-    ).rejects.toThrow(/@z2net\/mylib-linux-x64-gnu is not installed/);
+    const cause = new Error("MODULE_NOT_FOUND");
+    const result = resolvePlatformBinary("@z2net/mylib", {
+      triple: "linux-x64-gnu",
+      binary: "bffi_mylib",
+      resolveSync: (_name, from) => {
+        expect(from).toBe(process.cwd());
+        throw cause;
+      },
+    });
+    await expect(result).rejects.toMatchObject({ cause });
+    await expect(result).rejects.toThrow(
+      /@z2net\/mylib-linux-x64-gnu is not installed.*optional dependencies.*lockfile.*clean project/,
+    );
   });
   test("a missing binary option is rejected up front", async () => {
     // The binary check runs BEFORE any resolution, so no default

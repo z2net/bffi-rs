@@ -92,9 +92,19 @@ Non-zero cargo exit => `2`.
 bffi inspect .bffi/bffi.api.json
 bffi inspect before.json --compare after.json --json
 bffi inspect .bffi/bffi.api.json --library ./trusted.so --json
+bffi inspect --v2 --typed bounded.json --json
+bffi inspect --v2 bounded.json --compare next.json
+bffi inspect --v2 bounded.json --compare-v1 legacy.json
+bffi inspect --v2 --typed bounded.json --library ./trusted.so --json
 ```
 
-Read trusted local schema v1 files to list exports, JS types, ABI slots,
+The experimental `--v2` reader accepts canonical bounded-1 files. Add
+`--typed` to require typed entrypoints. Without `--library` runtime support
+is unknown. A successful trusted probe verifies versions, capabilities and
+the digest. Cross-schema comparisons cover only common function transports
+and the module name. See the inspector contract below for details.
+
+The default command reads trusted local schema v1 files to list exports, JS types, ABI slots,
 version and optional hash. Native loading is disabled by default. Explicit
 `--library` executes trusted code against the first manifest after validating
 both files. A library can stay mapped. Never use it to authenticate a file.

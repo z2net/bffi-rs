@@ -62,14 +62,14 @@ type DiscriminatedVariant<V, M extends ModuleJson> = V extends unknown
       : never
   : never;
 
-/** The union of one enum entry's variants: a plain string-literal
- * union for unit-only enums (v1 compatibility - no variant carries
- * the `fields` key), a discriminated union of `{ kind, ... }`
- * objects once any variant carries a payload. */
-type EnumUnion<
-  E extends { variants: readonly SchemaVariant[] },
-  M extends ModuleJson,
-> = E["variants"][number] extends { fields?: undefined }
+/** Match composite.ts: only a non-empty field list selects the kind
+ * envelope for the whole enum. Distribute over variants so missing
+ * fields and empty tuples both contribute never. */
+type PayloadField<V> = V extends { fields: readonly (infer Field)[] } ? Field : never;
+
+type EnumUnion<E extends { variants: readonly SchemaVariant[] }, M extends ModuleJson> = [
+  PayloadField<E["variants"][number]>,
+] extends [never]
   ? E["variants"][number]["name"]
   : DiscriminatedVariant<E["variants"][number], M>;
 
@@ -78,7 +78,7 @@ type EnumUnion<
  * cases are spelled out (a closed table, no template-literal infer):
  * the schema names them exactly. The B1 composites resolve against
  * the module's own `records`/`enums` tables: a record maps to its
- * field shape, an enum to the union of its variant names, and the
+ * field shape, an enum to its name or tagged object union, and the
  * array forms wrap their element type. An unknown name falls back to
  * its own string literal (the validator rejects those upfront).
  */

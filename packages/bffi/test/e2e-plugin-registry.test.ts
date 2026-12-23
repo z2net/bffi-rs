@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, rename, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { bffiPlugin, type BffiModule } from "@z2net/bffi/plugin";
+import { bffiPlugin, type BffiBuildManifest, type BffiModule } from "@z2net/bffi/plugin";
 import { coordinator } from "../src/plugin/coordinator.ts";
 
 const fixture = join(import.meta.dir, "testdata/plugin-fixture");
@@ -22,6 +22,23 @@ test("validate aliases, options and all manifests before starting Cargo", async 
   expect(() => bffiPlugin({ ...config, modules: { "bffi:math": { ...math, binary: "a/b" } } })).toThrow(
     "binary",
   );
+  if (process.platform === "linux" && process.arch === "x64" && Bun.version.startsWith("1.5.")) {
+    const plugin = bffiPlugin({
+      ...config,
+      assetBase: "embedded",
+      root: join(fixture, "src"),
+      modules: { "bffi:local": { ...math, crateDir: ".." } },
+    });
+    const result = await Bun.build({
+      entrypoints: [join(fixture, "main.ts.in")],
+      loader: { ".in": "ts" },
+      target: "bun",
+      plugins: [plugin],
+      throw: false,
+    });
+    expect(result.success).toBe(false);
+    expect(result.logs.map(String).join()).toContain("inside project root");
+  }
   for (const [change, reason] of [
     [{ crateDir: "missing" }, "Cargo.toml"],
     [{ crateDir: ".", package: "wrong" }, "package wrong"],
@@ -86,12 +103,15 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
         "bffi:mixed": { ...math, crateDir: "./mixed" },
         "bffi:unused": { ...math, crateDir: "unused" },
       };
-      const plugin = bffiPlugin({ trust: "explicit", root, modules });
-      const bundle = () =>
+      const reports: BffiBuildManifest[] = [];
+      const plugin = bffiPlugin({ trust: "explicit", root, modules }, (report) => {
+        reports.push(report);
+      });
+      const bundle = (destination = outdir) =>
         Bun.build({
           target: "bun",
           entrypoints: [join(root, "registry.ts"), join(root, "worker.ts")],
-          outdir,
+          outdir: destination,
           plugins: [plugin],
           throw: false,
         });
@@ -104,32 +124,60 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       for (const name of ["math", "mixed"]) {
         expect([...new Bun.Glob(".bffi/*.count").scanSync({ cwd: join(root, name) })]).toHaveLength(1);
       }
-      if (Bun.semver.satisfies(Bun.version, ">=1.5.0")) {
+      const report = reports[0];
+      if (!report) throw new Error("missing build report");
+      expect(report.modules.map((m) => m.alias)).toEqual(["bffi:math", "bffi:mixed"]);
+      for (const item of report.modules) {
+        expect(await Bun.file(item.manifest).json()).toMatchObject({ alias: item.alias, id: item.id });
+        expect(report.compilerOptions.paths[item.alias]).toEqual([item.declaration]);
+      }
+      async function check(build: BffiBuildManifest, include: string[]) {
         await Bun.write(
           join(root, "tsconfig.json"),
           JSON.stringify({
             extends: "../../tsconfig.json",
-            include: ["*.ts"],
-            compilerOptions: {
-              paths: {
-                "bffi:math": ["./math/target/bffi-plugin/alias-math.d.ts"],
-                "bffi:mixed": ["./mixed/target/bffi-plugin/alias-mixed.d.ts"],
-              },
-            },
+            include,
+            compilerOptions: build.compilerOptions,
           }),
         );
-        const check = () =>
-          Bun.spawnSync([process.execPath, "check", "--no-script", "-p", root], { cwd: parent });
-        const good = check();
+        return Bun.spawnSync([process.execPath, "check", "--no-script", "-p", root], { cwd: parent });
+      }
+      if (Bun.semver.satisfies(Bun.version, ">=1.5.0")) {
+        const good = await check(report, ["*.ts"]);
         if (good.exitCode !== 0) throw new Error(good.stdout.toString() + good.stderr.toString());
         await Bun.write(
           join(root, "wrong.ts"),
           'import {open} from "bffi:mixed"; open().project({x:"bad"}, 1);',
         );
-        const bad = check();
+        const bad = await check(report, ["*.ts"]);
         expect(bad.exitCode).not.toBe(0);
         expect(bad.stdout.toString() + bad.stderr.toString()).toContain("wrong.ts");
       }
+      // Fresh Bun.build sessions retain the last immutable declaration paths.
+      const again = await bundle(join(root, "unchanged"));
+      if (!again.success) throw new Error(again.logs.map(String).join("\n"));
+      expect(reports[1]).toEqual(report);
+      const source = Bun.file(join(root, "math/src/lib.rs"));
+      await Bun.write(source, (await source.text()).replace("wrapping_add(1)", "wrapping_add(4)"));
+      const changed = await bundle(join(root, "changed"));
+      if (!changed.success) throw new Error(changed.logs.map(String).join("\n"));
+      const latest = reports[2];
+      if (!latest) throw new Error("missing updated report");
+      expect(latest.modules[0]?.id).not.toBe(report.modules[0]?.id);
+      expect(latest.modules[1]).toEqual(report.modules[1]);
+      for (const item of latest.modules) {
+        expect(latest.compilerOptions.paths[item.alias]).toEqual([item.declaration]);
+        expect(await Bun.file(item.pointer).text()).toContain(item.id);
+      }
+      if (Bun.semver.satisfies(Bun.version, ">=1.5.0")) {
+        const updated = await check(latest, ["registry.ts", "worker.ts"]);
+        if (updated.exitCode !== 0) throw new Error(updated.stdout.toString() + updated.stderr.toString());
+      }
+      const current = Bun.spawnSync([process.execPath, join(root, "changed/registry.js")], {
+        cwd: parent,
+        timeout: 15000,
+      });
+      expect(current.stdout.toString().trim()).toBe("45 43 true 42 42 42 1 true 1,2,3 42 42");
       const moved = join(root, "moved app");
       await rename(outdir, moved);
       for (const dir of ["math", "mixed"]) await rename(join(root, dir, "target"), join(root, dir, "hidden"));

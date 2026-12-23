@@ -36,6 +36,12 @@ export const MAX_WIRE_PAYLOAD = 64 * 1024 * 1024;
  * (mirrors the Rust-side `MAX_WIRE_DEPTH`). */
 export const MAX_WIRE_DEPTH = 64;
 
+export const wireBounds = Object.freeze({
+  bytes: MAX_WIRE_PAYLOAD,
+  nodes: 1 << 20,
+  children: 1 << 18,
+  depth: MAX_WIRE_DEPTH,
+});
 let maxWirePayload = MAX_WIRE_PAYLOAD;
 const wireTextDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -75,6 +81,29 @@ export interface Decoded {
 /** Decodes one record at `offset`. `depth` is internal: nested
  * records/sequences increment it past `MAX_WIRE_DEPTH`. */
 export function decodeAt(bytes: Uint8Array, offset: number, depth = 0): Decoded {
+  return readValue(bytes, offset, depth);
+}
+class CallbackBudget {
+  remaining: number = wireBounds.nodes;
+  node() {
+    if (!this.remaining) throw new RangeError("callback nodes");
+    this.remaining--;
+  }
+  container(depth: number, n: number) {
+    if (depth >= wireBounds.depth) throw new RangeError("callback depth");
+    if (n > wireBounds.children) throw new RangeError("callback children");
+    if (n > this.remaining) throw new RangeError("callback nodes");
+  }
+}
+/** Callback results have exactly one root. Legacy stream decoding stays incremental. */
+export function decodeCallbackResult(bytes: Uint8Array) {
+  if (bytes.length > wireBounds.bytes) throw new RangeError("callback bytes");
+  const { value, next } = readValue(bytes, 0, 0, new CallbackBudget());
+  if (next !== bytes.length) throw new RangeError("callback trailing data at byte " + next);
+  return value;
+}
+function readValue(bytes: Uint8Array, offset: number, depth: number, budget?: CallbackBudget): Decoded {
+  budget?.node();
   if (depth > MAX_WIRE_DEPTH) {
     throw new Error(`wire nesting deeper than ${MAX_WIRE_DEPTH}`);
   }
@@ -139,13 +168,14 @@ export function decodeAt(bytes: Uint8Array, offset: number, depth = 0): Decoded 
     case TAG_RECORD: {
       requireHeader(bytes, offset, 5);
       const count = view.getUint32(offset + 1, true);
+      budget?.container(depth, count);
       if (count > maxWirePayload) {
         throw tooLarge(count, offset, "items");
       }
       let at = offset + 5;
       const fields: WireValue[] = [];
       for (let i = 0; i < count; i++) {
-        const decoded = decodeAt(bytes, at, depth + 1);
+        const decoded = readValue(bytes, at, depth + 1, budget);
         fields.push(decoded.value);
         at = decoded.next;
       }
@@ -154,13 +184,14 @@ export function decodeAt(bytes: Uint8Array, offset: number, depth = 0): Decoded 
     case TAG_SEQ: {
       requireHeader(bytes, offset, 5);
       const count = view.getUint32(offset + 1, true);
+      budget?.container(depth, count);
       if (count > maxWirePayload) {
         throw tooLarge(count, offset, "items");
       }
       let at = offset + 5;
       const items: WireValue[] = [];
       for (let i = 0; i < count; i++) {
-        const decoded = decodeAt(bytes, at, depth + 1);
+        const decoded = readValue(bytes, at, depth + 1, budget);
         items.push(decoded.value);
         at = decoded.next;
       }
@@ -191,6 +222,89 @@ function tooLarge(declared: number, offset: number, kind: "bytes" | "items"): Er
   );
 }
 
+// One private buffer per argument list. A getter can re-enter the encoder
+// while an outer call is still writing. Never share its bytes or cursor.
+class ByteWriter {
+  bytes: Uint8Array<ArrayBuffer>;
+  view: DataView<ArrayBuffer> | undefined;
+  used = 0;
+
+  constructor(
+    capacity: number,
+    private readonly ceiling: number = 0xffffffff,
+  ) {
+    this.bytes = new Uint8Array(capacity);
+  }
+
+  reserve(size: number): number {
+    const offset = this.used;
+    const needed = offset + size;
+    if (needed > this.bytes.length) {
+      // Preserve the old number[] length ceiling. Grow geometrically for
+      // many small writes, but jump directly to a large payload's end.
+      if (needed > this.ceiling)
+        throw new RangeError(this.ceiling === wireBounds.bytes ? "callback bytes" : "Invalid array length");
+      const next = new Uint8Array(Math.min(this.ceiling, Math.max(needed, this.bytes.length * 2)));
+      next.set(this.bytes.subarray(0, offset));
+      this.bytes = next;
+      this.view = undefined;
+    }
+    this.used = needed;
+    return offset;
+  }
+
+  push(byte: number): void {
+    const offset = this.reserve(1);
+    this.bytes[offset] = byte;
+  }
+
+  finish(): Uint8Array {
+    // Keep the public buffer exactly as long as the encoding.
+    return this.used === this.bytes.length ? this.bytes : this.bytes.slice(0, this.used);
+  }
+}
+
+type Sink = number[] | ByteWriter;
+
+function word(out: Sink, value: number): void {
+  const a = value & 255,
+    b = (value >>> 8) & 255,
+    c = (value >>> 16) & 255,
+    d = value >>> 24;
+  if (Array.isArray(out)) {
+    out.push(a, b, c, d);
+    return;
+  }
+  const at = out.reserve(4);
+  out.bytes[at] = a;
+  out.bytes[at + 1] = b;
+  out.bytes[at + 2] = c;
+  out.bytes[at + 3] = d;
+}
+
+function wide(out: Sink, value: bigint | number, tag: number): void {
+  const at = Array.isArray(out) ? 0 : out.reserve(8);
+  const view = Array.isArray(out)
+    ? new DataView(new ArrayBuffer(8))
+    : (out.view ??= new DataView(out.bytes.buffer));
+  if (typeof value === "number") view.setFloat64(at, value, true);
+  else if (tag === TAG_U64) view.setBigUint64(at, value, true);
+  else view.setBigInt64(at, value, true);
+  if (Array.isArray(out)) {
+    for (let i = 0; i < 8; i++) out.push(view.getUint8(i));
+  }
+}
+
+function payload(out: Sink, bytes: Uint8Array): void {
+  word(out, bytes.length);
+  if (Array.isArray(out)) {
+    for (const byte of bytes) out.push(byte);
+    return;
+  }
+  const at = out.reserve(bytes.length);
+  out.bytes.set(bytes, at);
+}
+
 /**
  * Encodes one JS value into the `[tag][payload]` record. `null` and
  * `undefined` encode as the `Unit` record (the `None` of optional
@@ -200,15 +314,23 @@ function tooLarge(declared: number, offset: number, kind: "bytes" | "items"): Er
  * objects encode as records.
  */
 export function encodeValue(out: number[], value: WireValue): void {
+  write(out, value);
+}
+
+function fitsI32(value: number): boolean {
+  return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
+}
+
+function write(out: Sink, value: WireValue): void {
   if (value === undefined || value === null) {
     out.push(TAG_UNIT);
   } else if (typeof value === "number") {
-    if (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647) {
+    if (fitsI32(value)) {
       out.push(TAG_I32);
-      pushI32(out, value);
+      word(out, value);
     } else {
       out.push(TAG_F64);
-      pushF64(out, value);
+      wide(out, value, TAG_F64);
     }
   } else if (typeof value === "bigint") {
     if (value < -9223372036854775808n) {
@@ -221,44 +343,34 @@ export function encodeValue(out: number[], value: WireValue): void {
     // above it (an i64 record would show a negative value).
     if (value > 9223372036854775807n) {
       out.push(TAG_U64);
-      pushU64(out, value);
+      wide(out, value, TAG_U64);
     } else {
       out.push(TAG_I64);
-      pushI64(out, value);
+      wide(out, value, TAG_I64);
     }
   } else if (typeof value === "boolean") {
-    out.push(TAG_BOOL, value ? 1 : 0);
+    out.push(TAG_BOOL);
+    out.push(value ? 1 : 0);
   } else if (value instanceof Error) {
     out.push(TAG_ERROR);
-    const bytes = new TextEncoder().encode(value.message);
-    pushU32(out, bytes.length);
-    for (const byte of bytes) {
-      out.push(byte);
-    }
+    payload(out, new TextEncoder().encode(value.message));
   } else if (typeof value === "string") {
     out.push(TAG_STR);
-    const bytes = new TextEncoder().encode(value);
-    pushU32(out, bytes.length);
-    for (const byte of bytes) {
-      out.push(byte);
-    }
+    payload(out, new TextEncoder().encode(value));
   } else if (value instanceof Uint8Array) {
     out.push(TAG_BYTES);
-    pushU32(out, value.length);
-    for (const byte of value) {
-      out.push(byte);
-    }
+    payload(out, value);
   } else if (Array.isArray(value)) {
     out.push(TAG_SEQ);
-    pushU32(out, value.length);
+    word(out, value.length);
     for (const item of value) {
-      encodeValue(out, item);
+      write(out, item);
     }
   } else {
     out.push(TAG_RECORD);
-    pushU32(out, value.fields.length);
+    word(out, value.fields.length);
     for (const field of value.fields) {
-      encodeValue(out, field);
+      write(out, field);
     }
   }
 }
@@ -269,52 +381,50 @@ export function encodeValue(out: number[], value: WireValue): void {
  * the single-byte Unit record (`[TAG_UNIT]`).
  */
 export function encodeArgs(values: readonly WireValue[]): Uint8Array {
-  const out: number[] = [];
-  if (values.length === 0) {
-    out.push(TAG_UNIT);
+  if (values.length === 0) return Uint8Array.of(TAG_UNIT);
+  // A single scalar needs neither spare capacity nor a final trim.
+  if (values.length === 1) {
+    const value = values[0];
+    const out = new ByteWriter(initialSize(value));
+    write(out, value);
+    return out.finish();
   }
-  for (const value of values) {
-    encodeValue(out, value);
-  }
-  return new Uint8Array(out);
+  const out = new ByteWriter(64);
+  for (const value of values) write(out, value);
+  return out.finish();
 }
 
-function pushI32(out: number[], value: number): void {
-  const view = new DataView(new ArrayBuffer(4));
-  view.setInt32(0, value, true);
-  for (let i = 0; i < 4; i++) {
-    out.push(view.getUint8(i));
+// Use the existing value tags and primitive writer, but charge one budget
+// across argument roots. Unlike encodeArgs, zero arguments occupy zero bytes.
+export function encodeCallbackArgs(args: readonly WireValue[]) {
+  const budget = new CallbackBudget();
+  const out = new ByteWriter(64, wireBounds.bytes);
+  function append(value: WireValue, depth: number) {
+    budget.node();
+    if (value && typeof value === "object" && !(value instanceof Uint8Array) && !(value instanceof Error)) {
+      const seq = Array.isArray(value);
+      const children = seq ? value : value.fields;
+      const n = children.length;
+      budget.container(depth, n);
+      out.push(seq ? TAG_SEQ : TAG_RECORD);
+      word(out, n);
+      for (let i = 0; i < n; i++) append(children[i], depth + 1);
+    } else if (typeof value === "string" || value instanceof Error) {
+      const text = typeof value === "string" ? value : value.message;
+      if (Buffer.byteLength(text) > wireBounds.bytes - out.used - 5) throw new RangeError("callback bytes");
+      out.push(typeof value === "string" ? TAG_STR : TAG_ERROR);
+      payload(out, new TextEncoder().encode(text));
+    } else write(out, value);
   }
+  if (args.length > wireBounds.children) throw new RangeError("callback arguments");
+  for (const arg of args) append(arg, 0);
+  return out.finish();
 }
 
-function pushF64(out: number[], value: number): void {
-  const view = new DataView(new ArrayBuffer(8));
-  view.setFloat64(0, value, true);
-  for (let i = 0; i < 8; i++) {
-    out.push(view.getUint8(i));
-  }
-}
-
-function pushI64(out: number[], value: bigint): void {
-  const view = new DataView(new ArrayBuffer(8));
-  view.setBigInt64(0, value, true);
-  for (let i = 0; i < 8; i++) {
-    out.push(view.getUint8(i));
-  }
-}
-
-function pushU64(out: number[], value: bigint): void {
-  const view = new DataView(new ArrayBuffer(8));
-  view.setBigUint64(0, value, true);
-  for (let i = 0; i < 8; i++) {
-    out.push(view.getUint8(i));
-  }
-}
-
-function pushU32(out: number[], value: number): void {
-  const view = new DataView(new ArrayBuffer(4));
-  view.setUint32(0, value, true);
-  for (let i = 0; i < 4; i++) {
-    out.push(view.getUint8(i));
-  }
+function initialSize(value: WireValue): number {
+  if (typeof value === "number") return fitsI32(value) ? 5 : 9;
+  if (typeof value === "bigint") return 9;
+  if (typeof value === "boolean") return 2;
+  if (value === undefined || value === null) return 1;
+  return 64;
 }

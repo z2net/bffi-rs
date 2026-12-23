@@ -52,6 +52,7 @@ struct Scheduler {
 struct Scheduled {
     future: Option<BoxFuture>,
     notified: bool,
+    retired: bool,
 }
 
 impl Scheduler {
@@ -77,6 +78,9 @@ impl Scheduler {
                 && let Some(future) = task.future.take()
             {
                 task.notified = false;
+                if task.retired {
+                    self.tasks.remove(&handle);
+                }
                 return Some((handle, future));
             }
         }
@@ -173,6 +177,7 @@ pub(crate) fn launch(future: BoxFuture) -> Result<Handle, bffi_core::RegistryErr
             Scheduled {
                 future: Some(future),
                 notified: false,
+                retired: false,
             },
         );
         state.notify(handle);
@@ -255,6 +260,28 @@ fn poll_task(handle: Handle, mut future: BoxFuture) {
     }
 }
 
+// A parked user future may have an expensive destructor. Reuse its
+// existing ready slot to drop it on a worker. A racing poll already
+// owns the future and cannot park it after removal.
+pub(crate) fn retire_owned(handle: Handle) {
+    let pool = executor();
+    pool.live_tasks.fetch_sub(1, Ordering::AcqRel);
+    let mut state = pool
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(task) = state.tasks.get_mut(&handle) {
+        if task.future.is_some() {
+            task.retired = true;
+            if state.notify(handle) {
+                pool.signal.notify_one();
+            }
+        } else {
+            state.tasks.remove(&handle);
+        }
+    }
+}
+
 /// Terminal bookkeeping for the transition winner: the live count
 /// drops, any parked future is dropped and any registered aborter is
 /// discarded. Callers that lose the transition must NOT call this
@@ -331,13 +358,27 @@ pub(crate) fn try_deliver(handle: Handle, record: &TaskRecord) {
         return;
     }
     task::release(handle);
+    // The queued job owns retirement even if the owner slot disappears.
+    let ticket = resolvers.completion.map(crate::v2::Ticket::new);
+    let lane = ticket.as_ref().map_or(0, crate::v2::Ticket::generation);
     let job = Box::new(move || {
-        deliver_on_js_thread(resolvers.resolve, resolvers.reject, outcome);
+        if let Some(ticket) = ticket {
+            let result = match outcome {
+                Outcome::Done(AsyncValue::Unit) => Ok(()),
+                Outcome::Failed { code, .. } => Err(code.as_u32()),
+                Outcome::Cancelled => Err(17),
+                _ => Err(19),
+            };
+            // SAFETY: bind_v2 accepts a live owner-thread completion only.
+            unsafe { ticket.deliver(resolvers.resolve, result) };
+        } else {
+            deliver_on_js_thread(resolvers.resolve, resolvers.reject, outcome);
+        }
     });
     let queued = if resolvers.thread == 0 {
         bffi_event_loop::enqueue(job)
     } else {
-        bffi_event_loop::enqueue_to(resolvers.thread, job)
+        bffi_event_loop::enqueue_lane(resolvers.thread, lane, job)
     };
     if queued.is_err() {
         // The event loop was stopped, or the owning isolate is gone:
@@ -424,6 +465,7 @@ mod tests {
             Scheduled {
                 future: Some(future()),
                 notified: false,
+                retired: false,
             },
         );
         assert!(state.notify(handle));
@@ -449,6 +491,7 @@ mod tests {
             Scheduled {
                 future: Some(future()),
                 notified: false,
+                retired: false,
             },
         );
         assert!(state.notify(handle));

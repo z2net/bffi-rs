@@ -103,3 +103,19 @@ pub const MODULE: bffi::ModuleDef = bffi::ModuleDef {
     enums: &[],
     errors: &[LookupError::BFFI_ERROR_DEF],
 };
+
+/// Synchronous owner-thread probe. Test markers are positive.
+#[unsafe(no_mangle)]
+pub extern "C" fn fixture_marker(handle: u64) -> i32 {
+    bffi::boundary::run_extern_body_or(
+        || match bffi::invoke_wait(
+            bffi::Handle::from_raw(handle),
+            &[bffi::Value::I32(1)],
+            std::time::Duration::from_secs(1),
+        ) {
+            Ok(bffi::Value::I32(marker)) => marker,
+            _ => -1,
+        },
+        -2,
+    )
+}

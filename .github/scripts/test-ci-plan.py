@@ -1,4 +1,5 @@
 """Offline regression fixtures for the change classifier."""
+import json
 import runpy
 import unittest
 from pathlib import Path
@@ -20,9 +21,48 @@ class ClassifierTests(unittest.TestCase):
 
     def test_inspector(self):
         for f in ["packages/bffi/src/inspect/comparison.ts", "packages/bffi/test/inspect.test.ts",
-                  "packages/bffi-cli/test/inspect.test.ts", "packages/bffi-cli/src/commands/inspect.ts"]:
+                  "packages/bffi-cli/test/inspect.test.ts", "packages/bffi/src/inspect/v2.ts"]:
             self.assertEqual(classify([f]), {**EMPTY, "js": True})
         self.assertEqual(classify(["docs/ABI-INSPECTOR.md"]), EMPTY)
+
+    def test_linux_v2_inputs(self):
+        for path in [
+            "scripts/test-native-v2.ts", "packages/bffi/src/diagnostics.ts",
+            "packages/bffi/src/inspect/runtime-v2.ts", "packages/bffi/src/inspect/evidence.ts",
+            "packages/bffi-cli/src/commands/inspect.ts", "packages/bffi-cli/src/commands/inspect-v2.ts",
+            "packages/bffi-cli/test/inspect-v2.test.ts", "packages/bffi-cli/test/testdata/classes-v2.json",
+            "packages/bffi/test/testdata/runtime-v2/Cargo.toml",
+            "packages/bffi/test/testdata/runtime-v2/Cargo.lock",
+            "packages/bffi/test/testdata/runtime-v2/src/typed.rs",
+            *[f"packages/bffi/test/{name}.test.ts" for name in
+              ("runtime-v2", "typed-v2", "mixed-v2", "streams-v2", "classes-v2", "diagnostics", "registry-v1")],
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(classify([path]), {**EMPTY, "js": True, "v2": True})
+
+    def test_native_gate_and_matrix(self):
+        linux = ["ubuntu-latest"]
+        both = linux + ["windows-latest"]
+        v2 = "packages/bffi/test/registry-v1.test.ts"
+        v1 = "packages/bffi/src/plugin/index.ts"
+        for paths, legacy, bounded, matrix in [
+            (["docs/TYPE-SUPPORT.md"], False, False, linux),
+            (["packages/bffi/test/wire.test.ts"], False, False, linux),
+            ([v2], False, True, linux),
+            ([v1], True, False, both),
+            ([v1, v2], True, True, both),
+            (["crates/bffi/src/v2/owner.rs"], True, True, both),
+            (["packages/bffi/src/loader/runtime-v2.ts"], True, True, both),
+            (["packages/bffi/src/codegen/runtime-v2.ts"], True, True, both),
+            ([".github/workflows/ci.yml"], True, True, both + ["macos-latest"]),
+        ]:
+            with self.subTest(paths=paths):
+                result = classify(paths)
+                out = m["workflow_outputs"](result, result == FULL)
+                self.assertEqual(out["native"], str(legacy or bounded).lower())
+                self.assertEqual(out["native-v1"], str(legacy).lower())
+                self.assertEqual(out["v2"], str(bounded).lower())
+                self.assertEqual(json.loads(out["native-os"]), matrix)
 
     def test_profile(self):
         for f in ["scripts/profiling/fixture/build.rs", "scripts/profiling/fixture/src/lib.rs",
@@ -45,11 +85,12 @@ class ClassifierTests(unittest.TestCase):
                          {**EMPTY, "js": True})
 
     def test_bun_runners(self):
+        self.assertEqual(classify(["scripts/distribution/accept.ts"]), {**EMPTY, "js": True})
         self.assertEqual(classify(["fuzz/README.md"]), EMPTY)
         self.assertEqual(classify(["scripts/fuzz-smoke.ts"]), {**EMPTY, "js": True})
         self.assertEqual(classify(["scripts/check-features.ts"]), {**EMPTY, "js": True, "rust": True})
-        for path in ["scripts/test-native.ts", "scripts/bench/bench.ts"]:
-            self.assertEqual(classify([path]), {**EMPTY, "js": True, "native": True})
+        self.assertEqual(classify(["scripts/bench/bench.ts"]), {**EMPTY, "js": True, "native": True})
+        self.assertEqual(classify(["scripts/test-native.ts"]), {**EMPTY, "js": True, "native": True, "v2": True})
 
     def test_library_probe(self):
         self.assertEqual(classify(["scripts/check-library.ts"]), {**EMPTY, "js": True})
@@ -57,7 +98,7 @@ class ClassifierTests(unittest.TestCase):
     def test_loader_consumer(self):
         for f in ["loader/loader.ts", "runtime/async.ts", "codegen/schema.ts", "index.ts"]:
             self.assertEqual(classify(["packages/bffi/src/" + f]),
-                             {**EMPTY, "js": True, "native": True, "profile": True})
+                             {**EMPTY, "js": True, "native": True, "profile": True, "v2": True})
 
     def test_native_fixtures(self):
         for f in [
@@ -74,7 +115,7 @@ class ClassifierTests(unittest.TestCase):
 
     def test_macros_transitive_impact(self):
         self.assertEqual(classify(["crates/bffi-macros/src/lib.rs"]),
-                         {**EMPTY, "rust": True, "js": True, "native": True, "profile": True})
+                         {**EMPTY, "rust": True, "js": True, "native": True, "profile": True, "v2": True})
 
     def test_rust_test_only(self):
         self.assertEqual(classify(["crates/bffi/tests/example.rs"]),

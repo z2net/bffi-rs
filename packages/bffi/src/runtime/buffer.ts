@@ -13,12 +13,16 @@ import { readPointer, sym } from "#bffi/runtime/error.ts";
  * behind a handle into a fresh `Uint8Array` and releases the slot. A
  * null handle (`0n`) or an empty payload yields an empty array.
  */
-export function makeReadBuffer(lib: FfiLib): (handle: bigint) => Uint8Array {
+export function makeReadBuffer(
+  lib: FfiLib,
+  maxBytes = Number.MAX_SAFE_INTEGER,
+): (handle: bigint) => Uint8Array {
   return (handle: bigint) => {
     if (handle === 0n) return new Uint8Array(0);
     try {
       const len = Number(sym(lib, "bffi_buffer_length")(handle));
-      if (!Number.isSafeInteger(len) || len < 0) throw new RangeError("invalid native buffer length");
+      if (!Number.isSafeInteger(len) || len < 0 || len > maxBytes)
+        throw new RangeError("invalid native buffer length");
       const raw = sym(lib, "bffi_buffer")(handle);
       if (len === 0) return new Uint8Array(0);
       if (typeof raw !== "number" || raw === 0) throw new Error("null native buffer pointer");

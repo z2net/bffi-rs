@@ -21,10 +21,11 @@ builds the async fixture and runs the existing isolated suites. The plugin
 suites share one process. The scaffold and plugin tests build temporary
 trusted projects.
 
-On Linux `bun run test:native` also runs the v2 suites. CI selects the
-same parts with `bun run test:native --v1-only` and
-`bun scripts/test-native.ts --v2-only`. The latter builds the locked
-`packages/bffi/test/testdata/runtime-v2` manifest once per configuration.
+Locally, `bun run test:native` runs both ABI suites on Linux, Windows and
+macOS. Run only v2 with `bun scripts/test-native.ts --v2-only`. It builds the
+locked `packages/bffi/test/testdata/runtime-v2` manifest once per configuration.
+The current CI still runs v2 on Linux and selects v1 with
+`bun run test:native --v1-only`.
 Fixed, typed, mixed, push, classes and extended each have a separate release directory
 under `target/`. The CLI comparison needs typed and classes together.
 Registry tests use fixed, classes and push, plus a no-companion build.
@@ -36,7 +37,10 @@ It uses current workspace dependencies to test the missing optional symbol.
 If the source check fails, review the reference fixture before changing the
 pins. Historical binary compatibility needs a separate release check.
 
-All seven emitters and libraries must exist and be nonempty. The runner sets
+All seven emitters and libraries must exist and be nonempty. Linux uses
+`runtime-v2` and `libruntime_v2.so`, Windows uses `runtime-v2.exe` and
+`runtime_v2.dll`, and macOS uses `runtime-v2` and `libruntime_v2.dylib`.
+The runner sets
 `BFFI_V2_E2E`, `BFFI_TYPED_E2E`, `BFFI_MIXED_E2E`, `BFFI_PUSH_E2E`,
 `BFFI_CLASSES_E2E`, `BFFI_EXTENDED_E2E` and `BFFI_OLD_FIXTURE` for isolated
 processes. The classes suite must run both the original Counter and the
@@ -46,7 +50,8 @@ The runtime-v2 suite requires at least nine tests, including owner rotation,
 nested completion and opt-in activity. The previous-companion fixture omits
 the registry macro on the same sources. It checks missing symbols only.
 `bun scripts/test-native.ts --v2-reuse` runs against those same outputs
-without Cargo. The Linux BE step reuses only the selected artifacts.
+without Cargo. Reuse artifacts from the same candidate and native host.
+The Linux BE step reuses only the selected artifacts.
 
 The blocking `bun run deny` applies [deny.toml](../deny.toml) to the locked
 workspace including optional features such as Tokio. RustSec vulnerabilities
@@ -93,10 +98,11 @@ matrix job names that are deliberately absent on unrelated changes.
 ## Local package acceptance
 
 Run the [pinned downstream rehearsal](../scripts/distribution/README.md) on
-each native host before claiming an installation result. It uses the existing
-build and pack commands, a temporary loopback registry and a copy of the
-examples. This manual check does not publish or replace the CI gate.
-A successful platform upload alone leaves installation and execution untested.
+each native host before claiming an installation result. It uses fresh Cargo
+output directories, a temporary loopback registry and a copy of the examples.
+Its JSON records the candidate tree, native execution through the installed
+packages, including a separate ABI v2 consumer, and downstream results.
+The manual rehearsal and platform upload are separate from the CI gate.
 
 ## Release
 

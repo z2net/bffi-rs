@@ -33,4 +33,4 @@ for (const args of [
   await Bun.$`${process.execPath} test ${args}`.env(env);
 }
 
-if (!mode && process.platform === "linux") await testNativeV2(false);
+if (!mode) await testNativeV2(false);

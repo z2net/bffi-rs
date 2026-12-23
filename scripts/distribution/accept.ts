@@ -3,10 +3,11 @@
 import { strict as assert } from "node:assert";
 import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { suffix } from "bun:ffi";
-import { platformTriple, tripleWithLibc } from "@z2net/bffi";
+import { loadConfigFile, localArtifactPath, platformTriple, tripleWithLibc } from "@z2net/bffi";
 import { version } from "../../package.json";
+import { checkNativeJUnit, checkV2Artifacts, v2FixtureManifest } from "../test-native-v2.ts";
 
 const commit = "b85cb214d787a5a5f322cfa4106092e23727870f";
 const archiveHash = "d98b813ccf55dadf5eca39fe66b3550ff62787ed0acb83dab115c9bf3dab9fb6";
@@ -15,6 +16,7 @@ if (!archive || (flag && flag !== "--wry") || extra.length)
   throw Error("Usage: bun scripts/distribution/accept.ts examples.tar.gz [--wry]");
 const root = resolve(import.meta.dir, "../..");
 const bun = process.execPath;
+const gui = flag === "--wry" && process.platform === "win32";
 const exe = process.platform === "win32" ? ".exe" : "";
 // Counts from the pinned example suites, including both Wry tests.
 const expected = {
@@ -41,20 +43,29 @@ const results: Record<string, { status: "PASS" | "FAIL" | "NOT RUN"; detail?: st
     "install",
     "inspect",
     "loaders",
+    "v2-fixture",
+    "v2-installed",
     "standalone",
     "workspace",
     ...jobs,
+    "candidate",
   ].map((name) => [name, { status: "NOT RUN" }]),
 );
+if (!gui) {
+  results.wry = { status: "NOT RUN", detail: "requires --wry on interactive Windows with WebView2" };
+}
 const report = {
   version,
   commit,
   archiveHash,
   bun: Bun.version,
+  platform: process.platform,
+  arch: process.arch,
   tree: "",
   target: "",
   rust: "",
   packages: {} as Record<string, string>,
+  artifacts: {} as Record<string, string>,
   results,
 };
 let step = "inputs";
@@ -75,6 +86,7 @@ async function run(cwd: string, ...cmd: string[]) {
     env: {
       ...process.env,
       CARGO_TARGET_DIR: undefined,
+      BFFI_WRY_E2E: step === "wry" ? "1" : undefined,
       BUN_INSTALL_CACHE_DIR: cmd[1] === "install" ? join(cwd, ".accept-cache") : join(work, "cache"),
     },
   });
@@ -84,7 +96,8 @@ async function run(cwd: string, ...cmd: string[]) {
 }
 const base = "@z2net/bffi-native";
 const binary = (suffix === "dll" ? "" : "lib") + "bffi_native." + suffix;
-const platform = join(root, "target", "release", binary);
+const nativeTarget = join(work, "reference-target");
+const platform = join(nativeTarget, "release", binary);
 const packs = new Map<string, { manifest: Record<string, unknown>; data: Uint8Array }>();
 async function pack(dir: string) {
   const dest = join(work, "pack-" + packs.size);
@@ -154,7 +167,7 @@ async function install(app: string, partial: boolean) {
   }
   const actual = join(app, "node_modules", native, binary);
   if (!partial) {
-    assert.equal(sha(await bytes(actual)), sha(await bytes(platform)));
+    assert.equal(sha(await bytes(actual)), report.artifacts.referenceLibrary);
     return;
   }
   assert(!(await Bun.file(actual).exists()));
@@ -171,24 +184,94 @@ async function install(app: string, partial: boolean) {
   assert.deepEqual(await bytes(join(app, "bun.lock")), lock);
 }
 
-async function check() {
-  assert(archive);
-  const input = await bytes(resolve(archive));
-  assert.equal(sha(input), archiveHash, "unexpected examples archive");
-  const verified = join(work, "examples.tar.gz");
-  await Bun.write(verified, input);
+async function candidateTree() {
   await run(root, "git", "diff", "--exit-code", "--quiet");
   assert.equal(
     await run(root, "git", "ls-files", "--others", "--exclude-standard"),
     "",
     "untracked candidate files",
   );
-  report.tree = await run(root, "git", "write-tree");
+  return run(root, "git", "write-tree");
+}
+
+async function checkInstalledV2(app: string) {
+  step = "v2-fixture";
+  try {
+    const target = join(work, "runtime-v2-target");
+    await run(
+      root,
+      "cargo",
+      "build",
+      "--locked",
+      "--release",
+      "--manifest-path",
+      v2FixtureManifest,
+      "--target-dir",
+      target,
+    );
+    const { emitter, library } = await checkV2Artifacts(target);
+    const source = await run(work, emitter);
+    const manifest = new TextEncoder().encode(source);
+    report.artifacts.v2Emitter = sha(await bytes(emitter));
+    report.artifacts.v2Library = sha(await bytes(library));
+    report.artifacts.v2Manifest = sha(manifest);
+    pass();
+
+    step = "v2-installed";
+    const entry = join(app, "consumer-v2.ts");
+    await Bun.write(
+      entry,
+      `
+import { strict as assert } from "node:assert";
+import { realpath } from "node:fs/promises";
+import { join } from "node:path";
+import { loadRuntimeV2, pumpUntil } from "@z2net/bffi";
+
+const resolved = await realpath(Bun.resolveSync("@z2net/bffi", import.meta.dir));
+const installed = await realpath(join(import.meta.dir, "node_modules/@z2net/bffi/src/index.ts"));
+assert.equal(resolved, installed);
+const api = loadRuntimeV2(${JSON.stringify(source)}, ${JSON.stringify(library)});
+const timeout = setTimeout(() => {
+  throw new Error("Timed out waiting for the installed v2 consumer");
+}, 30_000);
+try {
+  const { find, later } = api.functions;
+  assert.equal(find(0n), 42);
+  assert.equal(await pumpUntil(later(0n), api.pump), 42);
+} finally {
+  clearTimeout(timeout);
+  api.dispose();
+}
+console.log("ok");
+`,
+    );
+    assert.equal(await run(work, bun, "--no-install", entry), "ok");
+    pass("installed @z2net/bffi: sync and native async completion");
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function check() {
+  assert(archive);
+  const input = await bytes(resolve(archive));
+  assert.equal(sha(input), archiveHash, "unexpected examples archive");
+  const verified = join(work, "examples.tar.gz");
+  await Bun.write(verified, input);
+  report.tree = await candidateTree();
   report.rust = await run(root, "rustc", "-vV");
   const host = report.rust.match(/^host: (\S+)/m)?.[1];
-  assert(host && host.startsWith((process.arch === "arm64" ? "aarch64" : "x86_64") + "-"));
-  const musl = host.endsWith("-linux-musl");
-  report.target = tripleWithLibc(platformTriple(), musl ? "musl" : "glibc");
+  const triple = platformTriple();
+  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+  const musl = host === arch + "-unknown-linux-musl";
+  const nativeHost =
+    process.platform === "win32"
+      ? arch + "-pc-windows-msvc"
+      : process.platform === "darwin"
+        ? arch + "-apple-darwin"
+        : arch + "-unknown-linux-" + (musl ? "musl" : "gnu");
+  assert.equal(host, nativeHost, "Rust host must match the native Bun platform and toolchain");
+  report.target = tripleWithLibc(triple, musl ? "musl" : "glibc");
   if (process.platform === "linux") {
     const maps = await Bun.file("/proc/self/maps").text();
     assert(maps.includes("ld-musl") || maps.includes("libc.so.6"), "cannot identify Bun libc");
@@ -197,9 +280,21 @@ async function check() {
   assert(!process.env.CARGO_BUILD_TARGET, "Use the native Rust host without CARGO_BUILD_TARGET");
   pass(report.target);
   step = "build";
-  await run(root, bun, "run", "build:native");
-  assert(Bun.file(platform).size > 0);
-  pass(sha(await bytes(platform)));
+  await run(
+    root,
+    "cargo",
+    "build",
+    "--locked",
+    "--release",
+    "-p",
+    "bffi-native",
+    "--target-dir",
+    nativeTarget,
+  );
+  const libraryBytes = await bytes(platform);
+  assert(libraryBytes.length > 0, "empty reference library");
+  report.artifacts.referenceLibrary = sha(libraryBytes);
+  pass(report.artifacts.referenceLibrary);
   step = "pack";
   const out = join(work, "platform");
   await run(
@@ -232,6 +327,7 @@ async function check() {
   const module = join(root, "crates/bffi-native/.bffi/bffi.api.json");
   const path = join(app, "node_modules", base + "-" + report.target, binary);
   step = "inspect";
+  report.artifacts.referenceManifest = sha(await bytes(module));
   const inspection = JSON.parse(
     await run(app, bun, "--no-install", cli, "inspect", module, "--json", "--library", path),
   );
@@ -242,38 +338,54 @@ async function check() {
   await Bun.write(
     entry,
     `
- import {createApi,resolvePlatformBinary} from "@z2net/bffi";
- import {createNative} from "@z2net/bffi-native";
- import {strict as assert} from "node:assert";
- async function main(){
- const path=process.argv[2]??await resolvePlatformBinary("${base}",{binary:"bffi_native",from:import.meta.dir,libc:"${musl ? "musl" : "glibc"}"});
- using generated=await createNative(process.argv[2]??${musl ? "path" : "undefined"});
- using generic=createApi(${await Bun.file(module).text()},path);
- for(const api of [generated,generic]){assert.equal(api.add(20,22),42);assert.equal(api.version(),"${version}")}
- console.log("ok");
- }
- main().catch(e=>{console.error(e);process.exitCode=1});
- `,
+import { strict as assert } from "node:assert";
+import { realpath } from "node:fs/promises";
+import { createApi, resolvePlatformBinary } from "@z2net/bffi";
+import { createNative } from "@z2net/bffi-native";
+
+async function main() {
+  const sidecar = process.argv[2];
+  const path = sidecar ?? await resolvePlatformBinary("${base}", {
+    binary: "bffi_native",
+    from: import.meta.dir,
+    libc: "${musl ? "musl" : "glibc"}",
+  });
+  if (!sidecar) assert.equal(await realpath(path), await realpath(${JSON.stringify(path)}));
+  using generated = await createNative(sidecar ?? ${musl ? "path" : "undefined"});
+  using generic = createApi(${await Bun.file(module).text()}, path);
+  for (const api of [generated, generic]) {
+    assert.equal(api.add(20, 22), 42);
+    assert.equal(api.version(), "${version}");
+  }
+  console.log("ok");
+}
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+`,
   );
   assert.equal(await run(work, bun, "--no-install", entry), "ok");
   pass();
+  await checkInstalledV2(app);
   step = "standalone";
   try {
     const moved = join(work, "relocated");
     await mkdir(moved);
     const file = "candidate" + exe;
     await run(app, bun, "build", "--compile", "--bytecode", entry, "--outfile", file);
-    await Bun.write(join(moved, binary), Bun.file(path));
-    await rename(join(app, file), join(moved, file));
-    assert.equal(await run(work, join(moved, file), join(moved, binary)), "ok");
+    const sidecar = join(moved, binary);
+    const standalone = join(moved, file);
+    await Bun.write(sidecar, Bun.file(path));
+    await rename(join(app, file), standalone);
+    assert.equal(sha(await bytes(sidecar)), report.artifacts.referenceLibrary);
+    report.artifacts.standalone = sha(await bytes(standalone));
+    assert.equal(await run(work, standalone, sidecar), "ok");
     pass("relocated sidecar");
   } catch (e) {
     fail(e);
   }
   step = "workspace";
-  const gui = flag === "--wry" && process.platform === "win32";
-  if (!gui)
-    results.wry = { status: "NOT RUN", detail: "requires --wry on interactive Windows with WebView2" };
   const src = join(app, "examples");
   await mkdir(src);
   await run(src, "tar", "-xzf", verified, "--strip-components=1");
@@ -302,8 +414,18 @@ async function check() {
     if (name === "wry" && !gui) continue;
     step = name;
     try {
-      const dir = join(src, name, ".bffi");
-      await run(src, join(target, "release", "emit-json-" + name + exe));
+      const example = join(src, name);
+      const dir = join(example, ".bffi");
+      const emitter = join(target, "release", "emit-json-" + name + exe);
+      const library = localArtifactPath(await loadConfigFile(example), example);
+      assert.equal(
+        dirname(resolve(library)),
+        join(target, "release"),
+        "example must use the rehearsal target",
+      );
+      assert(Bun.file(library).size > 0, "missing or empty example library");
+      report.artifacts[name + "Emitter"] = sha(await bytes(emitter));
+      await run(src, emitter);
       await run(
         src,
         bun,
@@ -329,24 +451,29 @@ async function check() {
         lock,
         "example modified the resolved Cargo lock",
       );
-      const summary = (await Bun.file(xml).text()).match(/<testsuites\b[^>]*>/)?.[0] ?? "";
-      const count = Number(summary.match(/\btests="(\d+)"/)?.[1]);
-      assert(
-        count === minimum && summary.includes('skipped="0"') && summary.includes('failures="0"'),
-        summary,
-      );
+      const count = await checkNativeJUnit(xml, name, minimum);
+      assert.equal(count, minimum, `Unexpected test count for ${name}`);
+      report.artifacts[name + "Library"] = sha(await bytes(library));
       pass(count + " tests");
     } catch (e) {
       fail(e);
     }
   }
 }
-if (flag === "--wry") process.env.BFFI_WRY_E2E = "1";
 try {
   await check();
 } catch (e) {
   fail(e);
 } finally {
+  if (report.tree) {
+    step = "candidate";
+    try {
+      assert.equal(await candidateTree(), report.tree, "candidate tree changed during acceptance");
+      pass(report.tree);
+    } catch (e) {
+      fail(e);
+    }
+  }
   console.info(JSON.stringify(report, null, 2));
   await rm(work, { recursive: true, force: true });
 }

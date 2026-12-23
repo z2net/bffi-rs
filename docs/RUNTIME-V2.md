@@ -277,3 +277,47 @@ runs from task submission to Promise reaction in milliseconds. Throughput
 counts measured tasks divided by the common elapsed seconds. RSS is measured
 for the process, including all isolates. Compare request-only dispose time
 and acknowledged close time as different operations.
+
+Run the sequential replacement profiles with the same release fixture.
+
+```sh
+cargo build --locked --release \
+  --manifest-path packages/bffi/test/testdata/runtime-v2/Cargo.toml \
+  --target-dir target/runtime-v2
+bun packages/bffi/test/testdata/owner-scale.ts churn acceptance
+bun packages/bffi/test/testdata/owner-scale.ts churn soak
+```
+
+Acceptance completes eight replacements and measures 20 batches per B.
+Soak measures 100 batches per B and stops starting replacements at 500
+cycles or 10 minutes, whichever comes first. The acceptance target is
+60 seconds. Each profile allows a final 10-second reserve to finish the
+in-progress cycle and drain A. Each drain and Worker close has a
+five-second deadline. Pass requires a zero-code Worker close event and
+a drained owner for each cycle. At most two Workers handle
+operations concurrently. The five warm-up batches and sixteen tasks per
+batch use the same workload as the scale mode.
+
+Redirect stdout to a file outside the repository to keep the JSON report.
+Cycle 0 identifies A. Each B has its own cycle and generation. Each
+drained owner reports submitted and completed tasks including warm-up,
+the final native and JS counters, and close time in milliseconds. The
+latency sample count and maximum gap between Promise reactions
+cover measured tasks. The parent aggregates counts and maxima across
+owners with confirmed drain and exit.
+
+B and short A runs use exact nearest-rank percentiles. A in soak uses
+257 logarithmic buckets with eight steps per doubling, starting at
+0.001 ms, and reports the upper bound of the bucket containing the rank.
+Acceptance A switches to the same histogram if it exceeds 65,536
+samples. Work completion and message send times come from the Worker
+clock. Parent receipt timestamps are recorded separately. A's progress
+windows report completed batches and time between checkpoint batch
+completions across B's opening and warm-up, work, drain and exit.
+
+RSS snapshots are process-wide bytes after warm-up, after each B exits
+and after final drain. The process peak from
+`process.resourceUsage().maxRSS` is in KiB. RSS includes allocators,
+isolates and native code. Latency and RSS are observations without
+pass/fail thresholds. A failed run emits the completed rows and the
+latest available diagnostics for the active Workers.

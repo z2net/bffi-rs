@@ -74,3 +74,20 @@ UI thread affinity. Keep AppKit/Wry objects and their event loop on the
 designated UI thread, routing requests to it via the host. A future host
 scheduler can drive the same explicit drain there. Workers share process
 memory and provide no OS sandbox.
+
+### Replacing a Worker while another owner stays active
+
+The [mixed Worker churn measurement](RUNTIME-V2.md#repeating-the-mixed-worker-measurement)
+keeps one owner issuing bounded batches while successive Workers open and
+close their own owners on the same cdylib. Each departing Worker finishes
+its last batch, revokes its callback, drains its session with its own
+explicit pump and unregisters its JS thread. Removing the Worker-side
+message listener lets the isolate exit when its event loop runs out of
+work. The parent requires the drained snapshot and a zero-code Bun
+`close` event before it creates the next Worker.
+
+Progress checkpoints count completed batches in the surviving Worker.
+They bracket the replacement, including an observation between the two
+halves of the departing Worker's measured work. This covers the owner
+lifecycle and the Worker event boundary. Bun documents that final thread
+teardown can continue after the event. [Bun Worker lifecycle](https://bun.com/docs/runtime/workers#terminating-a-worker)

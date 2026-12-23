@@ -1,10 +1,41 @@
-// Linux host fixtures. Keep each feature's emitter next to its matching cdylib.
+// Native host fixtures. Keep each feature's emitter next to its matching cdylib.
+import { strict as assert } from "node:assert";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { suffix } from "bun:ffi";
 
 const fixture = "packages/bffi/test/testdata/runtime-v2";
+export const v2FixtureManifest = fixture + "/Cargo.toml";
 const old = "target/runtime-v2-before-registry";
 const profiles = ["runtime-v2", "typed", "mixed", "push", "classes", "extended"];
+
+export async function checkV2Artifacts(target: string) {
+  const windows = suffix === "dll";
+  const artifacts = {
+    emitter: join(target, "release", windows ? "runtime-v2.exe" : "runtime-v2"),
+    library: join(target, "release", (windows ? "" : "lib") + "runtime_v2." + suffix),
+  };
+  for (const path of Object.values(artifacts)) {
+    const file = Bun.file(path);
+    if (!(await file.exists()) || file.size === 0)
+      throw new Error("Missing or empty native fixture: " + path);
+  }
+  return artifacts;
+}
+
+export async function checkNativeJUnit(report: string, suite: string, minimum: number) {
+  const summary = (await Bun.file(report).text()).match(/<testsuites\b[^>]*>/)?.[0] ?? "";
+  const count = Number(summary.match(/\btests="(\d+)"/)?.[1]);
+  const errors = summary.match(/\berrors="([^"]+)"/)?.[1];
+  assert(
+    count >= minimum &&
+      summary.includes('skipped="0"') &&
+      summary.includes('failures="0"') &&
+      (errors === undefined || errors === "0"),
+    `Expected at least ${minimum} tests and no skips or errors in ${suite}: ${summary}`,
+  );
+  return count;
+}
 
 // Wave10 ff16c3cd757988f1ce149a1382e4464aa76de994, built against the current
 // workspace. This checks an absent registry symbol, not a historic Rust runtime.
@@ -29,7 +60,7 @@ async function buildPreviousFixture(dir: string) {
 async function build() {
   for (const profile of profiles) {
     const flags = profile === "runtime-v2" ? [] : ["--features", profile];
-    await Bun.$`cargo build --locked --release --manifest-path ${fixture}/Cargo.toml --target-dir target/${profile} ${flags}`;
+    await Bun.$`cargo build --locked --release --manifest-path ${v2FixtureManifest} --target-dir target/${profile} ${flags}`;
   }
   await mkdir(old, { recursive: true });
   const dir = await mkdtemp(old + "/input-");
@@ -54,14 +85,8 @@ const suites = [
 ] as const;
 
 export async function testNativeV2(reuse: boolean) {
-  if (process.platform !== "linux") throw new Error("The native v2 check requires Linux");
   if (!reuse) await build();
-  for (const dir of [...profiles.map((name) => "target/" + name), old]) {
-    for (const name of ["runtime-v2", "libruntime_v2.so"]) {
-      const file = Bun.file(dir + "/release/" + name);
-      if (!file.size) throw new Error("Missing or empty native fixture: " + file.name);
-    }
-  }
+  for (const dir of [...profiles.map((name) => "target/" + name), old]) await checkV2Artifacts(dir);
   const env = {
     ...process.env,
     BFFI_V2_E2E: "1",
@@ -78,11 +103,7 @@ export async function testNativeV2(reuse: boolean) {
       const file = "packages/" + suite + ".test.ts";
       const report = reports + "/" + suite.split("/").pop() + ".xml";
       await Bun.$`${process.execPath} test ${file} --reporter=junit --reporter-outfile=${report}`.env(env);
-      const xml = await Bun.file(report).text();
-      const summary = xml.match(/<testsuites\b[^>]*>/)?.[0] ?? "";
-      const tests = Number(summary.match(/\btests="(\d+)"/)?.[1]);
-      if (!(tests >= minimum) || !summary.includes('skipped="0"') || !summary.includes('failures="0"'))
-        throw new Error(`Expected at least ${minimum} tests and no skips in ${file}: ${summary}`);
+      await checkNativeJUnit(report, file, minimum);
     }
   } finally {
     await rm(reports, { recursive: true, force: true });

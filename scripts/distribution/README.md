@@ -3,8 +3,9 @@
 Use a clean Git checkout of the candidate with Bun 1.5.0, Rust 1.98.0,
 Git, tar and a native C/C++ toolchain. Use the host architecture throughout.
 Keep the input archive and JSON output outside the checkout. The runner
-records the Git index tree and rejects unstaged changes and untracked files.
-Use a fresh checkout to exclude ignored build products.
+records the Git index tree before and after the rehearsal and rejects
+unstaged changes and untracked files. Use a fresh checkout and compare the
+reported tree to the intended candidate before recording results.
 
 Download the [owned examples snapshot](https://codeload.github.com/z2net/bffi-examples/tar.gz/b85cb214d787a5a5f322cfa4106092e23727870f)
 as `../examples.tar.gz`. The runner verifies its SHA256
@@ -15,6 +16,8 @@ revision before changing the pin. Never substitute a floating branch.
 ```sh
 bun install --frozen-lockfile --ignore-scripts
 python3 .github/scripts/check-release.py
+bun scripts/test-native.ts --v2-only
+bun packages/bffi/test/testdata/owner-scale.ts after 2 20
 bun --no-install scripts/distribution/accept.ts ../examples.tar.gz > ../accept.json
 ```
 
@@ -25,22 +28,21 @@ registry credentials or custom registry routing.
 
 ## Evidence by host
 
-The table records this Linux rehearsal. Run the same command on each matching
-host and retain its JSON separately. The build column covers the local cdylib
-and platform package. The install column includes clean resolution, CLI proof,
-generic and generated calls. The last column covers the moved executable
-and its library. Cross compilation alone cannot fill the last two columns.
+Use one report per candidate and host. Record build, pack, install, ABI/hash
+inspection, actual calls, installed ABI v2, Worker, relocated standalone,
+downstream and Wry separately. Count a platform as accepted after execution
+on the matching architecture with the installed package set.
 
-| Platform package suffix | Required execution host | Build | Install and call | Standalone |
-|---|---|---|---|---|
-| linux-x64-gnu | x86_64 glibc Linux, GCC | PASS | PASS | PASS |
-| linux-arm64-gnu | aarch64 glibc Linux, GCC | NOT RUN | NOT RUN | NOT RUN |
-| linux-x64-musl | x86_64 musl Linux, musl GCC | NOT RUN | NOT RUN | NOT RUN |
-| linux-arm64-musl | aarch64 musl Linux, musl GCC | NOT RUN | NOT RUN | NOT RUN |
-| win32-x64-msvc | x64 Windows, MSVC and Windows SDK | NOT RUN | NOT RUN | NOT RUN |
-| win32-arm64-msvc | ARM64 Windows, native ARM64 MSVC and SDK | NOT RUN | NOT RUN | NOT RUN |
-| darwin-x64 | Intel Mac, Xcode command line tools | NOT RUN | NOT RUN | NOT RUN |
-| darwin-aarch64 | Apple silicon Mac, Xcode command line tools | NOT RUN | NOT RUN | NOT RUN |
+| Platform package suffix | Required execution host |
+|---|---|
+| linux-x64-gnu | x86_64 glibc Linux, GCC |
+| linux-arm64-gnu | aarch64 glibc Linux, GCC |
+| linux-x64-musl | x86_64 musl Linux, musl GCC |
+| linux-arm64-musl | aarch64 musl Linux, musl GCC |
+| win32-x64-msvc | x64 Windows, MSVC and Windows SDK |
+| win32-arm64-msvc | ARM64 Windows, native ARM64 MSVC and SDK |
+| darwin-x64 | Intel Mac, Xcode command line tools |
+| darwin-aarch64 | Apple silicon Mac, Xcode command line tools |
 
 For musl use native musl builds of Bun and Rust with
 `RUSTFLAGS="-C target-feature=-crt-static"` for dynamic cdylibs. Linux needs
@@ -48,45 +50,57 @@ readable `/proc/self/maps` to compare Bun libc with the Rust host. The runner
 uses explicit musl resolution and passes the verified path to createNative.
 Default Linux resolution still selects GNU. The existing
 [build-platform matrix](../../.github/workflows/release-platform.yml) builds
-musl on GNU and Intel macOS on Apple silicon. No distribution-wide support
-claim follows from those builds.
+musl on GNU and Intel macOS on Apple silicon. Record those as build evidence.
 
 ## What the command measures
 
-1. Build the reference library and use `bffi pack` with the host triple.
-   Record SHA256 for the binary and four local tarballs, including the CLI.
+1. Build the reference library into a fresh output directory and use
+   `bffi pack` with the host triple. Record SHA256 for the binary and four
+   local tarballs, including the CLI.
 2. Serve the tarballs from a temporary read-only registry on 127.0.0.1.
    First withhold the host dependency. Require a missing-package diagnostic
    and unchanged lockfile. Restore the package in a second registry and
    install into a new directory with a fresh cache. Optional packages for
    other platforms intentionally return 404. Confirm all four downloads,
-   versions and installed binary bytes. This exercises consumer recovery.
-   It does not simulate registry permissions or resume a remote publication.
+   versions and installed binary bytes.
 3. Run the installed CLI with `inspect --library`, verify ABI and exports
-   hash, invoke both loaders from a different working directory, then move
-   a `bun build --compile --bytecode` executable and sidecar and invoke again.
-4. In the temporary copy only, patch Cargo to the local bffi crate, update
+   hash, and invoke both loaders from a different working directory.
+4. Build the fixed ABI v2 fixture into its own fresh Cargo target. Verify
+   the consumer resolves `@z2net/bffi` inside the clean installation. Load
+   the emitter's manifest and fixture library through that package and
+   require both the synchronous call and native async completion to return 42.
+5. Move a `bun build --compile --bytecode` executable and its sidecar, verify
+   the sidecar digest and invoke both loaders again.
+6. In the temporary copy only, patch Cargo to the local bffi crate, update
    its lock entry and verify both Rust crate paths. Build with `--locked`.
    Each emitter refreshes its manifest and the installed CLI generates TS.
    The pinned tests consume the enclosing installation without installing
    the examples' published dependency ranges. Each suite runs in its own
    process. Require the exact JUnit counts and zero skips and failures.
+   The report includes the downstream emitters' and libraries' SHA256 digests.
 
-The Linux run covers SQLite (5), async (13), event loop (6), callbacks (5),
-Workers (3), records (12), streams (15) and errors (8). The scheduler and
-Worker checks use their real event loops. The examples' v1 typed errors do
-not prove v2 error transport.
+The downstream suites cover SQLite (5), async (13), event loop (6),
+callbacks (5), Workers (3), records (12), streams (15) and errors (8).
+Keep the workspace ABI v2 report and the short two-Worker result alongside
+the distribution JSON. The Worker script checks fixed sync, async, callback
+and pull stream values, then waits for both Workers to close.
 
-For Wry use an interactive Windows desktop with WebView2 and append
-`--wry` before the output redirection. The two GUI tests cover pipeline
-startup, IPC, evaluation and close/poll-exit. The pinned example creates
-its window loop off the main thread and only enables this on Windows.
-Elsewhere Wry is excluded in the temporary workspace and reported NOT RUN.
-A successful default exit does not certify GUI behavior.
+For Wry use an interactive Windows desktop with WebView2:
 
-JSON on stdout reports the candidate tree, package hashes, toolchain,
-examples commit, resolved Cargo lock hash and step results. stderr contains
-build and test progress. A failed check exits nonzero. Dependent steps
-remain NOT RUN. Keep reports outside Git. On recovery, review the missing
-artifact, restore the exact package set and rerun with a fresh consumer.
-Do not silently rewrite a user's existing lockfile.
+```powershell
+bun --no-install scripts/distribution/accept.ts ../examples.tar.gz --wry > ../accept-wry.json
+```
+
+Record whether the real `bffi wry` window opened. Require both pinned tests
+to pass with zero skips. They check the IPC replies `{"pong":"ping"}` and
+`{"pong":"eval"}`, close the window and handler, and require
+`webview_poll_exit()` to report clean shutdown. Use the existing timeouts.
+Record Wry as NOT RUN when the desktop session or WebView2 is unavailable.
+The default command excludes Wry when preparing the examples workspace.
+
+JSON on stdout records the candidate tree, package and binary hashes,
+toolchains, examples commit, resolved Cargo lock hash and step results.
+Use PASS for completed operations, FAIL for errors or mismatches, and
+NOT RUN for unavailable prerequisites. Keep reports outside Git. A failed
+check exits nonzero and leaves dependent checks pending. Rerun with a fresh
+consumer when recovering an incomplete installation.

@@ -25,11 +25,13 @@ class ClassifierTests(unittest.TestCase):
             self.assertEqual(classify([f]), {**EMPTY, "js": True})
         self.assertEqual(classify(["docs/ABI-INSPECTOR.md"]), EMPTY)
 
-    def test_linux_v2_inputs(self):
+    def test_native_v2_inputs(self):
         for path in [
             "scripts/test-native-v2.ts", "packages/bffi/src/diagnostics.ts",
             "packages/bffi/src/inspect/runtime-v2.ts", "packages/bffi/src/inspect/evidence.ts",
-            "packages/bffi-cli/src/commands/inspect.ts", "packages/bffi-cli/src/commands/inspect-v2.ts",
+            "packages/bffi/test/testdata/owner-scale.ts", "packages/bffi/test/testdata/owner-worker.ts",
+            "packages/bffi/test/testdata/owner-churn.ts", "packages/bffi/test/testdata/session-worker.ts",
+            "packages/bffi-cli/src/commands/inspect-v2.ts",
             "packages/bffi-cli/test/inspect-v2.test.ts", "packages/bffi-cli/test/testdata/classes-v2.json",
             "packages/bffi/test/testdata/runtime-v2/Cargo.toml",
             "packages/bffi/test/testdata/runtime-v2/Cargo.lock",
@@ -41,28 +43,34 @@ class ClassifierTests(unittest.TestCase):
                 self.assertEqual(classify([path]), {**EMPTY, "js": True, "v2": True})
 
     def test_native_gate_and_matrix(self):
-        linux = ["ubuntu-latest"]
-        both = linux + ["windows-latest"]
+        linux, windows, macos = "ubuntu-latest", "windows-latest", "macos-latest"
         v2 = "packages/bffi/test/registry-v1.test.ts"
         v1 = "packages/bffi/src/plugin/index.ts"
-        for paths, legacy, bounded, matrix in [
-            (["docs/TYPE-SUPPORT.md"], False, False, linux),
-            (["packages/bffi/test/wire.test.ts"], False, False, linux),
-            ([v2], False, True, linux),
-            ([v1], True, False, both),
-            ([v1, v2], True, True, both),
-            (["crates/bffi/src/v2/owner.rs"], True, True, both),
-            (["packages/bffi/src/loader/runtime-v2.ts"], True, True, both),
-            (["packages/bffi/src/codegen/runtime-v2.ts"], True, True, both),
-            ([".github/workflows/ci.yml"], True, True, both + ["macos-latest"]),
+        def rows(v1_hosts=(), v2_hosts=()):
+            return [{"os": os, "v1": os in v1_hosts, "v2": os in v2_hosts}
+                    for os in (linux, windows, macos) if os in (*v1_hosts, *v2_hosts)]
+
+        v1_hosts = (linux, windows)
+        full = (linux, windows, macos)
+        for paths, expected in [
+            (["docs/TYPE-SUPPORT.md"], []),
+            (["packages/bffi/test/wire.test.ts"], []),
+            ([v2], rows(v2_hosts=full)),
+            ([v1], rows(v1_hosts)),
+            ([v1, v2], rows(v1_hosts, full)),
+            (["crates/bffi/src/v2/owner.rs"], rows(v1_hosts, full)),
+            (["crates/bffi-macros/src/lib.rs"], rows(v1_hosts, full)),
+            (["packages/bffi/src/loader/runtime-v2.ts"], rows(v1_hosts, full)),
+            (["packages/bffi/src/codegen/runtime-v2.ts"], rows(v1_hosts, full)),
+            (["packages/bffi-cli/bin/bffi.ts"], rows(v1_hosts, full)),
+            (["packages/bffi-cli/src/commands/inspect.ts"], rows(v1_hosts, full)),
+            ([".github/workflows/ci.yml"], rows(full, full)),
         ]:
             with self.subTest(paths=paths):
                 result = classify(paths)
                 out = m["workflow_outputs"](result, result == FULL)
-                self.assertEqual(out["native"], str(legacy or bounded).lower())
-                self.assertEqual(out["native-v1"], str(legacy).lower())
-                self.assertEqual(out["v2"], str(bounded).lower())
-                self.assertEqual(json.loads(out["native-os"]), matrix)
+                self.assertEqual(out["native"], str(bool(expected)).lower())
+                self.assertEqual(json.loads(out["native-matrix"]), {"include": expected})
 
     def test_profile(self):
         for f in ["scripts/profiling/fixture/build.rs", "scripts/profiling/fixture/src/lib.rs",
@@ -79,6 +87,9 @@ class ClassifierTests(unittest.TestCase):
 
     def test_docs(self):
         self.assertEqual(classify(["README.md", "docs/DESIGN.md"]), EMPTY)
+        self.assertEqual(classify(["llm.txt", "llm.md"]), EMPTY)
+        self.assertEqual(classify(["unknown.txt"]), FULL)
+        self.assertEqual(classify(["nested/llm.txt"]), FULL)
 
     def test_cli_change(self):
         self.assertEqual(classify(["packages/bffi-cli/src/commands/doctor.ts"]),

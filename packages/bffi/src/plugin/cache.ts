@@ -16,11 +16,13 @@ export function current(item: Resolved) {
   const path = pointerPath(item);
   if (!lstatSync(path, { throwIfNoEntry: false })) return;
   if (regular(path).size > 256) throw new Error(`foreign declaration pointer ${path}`);
-  const match = /^export \* from "\.\/([a-z0-9-]+)\/modules\/([a-f0-9]{64})\/(?:surface|index\.ts)";\n$/.exec(
+  const match = /^export \* from "\.\/([a-z0-9-]+)\/modules\/([a-f0-9]{64})\/(surface|index\.ts)";\n$/.exec(
     readFileSync(path, "utf8"),
   );
-  if (!match || match[1] !== basename(item.target)) throw new Error(`foreign declaration pointer ${path}`);
-  return match[2];
+  const [, host, id, declaration] = match ?? [];
+  if (host !== basename(item.target) || !id || !declaration)
+    throw new Error(`foreign declaration pointer ${path}`);
+  return { id, declaration };
 }
 
 export function filesFor(asset: string, dts: boolean) {
@@ -60,27 +62,38 @@ export function describe(item: Resolved, dir: string, id: string, asset: string,
   );
 }
 
-function prune(item: Resolved, id: string) {
-  if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) throw new Error("expected a snapshot id");
-  const active = current(item);
-  if (!active || active === id || busy(item, id)) throw new Error("no successor or snapshot in use");
-  const modules = join(item.target, "modules");
-  const dir = join(modules, id);
-  directory(modules);
-  directory(join(modules, active));
-  regular(join(modules, active, "index.ts"));
+function validatedFiles(item: Resolved, dir: string, id: string, declaration?: string) {
   directory(dir);
   const info = join(dir, inventory);
   if (regular(info).size > 8192) throw new Error("invalid snapshot inventory");
   const contents = readFileSync(info, "utf8");
-  const dts = JSON.parse(contents)?.dts === true;
-  // Reconstruct the allowlist from trusted configuration. No path comes
-  // from disk metadata, including the names in the inventory itself.
+  const metadata = JSON.parse(contents) as { dts?: unknown; assetBase?: unknown } | null;
+  const dts = metadata?.dts === true;
+  const assetBase = metadata?.assetBase;
+  if (assetBase !== "module" && assetBase !== "executable" && assetBase !== "embedded")
+    throw new Error("invalid snapshot asset base");
+  // A successor can use another supported packaging mode. Derive all
+  // paths from the trusted configuration and validate its complete inventory.
+  const expected = declaration ? { ...item, assetBase } : item;
+  if (declaration && declaration !== (dts ? "surface" : "index.ts"))
+    throw new Error("successor declaration does not match its inventory");
   const asset = id.slice(0, 24) + "-" + basename(item.artifact);
   const names = [...filesFor(asset, dts), inventory];
-  if (readdirSync(dir).length !== names.length || describe(item, dir, id, asset, dts) !== contents) {
+  if (readdirSync(dir).length !== names.length || describe(expected, dir, id, asset, dts) !== contents) {
     throw new Error("unowned or changed snapshot");
   }
+  return names;
+}
+
+function prune(item: Resolved, id: string) {
+  if (typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id)) throw new Error("expected a snapshot id");
+  const active = current(item);
+  if (!active || active.id === id || busy(item, id)) throw new Error("no successor or snapshot in use");
+  const modules = join(item.target, "modules");
+  const dir = join(modules, id);
+  directory(modules);
+  validatedFiles(item, join(modules, active.id), active.id, active.declaration);
+  const names = validatedFiles(item, dir, id);
   const retired = join(modules, ".retired-" + crypto.randomUUID());
   renameSync(dir, retired);
   for (const name of names) unlinkSync(join(retired, name));

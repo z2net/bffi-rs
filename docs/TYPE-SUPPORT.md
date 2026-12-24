@@ -16,6 +16,18 @@ slots and logical types is the Rust function classified by the macro.
 | bounded-1, extended owner classes | [Reader and Filter](../packages/bffi/test/testdata/runtime-v2/src/typed.rs) | Experimental async_owned methods and callback registrations backed by Rust instances. Explicit owner-v1, no JS callback parameter. |
 | Existing callback ABI | Same fixture, [callback tests](../packages/bffi/test/callbacks.test.ts) | Registered JS thread, existing signature matrix, bounded structural Wire for native bodies. No callback parameter or capability in typed v2. |
 
+## V1 stability candidate
+
+The default loader and generated factory use the same v1 schema validation.
+V1 metadata can omit `abiVersion` (defaults to 1), `exportsHash`, and
+`records`, `enums` and `errors` tables. Keep optional property shape and
+enum payload narrowing in the generated and generic typed surfaces.
+See [wire validation](WIRE-VALIDATION.md) and the
+[enum type fixture](../packages/bffi/test/testdata/enum-types.ts).
+Sync errors can carry a declared payload. Check the stage and available
+fields for v1 async rejection and stream errors. E1 belongs to the explicit
+experimental v2 profile.
+
 ## Capability matrix by channel
 
 Accepted means the listed producer and projection agree in that profile.

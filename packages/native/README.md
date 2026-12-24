@@ -1,5 +1,8 @@
 # @z2net/bffi-native
 
+ABI and schema v1 are the default stability candidate in the 0.x series.
+For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+
 **Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the minimum runtime target. The generated API checks the manifest hash against the loaded library. Keep the loader and platform packages at matching versions. Use `using api = await createNative()` to release registered JS resources. A raw library path must be trusted.
 
 The [bffi-rs](https://github.com/z2net/bffi-rs) reference native

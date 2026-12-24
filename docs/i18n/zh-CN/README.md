@@ -1,5 +1,7 @@
 # bffi-rs
 
+ABI 和 schema v1 是 0.x 系列的稳定候选接口。v2 配置仍为实验功能，需要显式启用。 [CI](../../CI-CD.md) · [ABI](../../TYPE-SUPPORT.md)
+
 <div align="center">
 
 [![Bun](https://img.shields.io/badge/Bun-%3E%3D1.4.2-F472B6?logo=bun&logoColor=white)](https://bun.sh)

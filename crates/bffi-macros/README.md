@@ -1,5 +1,8 @@
 # bffi-macros
 
+ABI and schema v1 are the default stability candidate in the 0.x series.
+For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+
 **Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Use matching versions of the facade, loader and CLI. Regenerate TypeScript when descriptors change. The loader checks ABI version, return slots and the supplied exports hash.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3DA639)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)

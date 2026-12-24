@@ -178,6 +178,11 @@ on disk. The plugin never falls back to it.
 
 ## Writers, readers and maintenance
 
+Offline retirement verifies the active successor's declaration pointer,
+inventory and file hashes before removing an older snapshot. A malformed
+or incomplete successor blocks retirement. Keep explicit offline
+maintenance for snapshots that may still have readers.
+
 Use a trusted local filesystem on a single host and PID namespace. Keep
 the reserved target, .bffi and plugin cache directories free of symlinks,
 external writers and other plugin versions. Use separate dist directories

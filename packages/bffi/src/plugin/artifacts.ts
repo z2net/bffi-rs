@@ -64,7 +64,7 @@ async function commit(item: Resolved, snapshot: Snapshot, id: string) {
   const dir = join(modules, id);
   const entry = join(dir, "index.ts");
   const pointer = pointerPath(item);
-  const previous = current(item);
+  const previous = current(item)?.id;
   if (previous && previous !== id && busy(item, previous))
     throw new Error(`active snapshot ${previous} in use, retry after bundling`);
   directory(modules, true);

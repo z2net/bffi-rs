@@ -1,4 +1,12 @@
-# Experimental 0.x developer preview
+# 0.x stability roadmap
+
+The current version remains 0.2.3. ABI and schema v1 are the stability
+candidate. The proposed 0.3.0 RC and 1.0.0 are future milestones.
+Before choosing a release version, collect candidate-specific CI and
+staging receipts, exact package and downstream evidence on supported
+hosts, a protected sanitizer run, and interactive Wry evidence where
+claimed. Check existing v1 bindings against the candidate. Keep
+bounded-1, owner-v1, E1 and embedded AOT experimental.
 
 Scope is Bun only. A successful host build is insufficient for a release.
 Stages are ordered by dependency. See the [changelog](CHANGELOG.md) for completed work.

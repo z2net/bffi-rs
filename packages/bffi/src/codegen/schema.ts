@@ -1,5 +1,5 @@
 /**
- * The loader-schema validator used by the codegen CLI: a full
+ * The v1 validator shared by codegen, the inspector and the loader: a full
  * structural pass over the parsed JSON with precise `path: message`
  * diagnostics. WireTypes resolves references and
  * checks transport compatibility before the renderer receives the schema.
@@ -9,6 +9,7 @@ import {
   expectedOut,
   OUT_NAMES,
   RET_ABI_NAMES,
+  SCHEMA_VERSION,
   type AbiName,
   type OutName,
   type RetAbiName,
@@ -275,10 +276,10 @@ export function validateModule(raw: unknown): ModuleJsonLike {
   if (!isRecord(raw)) {
     throw new SchemaValidationError([{ path: "$", message: "expected a JSON object" }]);
   }
-  if (raw.bffi !== 1) {
+  if (raw.bffi !== SCHEMA_VERSION) {
     issues.push({
       path: "$.bffi",
-      message: `unsupported schema version ${typeof raw.bffi === "number" ? raw.bffi : typeof raw.bffi} (expected 1)`,
+      message: `unsupported bffi loader schema: ${typeof raw.bffi === "number" ? raw.bffi : typeof raw.bffi} (expected ${SCHEMA_VERSION})`,
     });
   }
   if (raw.abiVersion !== undefined && (!Number.isSafeInteger(raw.abiVersion) || Number(raw.abiVersion) < 1)) {

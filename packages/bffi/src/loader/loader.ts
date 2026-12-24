@@ -7,6 +7,7 @@
  * places: `bool` crosses dlopen as `"u8"` (JS coerces `0`/`1`), and a
  * `ptr_len` parameter expands into the `("ptr", "u64")` pair.
  */
+import { validateModule } from "#bffi/codegen/schema.ts";
 
 /** Schema version this loader accepts. */
 export const SCHEMA_VERSION = 1;
@@ -291,37 +292,10 @@ export interface ErrorJson {
   variants: ErrorVariantJson[];
 }
 
-const checkFunctionAbi = (fn: FunctionJson): void => {
-  if (!RET_ABI_NAMES.has(fn.ret.abi) || fn.out !== expectedOut(fn.ret.abi)) {
-    throw new Error(`invalid out slot for ${fn.export} (${fn.ret.abi})`);
-  }
-  for (const param of fn.params) {
-    if (!ABI_NAMES.has(param.abi)) throw new Error(`invalid parameter ABI for ${fn.export}`);
-  }
-};
-
-/** Validates the schema header: unknown versions are rejected and
- * the optional handshake fields (`abiVersion`, `exportsHash`) are
- * type-checked when present - they are NEVER required, so legacy
- * manifests stay loadable. */
+/** Applies the same v1 contract as codegen and inspection. Legacy
+ * descriptors may still omit handshake fields and composite tables. */
 export function assertSchema(json: ModuleJson): void {
-  if (json.bffi !== SCHEMA_VERSION) {
-    throw new Error(`unsupported bffi loader schema: ${String(json.bffi)} (expected ${SCHEMA_VERSION})`);
-  }
-  for (const fn of json.functions) checkFunctionAbi(fn);
-  for (const cls of json.classes) {
-    checkFunctionAbi(cls.constructor);
-    for (const method of cls.methods) checkFunctionAbi(method);
-    for (const field of cls.fields) {
-      if (!OUT_NAMES.has(field.out)) throw new Error(`invalid field slot for ${field.export}`);
-    }
-  }
-  if (json.abiVersion !== undefined && typeof json.abiVersion !== "number") {
-    throw new Error(`invalid loader manifest: abiVersion must be a number, got ${typeof json.abiVersion}`);
-  }
-  if (json.exportsHash !== undefined && typeof json.exportsHash !== "string") {
-    throw new Error(`invalid loader manifest: exportsHash must be a string, got ${typeof json.exportsHash}`);
-  }
+  validateModule(json);
 }
 
 /** The `bun:ffi` argument spelling of one ABI parameter. The FFIType

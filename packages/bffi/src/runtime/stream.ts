@@ -203,11 +203,11 @@ export function wrapStream<T = unknown>(
         throw error;
       });
     },
-    return(value?: T): Promise<IteratorResult<T>> {
+    async return(value?: T): Promise<IteratorResult<T>> {
       // Early exit: release the native stream; further next() calls
       // report done (the handle drop is sticky by contract).
       resource.dispose();
-      return Promise.resolve({ value: value as T, done: true });
+      return { value: value as T, done: true };
     },
     [Symbol.dispose](): void {
       resource.dispose();

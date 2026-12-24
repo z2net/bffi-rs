@@ -7,6 +7,19 @@ any minor).
 
 ## [Unreleased]
 
+### Stability candidate
+
+- Share v1 metadata validation between the loader and code generation.
+  Resolve nullable and async arrays of named types in generic bindings.
+- Reject the v1 iterator return promise when native release fails, with
+  retry available through a subsequent return.
+- Verify the active plugin snapshot and its declaration pointer before
+  retiring an older snapshot offline.
+- Run selected native v2 suites on Linux, Windows and macOS. Add nonpublishing
+  RC staging and host build manifests shared with local package acceptance.
+- Document the v1 stability contract, experimental profiles and the scope of
+  platform evidence. Add `llm.txt` and `llm.md`.
+
 ### Experimental owner bindings and delivery
 
 - Rotate ready owner generations on a shared delivery thread while preserving

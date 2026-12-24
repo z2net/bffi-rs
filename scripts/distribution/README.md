@@ -3,9 +3,9 @@
 Use a clean Git checkout of the candidate with Bun 1.5.0, Rust 1.98.0,
 Git, tar and a native C/C++ toolchain. Use the host architecture throughout.
 Keep the input archive and JSON output outside the checkout. The runner
-records the Git index tree before and after the rehearsal and rejects
-unstaged changes and untracked files. Use a fresh checkout and compare the
-reported tree to the intended candidate before recording results.
+records the Git commit and tree before and after the rehearsal. It rejects
+staged changes, unstaged changes and untracked files. Compare both reported
+identifiers to the intended candidate before recording results.
 
 Download the [owned examples snapshot](https://codeload.github.com/z2net/bffi-examples/tar.gz/b85cb214d787a5a5f322cfa4106092e23727870f)
 as `../examples.tar.gz`. The runner verifies its SHA256
@@ -26,12 +26,29 @@ access to its normal registry. With a populated cache set `CARGO_NET_OFFLINE=tru
 No package token is needed. Use a clean developer environment without
 registry credentials or custom registry routing.
 
+## Reuse verified host builds
+
+From the same clean checkout, after the reference build and the native v2
+runner have written `target/reference-artifacts.json` and
+`target/v2-artifacts.json`, run:
+
+```sh
+bun --no-install scripts/distribution/accept.ts ../examples.tar.gz --reuse-native
+```
+
+The runner uses the CI verifier for both manifests. It checks the candidate,
+build configuration, toolchain, host and bytes before consuming the reference
+cdylib and base v2 fixture. An incompatible or missing manifest fails the
+requested step. Omitting the flag retains the independent build path.
+The downstream Cargo graph is built separately.
+
 ## Evidence by host
 
 Use one report per candidate and host. Record build, pack, install, ABI/hash
 inspection, actual calls, installed ABI v2, Worker, relocated standalone,
-downstream and Wry separately. Count a platform as accepted after execution
-on the matching architecture with the installed package set.
+downstream and Wry separately. Successful cross compilation counts as build
+evidence. An installed runtime PASS requires successful calls on the matching
+Bun platform, architecture and libc with the installed package set.
 
 | Platform package suffix | Required execution host |
 |---|---|
@@ -62,7 +79,7 @@ musl on GNU and Intel macOS on Apple silicon. Record those as build evidence.
    and unchanged lockfile. Restore the package in a second registry and
    install into a new directory with a fresh cache. Optional packages for
    other platforms intentionally return 404. Confirm all four downloads,
-   versions and installed binary bytes.
+   the platform pin, installed package metadata and installed binary bytes.
 3. Run the installed CLI with `inspect --library`, verify ABI and exports
    hash, and invoke both loaders from a different working directory.
 4. Build the fixed ABI v2 fixture into its own fresh Cargo target. Verify
@@ -98,9 +115,14 @@ to pass with zero skips. They check the IPC replies `{"pong":"ping"}` and
 Record Wry as NOT RUN when the desktop session or WebView2 is unavailable.
 The default command excludes Wry when preparing the examples workspace.
 
-JSON on stdout records the candidate tree, package and binary hashes,
-toolchains, examples commit, resolved Cargo lock hash and step results.
+JSON on stdout records candidate commit and tree, intended and installed
+package versions, tarball and installed manifest hashes, the resolved platform
+library path and hash, toolchains, examples commit and archive hash, and the
+candidate, fixture, original examples and resolved examples Cargo lock hashes.
+Temporary paths identify what was checked during that run.
+
 Use PASS for completed operations, FAIL for errors or mismatches, and
-NOT RUN for unavailable prerequisites. Keep reports outside Git. A failed
-check exits nonzero and leaves dependent checks pending. Rerun with a fresh
-consumer when recovering an incomplete installation.
+NOT RUN for unavailable prerequisites. The separate Worker command needs its
+own result for the same candidate. Keep reports outside Git. A failed check
+exits nonzero and leaves dependent checks pending. Rerun with a fresh consumer
+and package cache when recovering an incomplete installation.

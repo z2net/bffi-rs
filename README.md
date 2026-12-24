@@ -4,11 +4,11 @@
 
 [![Bun](https://img.shields.io/badge/Bun-%3E%3D1.4.2-F472B6?logo=bun&logoColor=white)](https://bun.sh)
 [![Rust](https://img.shields.io/badge/Rust-1.98.0-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)](LICENSE)
 [![GitHub Issues](https://img.shields.io/github/issues/z2net/bffi-rs)](https://github.com/z2net/bffi-rs/issues)
 [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/z2net/bffi-rs)](https://github.com/z2net/bffi-rs/pulls)
 
-**English** | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/README.md) | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/README.md)
+**English** | [Русский](docs/i18n/ru/README.md) | [简体中文](docs/i18n/zh-CN/README.md)
 
 </div>
 
@@ -18,27 +18,39 @@ from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
 legacy implementation or dependencies. These labels describe bffi policy
 and imply no upstream LTS designation or guarantee for untested versions.
 
-**Experimental 0.x developer preview.** The declared Bun floor is a compatibility target. Only load trusted code. See the [roadmap](ROADMAP.md) and [CI checks](docs/CI-CD.md).
+**0.2.3 developer preview.** ABI and schema v1 are the stability candidate. Static schema v2 and the opt-in bounded-1 runtime remain experimental. Only load trusted native code. See the [roadmap](ROADMAP.md) and [CI checks](docs/CI-CD.md).
 
 Regenerate bindings after updating the loader. Both API factories check the ABI. Use `using` for classes, streams and the API. Dispose requests cancellation, so pump the owning loop until pending promises settle. Older binaries without revocable v2 wakes use polling.
 
 Binding framework for Bun - a napi-rs-equivalent for [Bun](https://bun.sh), built on `bun:ffi` and a thin C ABI. Written in Rust, bottom-up from small focused crates.
 
-See [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) for architecture and [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) for the project's engineering rules.
+See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md) for the project's engineering rules.
 
 ## Documentation
 
-- [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) - architecture & decisions
-- [crates/bffi/CALLING-CONVENTION.md](https://github.com/z2net/bffi-rs/blob/main/crates/bffi/CALLING-CONVENTION.md) - the C ABI contract (every crossing, callback exports included)
-- [docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md) - binding GUI / event-driven libraries (wry et al.) from Bun
-- [docs/CONTRIBUTING.md](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) - how to contribute (branching, commits, PRs)
-- [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) - engineering rules for humans and AI agents
-- [packages/bffi](https://github.com/z2net/bffi-rs/blob/main/packages/bffi) - `@z2net/bffi`: the typed loader + build pipeline (see its README)
-- [packages/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli) - `@z2net/bffi-cli`: the `bffi` CLI (init, inspect, build, check, doctor, codegen, pack, fetch)
-- [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native) - `@z2net/bffi-native`: the reference native module (platform npm package family)
+- [docs/DESIGN.md](docs/DESIGN.md) - architecture & decisions
+- [crates/bffi/CALLING-CONVENTION.md](crates/bffi/CALLING-CONVENTION.md) - the C ABI contract (every crossing, callback exports included)
+- [docs/BINDING-GUI.md](docs/BINDING-GUI.md) - binding GUI / event-driven libraries (wry et al.) from Bun
+- [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) - how to contribute (branching, commits, PRs)
+- [AGENTS.md](AGENTS.md) - engineering rules for humans and AI agents
+- [packages/bffi](packages/bffi) - `@z2net/bffi`: the typed loader + build pipeline (see its README)
+- [packages/bffi-cli](packages/bffi-cli) - `@z2net/bffi-cli`: the `bffi` CLI (init, inspect, build, check, doctor, codegen, pack, fetch)
+- [packages/native](packages/native) - `@z2net/bffi-native`: the reference native module (platform npm package family)
 - [bffi-examples](https://github.com/z2net/bffi-examples) - example modules, each doubling as an e2e suite (sqlite, records, streams, errors, async, event-loop, callbacks, workers, wry)
-- [SECURITY.md](https://github.com/z2net/bffi-rs/blob/main/SECURITY.md) - security policy
-- [CONTACT.md](https://github.com/z2net/bffi-rs/blob/main/CONTACT.md) - contacts
+- [LLM index](llm.txt) and [agent guide](llm.md) - entrypoints and links to the supported contracts
+- [SECURITY.md](SECURITY.md) - security policy
+- [CONTACT.md](CONTACT.md) - contacts
+
+## Compatibility
+
+| Surface | Current contract |
+| --- | --- |
+| ABI and manifest v1 | Default for generated and generic bindings. See the [type evidence](docs/TYPE-SUPPORT.md). |
+| Static schema v2, bounded-1, owner-v1 and E1 | Experimental. See [runtime negotiation](docs/RUNTIME-V2.md). |
+| Bun 1.5.x | Primary project line. CI pins 1.5.0. |
+| Bun 1.4.2–1.4.5 | Best effort. See the [runtime policy](docs/CI-CD.md#runtime-policy). |
+| Native packages | Eight build targets. Consult the [host acceptance procedure](scripts/distribution/README.md) for execution evidence. |
+| Worker and GUI | See [session lifecycle](docs/SESSION-LIFECYCLE.md) and the [interactive Wry procedure](scripts/distribution/README.md). |
 
 ## Requirements
 
@@ -65,7 +77,9 @@ In a Bun project, install the loader and local CLI.
 ```sh
 bun add @z2net/bffi
 bun add -d @z2net/bffi-cli
-bun bffi --help
+bun bffi init
+bun bffi build
+bun bffi check
 ```
 
 For repository development see the [command table](docs/CONTRIBUTING.md#useful-commands).
@@ -83,7 +97,7 @@ callback, event-loop, async) live inside `crates/bffi/src/` as
 feature-gated modules - the published crate `bffi` is the single
 dependency covering the whole stack. The crates.io packages are
 published from this repository; see
-[crates/bffi](https://github.com/z2net/bffi-rs/blob/main/crates/bffi)
+[crates/bffi](crates/bffi)
 and the [crates.io page](https://crates.io/crates/bffi).
 
 ## Generated TypeScript API
@@ -160,7 +174,7 @@ try {
 
 The pipeline, its config (`.bffi/bffi.json`) and every subtlety are
 documented in
-[`packages/bffi`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi);
+[`packages/bffi`](packages/bffi);
 full worked examples live in
 [bffi-examples](https://github.com/z2net/bffi-examples).
 
@@ -263,7 +277,7 @@ never from a maintainer's machine.
 
 ## License
 
-[MIT](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
+[MIT](LICENSE)
 
 ## Diagnostics
 

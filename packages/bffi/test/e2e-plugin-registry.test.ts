@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, rename, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { bffiPlugin, type BffiBuildManifest, type BffiModule } from "@z2net/bffi/plugin";
+import { bffiPlugin, maintainBffiCache, type BffiBuildManifest, type BffiModule } from "@z2net/bffi/plugin";
 import { coordinator } from "../src/plugin/coordinator.ts";
 
 const fixture = join(import.meta.dir, "testdata/plugin-fixture");
@@ -104,7 +104,8 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
         "bffi:unused": { ...math, crateDir: "unused" },
       };
       const reports: BffiBuildManifest[] = [];
-      const plugin = bffiPlugin({ trust: "explicit", root, modules }, (report) => {
+      const options = { trust: "explicit", root, modules } as const;
+      const plugin = bffiPlugin(options, (report) => {
         reports.push(report);
       });
       const bundle = (destination = outdir) =>
@@ -130,6 +131,7 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       for (const item of report.modules) {
         expect(await Bun.file(item.manifest).json()).toMatchObject({ alias: item.alias, id: item.id });
         expect(report.compilerOptions.paths[item.alias]).toEqual([item.declaration]);
+        expect(await Bun.file(item.declaration).exists()).toBe(true);
       }
       async function check(build: BffiBuildManifest, include: string[]) {
         await Bun.write(
@@ -157,6 +159,18 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       const again = await bundle(join(root, "unchanged"));
       if (!again.success) throw new Error(again.logs.map(String).join("\n"));
       expect(reports[1]).toEqual(report);
+      const previous = report.modules[0];
+      if (!previous) throw new Error("missing math snapshot");
+      const savedLibrary = await Bun.file(previous.asset).bytes();
+      const savedPointer = await Bun.file(previous.pointer).text();
+      const brokenBuild = join(root, "math/build.rs");
+      await Bun.write(brokenBuild, 'compile_error!("deliberately interrupted fixture build");');
+      const failed = await bundle(join(root, "failed"));
+      expect(failed.success).toBe(false);
+      expect(reports).toHaveLength(2);
+      expect(await Bun.file(previous.pointer).text()).toBe(savedPointer);
+      expect(await Bun.file(previous.asset).bytes()).toEqual(savedLibrary);
+      await rm(brokenBuild);
       const source = Bun.file(join(root, "math/src/lib.rs"));
       await Bun.write(source, (await source.text()).replace("wrapping_add(1)", "wrapping_add(4)"));
       const changed = await bundle(join(root, "changed"));
@@ -178,6 +192,18 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
         timeout: 15000,
       });
       expect(current.stdout.toString().trim()).toBe("45 43 true 42 42 42 1 true 1,2,3 42 42");
+      const successor = latest.modules[0];
+      if (!successor) throw new Error("missing math successor");
+      const parked = successor.asset + ".parked";
+      await rename(successor.asset, parked);
+      try {
+        await expect(
+          maintainBffiCache(options, previous.alias, { offline: true, remove: previous.id }),
+        ).rejects.toThrow();
+        expect(await Bun.file(previous.asset).bytes()).toEqual(savedLibrary);
+      } finally {
+        await rename(parked, successor.asset);
+      }
       const moved = join(root, "moved app");
       await rename(outdir, moved);
       for (const dir of ["math", "mixed"]) await rename(join(root, dir, "target"), join(root, dir, "hidden"));

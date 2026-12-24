@@ -75,6 +75,23 @@ test("native terminal failures release the iterator once", async () => {
   expect(drops).toBe(1);
 });
 
+test("return rejects a failed drop and can be retried", async () => {
+  let drops = 0;
+  const lib: FfiLib = {
+    bffi_stream_next: () => ErrorCode.Pending,
+    bffi_stream_drop: () => (++drops === 1 ? ErrorCode.Error : ErrorCode.Ok),
+  };
+  const stream = wrapStream<number>(lib, 1n, "number", json);
+  await expect(stream.return?.()).rejects.toThrow("bffi_stream_drop failed");
+  expect(drops).toBe(1);
+  expect(await stream.return?.(7)).toEqual({ value: 7, done: true });
+  expect(await stream.return?.()).toEqual({ value: undefined, done: true });
+  expect((await stream.next()).done).toBe(true);
+  stream[Symbol.dispose]();
+  disposeLib(lib);
+  expect(drops).toBe(2);
+});
+
 test("API dispose releases pending readers and clears ownership", async () => {
   let drops = 0;
   const lib: FfiLib = {

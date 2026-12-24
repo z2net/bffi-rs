@@ -57,6 +57,11 @@ callback, and independently owned class instances bypass the gate.
 Release instances separately. Legacy Symbol.dispose remains request-only.
 The mapping stays loaded.
 
+If releasing a v1 stream fails, `return()` rejects its promise. A
+subsequent `return()` can retry the release. After successful release,
+repeated `return()`, `next()` and disposal preserve the terminal state.
+Synchronous disposal still reports failure synchronously.
+
 ## Worker and UI boundaries
 
 Workers share a loaded cdylib's Rust statics and registries. Bind each

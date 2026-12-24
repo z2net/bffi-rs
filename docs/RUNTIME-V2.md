@@ -97,6 +97,10 @@ compatibility fixtures. Changes to bounded-1 limits require another profile.
 
 ## Negotiation
 
+The bounded-1 profiles are experimental and opt-in. ABI and schema v1 remain
+the default stability candidate. For current platform scheduling and
+evidence, see [CI and release delivery](CI-CD.md).
+
 The canonical bytes are compact ASCII JSON, sorted object keys, declarations,
 variants and capabilities, preserving field order. No docs or alternate
 spellings. The contractHash is lowercase SHA-256 hex prefixed with sha256:

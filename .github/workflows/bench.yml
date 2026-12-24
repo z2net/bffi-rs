@@ -5,12 +5,15 @@ name: bench
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 2"
 
 permissions:
   contents: read
 
 jobs:
   bench:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -45,3 +48,28 @@ jobs:
         run: |
           echo "cpu: $(grep 'model name' /proc/cpuinfo | head -1 | cut -d: -f2 | xargs)"
           echo "os: $(lsb_release -ds 2>/dev/null || cat /etc/os-release | head -1)"
+
+
+  owner-soak:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the fixed ABI v2 fixture
+        run: cargo build --locked --release --manifest-path packages/bffi/test/testdata/runtime-v2/Cargo.toml --target-dir target/runtime-v2
+      - name: Run the bounded owner churn soak
+        run: bun packages/bffi/test/testdata/owner-scale.ts churn soak > target/owner-soak.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-soak
+          path: target/owner-soak.json
+          if-no-files-found: ignore

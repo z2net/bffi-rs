@@ -30,12 +30,10 @@ jobs:
       rust: ${{ steps.paths.outputs.rust }}
       js: ${{ steps.paths.outputs.js }}
       native: ${{ steps.paths.outputs.native }}
-      native-v1: ${{ steps.paths.outputs.native-v1 }}
-      v2: ${{ steps.paths.outputs.v2 }}
       profile: ${{ steps.paths.outputs.profile }}
       supply: ${{ steps.paths.outputs.supply }}
       rust-os: ${{ steps.paths.outputs.rust-os }}
-      native-os: ${{ steps.paths.outputs.native-os }}
+      native-matrix: ${{ steps.paths.outputs.native-matrix }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -155,8 +153,7 @@ jobs:
     name: native E2E (${{ matrix.os }})
     strategy:
       fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.plan.outputs.native-os) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.native-matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -177,21 +174,29 @@ jobs:
       - run: bun install --frozen-lockfile
 
       - name: Build, check generated API and run isolated v1 suites
-        if: needs.plan.outputs.native-v1 == 'true'
+        if: matrix.v1
         env:
           BFFI_COMPAT_OUTPUT: ${{ runner.temp }}/bffi-consumer
-        run: bun run test:native --v1-only
+        run: |
+          bun scripts/artifact-manifest.ts reference
+          bun run check:generated
+          bun run build:async
+          bun scripts/test-native.ts --v1-only
 
       - name: Build and verify native v2 profiles
-        if: runner.os == 'Linux' && needs.plan.outputs.v2 == 'true'
+        if: matrix.v2
         run: bun scripts/test-native.ts --v2-only
 
+      - name: Verify sync, async, callback and pull stream delivery in two Workers
+        if: matrix.v2
+        run: bun packages/bffi/test/testdata/owner-scale.ts after 2 20
+
       - name: Best-effort Bun 1.4 compatibility (Linux x64)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.arch == 'X64'
         continue-on-error: true
         env:
-          V1: ${{ needs.plan.outputs.native-v1 }}
-          V2: ${{ needs.plan.outputs.v2 }}
+          V1: ${{ matrix.v1 }}
+          V2: ${{ matrix.v2 }}
           COMPAT_DIR: ${{ runner.temp }}/bffi-compat
           CONSUMER: ${{ runner.temp }}/bffi-consumer/main.js
           PR: ${{ github.event_name == 'pull_request' }}
@@ -226,7 +231,7 @@ jobs:
           exit "$failed"
 
       - name: Smoke-test generated and generic loaders
-        if: needs.plan.outputs.native-v1 == 'true'
+        if: matrix.v1
         run: bun run bench --smoke
 
   # supply-chain policy: license/ban/source checks are strict, the

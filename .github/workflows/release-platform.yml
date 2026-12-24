@@ -1,6 +1,10 @@
 name: release-platform
 on:
   workflow_call:
+    inputs:
+      staging:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,12 +22,11 @@ jobs:
           - { os: ubuntu-24.04-arm, triple: linux-arm64-gnu,  artifact: libbffi_native.so, pkg: bffi-native-linux-arm64-gnu }
           - { os: ubuntu-24.04-arm, triple: linux-arm64-musl, artifact: libbffi_native.so, pkg: bffi-native-linux-arm64-musl, target: aarch64-unknown-linux-musl, musl: "true" }
           - { os: macos-latest,     triple: darwin-aarch64,   artifact: libbffi_native.dylib, pkg: bffi-native-darwin-aarch64 }
-          # darwin-x64 is CROSS-COMPILED on the arm64 runner: the
-          # Xcode toolchain links x86_64-apple-darwin natively, and
-          # the macos-13 (x64) runner pool is too starved to rely on.
-          - { os: macos-latest,     triple: darwin-x64,       artifact: libbffi_native.dylib, pkg: bffi-native-darwin-x64, target: x86_64-apple-darwin }
+          # Publishing keeps the Xcode cross build on arm64.
+          # Staging uses the same package row on Intel for real execution.
+          - { os: macos-latest,     triple: darwin-x64,       artifact: libbffi_native.dylib, pkg: bffi-native-darwin-x64, target: x86_64-apple-darwin, staging-os: macos-15-intel }
     name: build-platform (${{ matrix.triple }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ inputs.staging && (matrix.staging-os || matrix.os) || matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -55,6 +58,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build the release cdylib
+        id: build
         shell: bash
         env:
           # musl targets default to crt-static, and rustc drops the
@@ -69,6 +73,7 @@ jobs:
           fi
 
       - name: Assemble the platform package (bffi pack)
+        id: pack
         shell: bash
         run: |
           if [ -n "${{ matrix.target }}" ]; then
@@ -90,7 +95,38 @@ jobs:
         run: |
           bun -e 'const p = await Bun.file("platform/" + process.env.PACKAGE + "/package.json").json(); const root = await Bun.file("package.json").json(); if (p.name !== "@z2net/" + process.env.PACKAGE || p.version !== root.version) throw Error("packed package name/version mismatch")'
 
+      - name: Stage tarballs and run the compatible installed consumer
+        if: inputs.staging
+        shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          BINARY: ${{ matrix.artifact }}
+          PACKAGE: ${{ matrix.pkg }}
+        run: bun --no-install .github/scripts/staged-platform.ts stage "$TRIPLE" "$BINARY" "platform/$PACKAGE" > target/rc-platform.json
+
+      - name: Record unexecuted RC stages after build or pack failure
+        if: always() && inputs.staging
+        shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          BUILD: ${{ steps.build.outcome }}
+          PACK: ${{ steps.pack.outcome }}
+        run: |
+          if [ ! -s target/rc-platform.json ]; then
+            mkdir -p target
+            printf '{"checkoutSha":"%s","triple":"%s","buildOutcome":"%s","packageAssemblyOutcome":"%s","runtime":"NOT RUN"}\n' "$GITHUB_SHA" "$TRIPLE" "$BUILD" "$PACK" > target/rc-platform.json
+          fi
+
+      - name: Upload RC platform evidence
+        if: always() && inputs.staging
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-${{ matrix.pkg }}
+          path: target/rc-platform.json
+          if-no-files-found: error
+
       - name: Upload platform payloads (all builds must succeed first)
+        if: ${{ !inputs.staging }}
         uses: actions/upload-artifact@v4
         with:
           name: npm-${{ matrix.pkg }}

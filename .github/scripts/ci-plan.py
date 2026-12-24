@@ -27,6 +27,8 @@ def classify(paths):
             or path in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "package.json",
                         "bun.lock", "tsconfig.json", "deny.toml", ".oxlintrc.json"}):
             return FULL.copy()
+        if path == "llm.txt":
+            continue
         if path.startswith("docs/") and p.suffix.lower() in {".md", ".png", ".svg", ".jpg", ".jpeg"}:
             continue
         if p.suffix.lower() == ".md" and ("/" not in path or path.startswith(("crates/", "packages/", "scripts/", "fuzz/"))):
@@ -37,13 +39,18 @@ def classify(paths):
             # One short host run in JS, independent of the native OS matrix.
             result["js"] = result["profile"] = True
             continue
-        # These tests share the same Linux emitter and cdylib profiles. In
+        # These tests share the native emitter and cdylib profiles. In
         # particular registry-v1 and CLI comparisons need several at once.
+        if path in {"packages/bffi-cli/bin/bffi.ts", "packages/bffi-cli/src/args.ts",
+                    "packages/bffi-cli/src/output.ts", "packages/bffi-cli/src/commands/inspect.ts"}:
+            result["js"] = result["native"] = result["v2"] = True
+            continue
         if path.startswith("packages/bffi/test/testdata/runtime-v2/") or path in {
             "scripts/test-native-v2.ts", "packages/bffi/src/diagnostics.ts",
             "packages/bffi/src/inspect/runtime-v2.ts", "packages/bffi/src/inspect/evidence.ts",
-            "packages/bffi-cli/src/commands/inspect.ts", "packages/bffi-cli/src/commands/inspect-v2.ts",
-            "packages/bffi-cli/bin/bffi.ts", "packages/bffi-cli/src/args.ts", "packages/bffi-cli/src/output.ts",
+            "packages/bffi-cli/src/commands/inspect-v2.ts",
+            "packages/bffi/test/testdata/owner-scale.ts", "packages/bffi/test/testdata/owner-worker.ts",
+            "packages/bffi/test/testdata/owner-churn.ts", "packages/bffi/test/testdata/session-worker.ts",
             "packages/bffi-cli/test/inspect-v2.test.ts",
             "packages/bffi-cli/test/testdata/classes-v2.json",
             "packages/bffi/test/runtime-v2.test.ts", "packages/bffi/test/typed-v2.test.ts",
@@ -144,15 +151,17 @@ def plan(event_name, event, force_full=False):
 def workflow_outputs(result, full_matrix):
     # The single gate expects native-e2e whenever either suite is selected.
     rust_os = ["ubuntu-latest"]
-    native_os = ["ubuntu-latest"]
-    if result["native"]:
-        native_os.append("windows-latest")
     if full_matrix:
         rust_os += ["windows-latest", "macos-latest"]
-        native_os = rust_os
-    jobs = {**result, "native-v1": result["native"], "native": result["native"] or result["v2"]}
+    native_matrix = []
+    for os in ("ubuntu-latest", "windows-latest", "macos-latest"):
+        v1 = result["native"] and (full_matrix or os != "macos-latest")
+        v2 = result["v2"]
+        if v1 or v2:
+            native_matrix.append({"os": os, "v1": v1, "v2": v2})
+    jobs = {**result, "native": bool(native_matrix)}
     return {**{k: str(v).lower() for k, v in jobs.items()},
-            "rust-os": json.dumps(rust_os), "native-os": json.dumps(native_os)}
+            "rust-os": json.dumps(rust_os), "native-matrix": json.dumps({"include": native_matrix})}
 
 
 if __name__ == "__main__":

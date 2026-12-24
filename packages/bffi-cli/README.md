@@ -1,5 +1,8 @@
 # @z2net/bffi-cli
 
+ABI and schema v1 are the default stability candidate in the 0.x series.
+For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+
 **Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the minimum runtime target. Run `bffi init`, `bffi build` and `bffi check` from the project directory. Regenerate bindings with the matching loader after an upgrade. Only build trusted Cargo projects.
 
 Bun-only CLI for [bffi-rs](https://github.com/z2net/bffi-rs):

@@ -3,11 +3,13 @@ import { strict as assert } from "node:assert";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { suffix } from "bun:ffi";
+import { artifactManifest, cleanCheckout, verifyArtifacts, type ArtifactBuild } from "./artifact-manifest.ts";
 
 const fixture = "packages/bffi/test/testdata/runtime-v2";
 export const v2FixtureManifest = fixture + "/Cargo.toml";
 const old = "target/runtime-v2-before-registry";
 const profiles = ["runtime-v2", "typed", "mixed", "push", "classes", "extended"];
+export const v2ArtifactRecord = "target/v2-artifacts.json";
 
 export async function checkV2Artifacts(target: string) {
   const windows = suffix === "dll";
@@ -84,9 +86,47 @@ const suites = [
   ["bffi-cli/test/inspect-v2", 5],
 ] as const;
 
+export async function v2ArtifactBuilds(emitMetadata = false): Promise<ArtifactBuild[]> {
+  const builds: ArtifactBuild[] = [];
+  const dirs = [...profiles.map((name) => "target/" + name), old];
+  for (const dir of dirs) {
+    const { emitter, library } = await checkV2Artifacts(dir);
+    const metadata = join(dir, "release", "ci-module.json");
+    if (emitMetadata) {
+      const output = await Bun.$`${emitter}`.quiet().text();
+      assert(output.trim(), "Native v2 emitter returned empty metadata: " + emitter);
+      await Bun.write(metadata, output);
+    }
+    const profile = dir.slice("target/".length);
+    const features = profile === "runtime-v2" || dir === old ? [] : [profile];
+    builds.push({
+      profile: "release",
+      features,
+      source: dir === old ? v2FixtureManifest + "#wave10-verified-source" : v2FixtureManifest,
+      flags: ["--locked", "--release", "--target-dir", dir, ...(features.length ? ["--features", profile] : [])],
+      lockfiles: [fixture + "/Cargo.lock", "Cargo.lock", "bun.lock"],
+      outputs: [
+        { kind: "emitter", path: emitter },
+        { kind: "metadata", path: metadata },
+        { kind: "library", path: library },
+      ],
+    });
+  }
+  return builds;
+}
+
 export async function testNativeV2(reuse: boolean) {
-  if (!reuse) await build();
-  for (const dir of [...profiles.map((name) => "target/" + name), old]) await checkV2Artifacts(dir);
+  assert(!process.env.CARGO_BUILD_TARGET, "Native v2 profiles require the host Cargo target");
+  if (!reuse) {
+    await rm(v2ArtifactRecord, { force: true });
+    await build();
+  }
+  const builds = await v2ArtifactBuilds(!reuse);
+  if (reuse) {
+    await verifyArtifacts(v2ArtifactRecord, builds, true);
+  } else if (process.env.GITHUB_ACTIONS === "true" || await cleanCheckout()) {
+    await Bun.write(v2ArtifactRecord, JSON.stringify(await artifactManifest(builds), null, 2));
+  }
   const env = {
     ...process.env,
     BFFI_V2_E2E: "1",

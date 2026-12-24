@@ -24,8 +24,7 @@ trusted projects.
 Locally, `bun run test:native` runs both ABI suites on Linux, Windows and
 macOS. Run only v2 with `bun scripts/test-native.ts --v2-only`. It builds the
 locked `packages/bffi/test/testdata/runtime-v2` manifest once per configuration.
-The current CI still runs v2 on Linux and selects v1 with
-`bun run test:native --v1-only`.
+CI schedules selected v2 profiles on Linux, Windows and macOS and selects v1 independently. The local v1 command is `bun run test:native --v1-only`.
 Fixed, typed, mixed, push, classes and extended each have a separate release directory
 under `target/`. The CLI comparison needs typed and classes together.
 Registry tests use fixed, classes and push, plus a no-companion build.
@@ -64,6 +63,23 @@ and access to the advisory database. No ignore list is maintained.
 [Bounded fuzzing](../fuzz/README.md) runs weekly or on manual dispatch
 in its own nightly workspace. It is outside the PR gate.
 
+### Candidate evidence
+
+The [RC staging workflow](../.github/workflows/release-staging.yml) checks
+the exact checkout and builds all eight platform packages without publication.
+Its receipts distinguish build, install, load and execute. The musl rows
+are built on GNU runners, so execution requires matching musl hosts. See
+[local acceptance](../scripts/distribution/README.md) for native v2, pinned
+downstream examples, relocation and the interactive Windows WebView2 check.
+A missing runner leaves the affected claim unverified.
+
+For W14-V (`aad3e4c58e27fdc87af08428b90cacbcb7814d19`), [CI 51406020099](https://github.com/z2net/bffi-rs/actions/runs/51406020099)
+passed Linux, Windows and macOS v1, Linux v2 and the Linux Bun 1.4.2 BE step.
+Windows and macOS v2 were skipped by that workflow. The entire 1.4.x
+range, Wry and full platform installation were unverified on that SHA.
+W14-V also passed the local Linux GNU v2, installation and 500-replacement
+Worker soak. W15 requires its own receipts.
+
 ### Change-aware pull requests
 
 The planner (`.github/scripts/ci-plan.py`) compares the PR head with
@@ -72,19 +88,19 @@ runs a path-filtered workflow that would leave a required check absent.
 
 | Changes | Validation |
 | --- | --- |
-| Documentation only | Planner, stable gate |
+| Documentation only, including root `llm.txt` and `llm.md` | Planner, stable gate |
 | JS mock tests, static-only inspector helpers, unrelated CLI commands | Bun lint, format check, typecheck, unit tests |
 | Profiler code or fixture | JS plus one bounded Linux JIT smoke in the JS job |
 | Plugin registry, aliases and plugin fixtures | JS plus single and multi-crate E2E in the native plan |
 | Feature check runner | JS and Rust |
-| V2 fixture, gated v2 suites, diagnostics and bounded Inspector | JS and Linux v2 within native E2E |
-| Shared native test runner | JS, v1 native matrix and Linux v2 |
+| V2 fixture, gated v2 suites, diagnostics and bounded Inspector | JS and Linux, Windows and macOS v2 within native E2E |
+| Shared native test runner | JS, v1 native matrix and Linux, Windows and macOS v2 |
 | Loader benchmark | JS and v1 native smoke |
 | Distribution runner | JS checks only, installation rehearsal stays manual |
 | Fuzz runner TypeScript | JS checks only, fuzzing stays scheduled or manual |
 | Rust tests only | Rust lint/tests and feature checks on Linux |
-| Rust core, macros and shared ABI | Rust, JS, v1 native on Linux and Windows, v2 on Linux |
-| JS loader, runtime, generator or root barrel | JS, v1 native on Linux and Windows, v2 on Linux |
+| Rust core, macros and shared ABI | Rust, JS, v1 native on Linux and Windows, v2 on Linux, Windows and macOS |
+| JS loader, runtime, generator or root barrel | JS, v1 native on Linux and Windows, v2 on Linux, Windows and macOS |
 | Reference wrapper, v1 fixture or CLI build path | JS and v1 native on Linux and Windows |
 | Dependency/config/workflow or unknown paths | Full checks, including dependency policy |
 | Code push to main/dev/main; release | Full Linux, Windows, macOS matrix |

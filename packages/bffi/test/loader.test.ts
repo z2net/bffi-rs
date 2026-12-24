@@ -508,6 +508,17 @@ describe("loader schema handshake fields", () => {
     ).toThrow(/exportsHash/);
   });
 
+  test("checks return types against the same schema as codegen before dispatch", () => {
+    const json = {
+      ...FIXTURE,
+      functions: [{ ...FIXTURE.functions[0], ret: { ts: "string", abi: "u32" } }],
+    } satisfies ModuleJson;
+    const diagnostic = "$.functions[0].ret.ts: incompatible TS type for ABI u32";
+    expect(() => assertSchema(json)).toThrow(diagnostic);
+    expect(() => buildDeclarations(json)).toThrow(diagnostic);
+    expect(() => createApiFromLib(json, {})).toThrow(diagnostic);
+  });
+
   test("buildDeclarations always declares the handshake symbols", () => {
     const declarations = buildDeclarations(FIXTURE);
     expect(declarations.bffi_runtime_abi_version).toEqual({ args: [], returns: "u32" });

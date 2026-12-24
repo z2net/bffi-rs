@@ -73,10 +73,26 @@ type EnumUnion<E extends { variants: readonly SchemaVariant[] }, M extends Modul
   ? E["variants"][number]["name"]
   : DiscriminatedVariant<E["variants"][number], M>;
 
+/** Resolves a declared record/enum array without treating unknown names as valid types. */
+type NamedArray<P extends string, M extends ModuleJson> = P extends `${infer N}[]`
+  ? [NamedRecord<M, N> | NamedEnum<M, N>] extends [never]
+    ? never
+    : TsOf<N, M>[]
+  : never;
+
+type NullableArray<P extends string, M extends ModuleJson, Fallback> =
+  [NamedArray<P, M>] extends [never] ? Fallback : NamedArray<P, M> | null;
+
+type TaskArray<P extends string, M extends ModuleJson, Fallback> = P extends `${infer N} | null`
+  ? [NamedArray<N, M>] extends [never]
+    ? Fallback
+    : Promise<NamedArray<N, M> | null>
+  : [NamedArray<P, M>] extends [never]
+    ? Fallback
+    : Promise<NamedArray<P, M>>;
+
 /**
- * The TypeScript type for one `ts` name in the schema. The Promise
- * cases are spelled out (a closed table, no template-literal infer):
- * the schema names them exactly. The B1 composites resolve against
+ * The TypeScript type for one `ts` name in the schema. The B1 composites resolve against
  * the module's own `records`/`enums` tables: a record maps to its
  * field shape, an enum to its name or tagged object union, and the
  * array forms wrap their element type. An unknown name falls back to
@@ -122,7 +138,7 @@ export type TsOf<S extends TsName, M extends ModuleJson = ModuleJson> = S extend
                                       ? P extends TsName
                                         ? [NamedRecord<M, P>] extends [never]
                                           ? [NamedEnum<M, P>] extends [never]
-                                            ? S
+                                            ? TaskArray<`${P} | null`, M, S>
                                             : NamedEnum<M, P> extends infer E
                                               ? E extends { variants: { name: string }[] }
                                                 ? Promise<EnumUnion<E, M> | null>
@@ -138,7 +154,7 @@ export type TsOf<S extends TsName, M extends ModuleJson = ModuleJson> = S extend
                                         ? P extends TsName
                                           ? [NamedRecord<M, P>] extends [never]
                                             ? [NamedEnum<M, P>] extends [never]
-                                              ? S
+                                              ? TaskArray<P, M, S>
                                               : NamedEnum<M, P> extends infer E
                                                 ? E extends { variants: { name: string }[] }
                                                   ? Promise<EnumUnion<E, M>>
@@ -188,7 +204,7 @@ export type TsOf<S extends TsName, M extends ModuleJson = ModuleJson> = S extend
                                                                             ? [NamedEnum<M, N>] extends [
                                                                                 never,
                                                                               ]
-                                                                              ? S
+                                                                              ? NullableArray<N, M, S>
                                                                               : NamedEnum<
                                                                                     M,
                                                                                     N

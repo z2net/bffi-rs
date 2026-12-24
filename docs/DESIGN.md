@@ -45,6 +45,13 @@ flowchart LR
 
 ## 4. Safety model
 
+The stability candidate is the default ABI and schema v1 surface. Keep
+metadata validation shared between loader, generator and Inspector. A
+previous v1 descriptor can omit ABI version, exports hash and the optional
+type tables. The loader still negotiates ABI compatibility with the library.
+See [type evidence](TYPE-SUPPORT.md) and the
+[calling convention](../crates/bffi/CALLING-CONVENTION.md).
+
 These are invariants, not implementation details:
 
 | Invariant | Rationale |

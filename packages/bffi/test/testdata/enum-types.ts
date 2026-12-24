@@ -7,6 +7,7 @@ export const schema = {
   module: "enums",
   functions: [],
   classes: [],
+  records: [{ name: "Sample", docs: [], fields: [{ name: "id", docs: [], ts: "bigint" }] }],
   enums: [
     {
       name: "Axis",
@@ -45,10 +46,19 @@ type Same<A, B> = [A, B] extends [B, A] ? true : false;
 type Assert<T extends true> = T;
 type Axis = "Horizontal" | "Vertical";
 type Point = { kind: "Point"; axis: Axis; value: bigint };
+type Sample = { id: bigint };
 
 export type EnumChecks = [
   Assert<Same<TsOf<"Axis", typeof schema>, Axis>>,
   Assert<Same<TsOf<"Empty", typeof schema>, "Unit">>,
   Assert<Same<TsOf<"Data", typeof schema>, { kind: "Ok"; _0: string }>>,
   Assert<Same<TsOf<"Mixed", typeof schema>, Point | { kind: "Missing" } | { kind: "Reset" }>>,
+];
+
+export type SequenceChecks = [
+  Assert<Same<TsOf<"Sample[] | null", typeof schema>, Sample[] | null>>,
+  Assert<Same<TsOf<"Promise<Sample[]>", typeof schema>, Promise<Sample[]>>>,
+  Assert<Same<TsOf<"Promise<Sample[] | null>", typeof schema>, Promise<Sample[] | null>>>,
+  Assert<Same<TsOf<"Promise<Axis[] | null>", typeof schema>, Promise<Axis[] | null>>>,
+  Assert<Same<TsOf<"Promise<Unknown[]>", typeof schema>, "Promise<Unknown[]>">>,
 ];

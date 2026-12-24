@@ -28,8 +28,15 @@ def git(*args):
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--tag", help="Require this exact annotated release tag on main")
-tag = parser.parse_args().tag
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--tag", help="Require this exact annotated release tag on main")
+mode.add_argument("--candidate-sha", help="Require this exact clean nonpublishing candidate")
+args = parser.parse_args()
+tag = args.tag
+if args.candidate_sha is not None:
+    require(re.fullmatch(r"[0-9a-f]{40}", args.candidate_sha), "Expected a full candidate commit SHA")
+    require(git("rev-parse", "HEAD") == args.candidate_sha, "Checked-out commit differs from the RC candidate")
+    require(not git("status", "--porcelain"), "RC staging requires a clean checkout")
 version = load_json("package.json")["version"]
 require(re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", version), f"Invalid stable release version: {version}")
 if tag is not None:

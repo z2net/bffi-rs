@@ -6,7 +6,7 @@ import {
   type OutName,
   type AbiName,
   type RetAbiName,
-} from "#bffi/loader/loader.ts";
+} from "#bffi/loader/schema-types.ts";
 import { SchemaValidationError, type SchemaIssue } from "./schema.ts";
 import { WireTypes } from "./wire-types.ts";
 

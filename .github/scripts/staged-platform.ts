@@ -34,8 +34,8 @@ async function pack(run: Run, work: string, dir: string, index: number): Promise
   return { manifest, data: await Bun.file(join(target, file)).bytes() };
 }
 
-function serve(packages: Package[]) {
-  const byName = new Map(packages.map((pkg) => [pkg.manifest.name, pkg]));
+function serve(packed: Package[]) {
+  const byName = new Map(packed.map((pkg) => [pkg.manifest.name, pkg]));
   const requested = new Set<string>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -157,7 +157,7 @@ try {
         dependencies: Object.fromEntries(Object.values(packages).map((name) => [name, version])),
       }));
       await run(work, bun, "install", "--ignore-scripts", "--registry", registry);
-      if (local) assert.deepEqual([...local.requested].sort(), [...names].sort());
+      if (local) assert.deepEqual([...local.requested].toSorted(), names.toSorted());
       for (const name of names) {
         const manifest = await Bun.file(join(work, "node_modules", name, "package.json")).json();
         assert.equal(manifest.name, name);
@@ -202,9 +202,9 @@ console.log("ok");
   }
 } catch (error) {
   checks[step] = { status: "FAIL", detail: String(error) };
-  console.error(error);
+  process.stderr.write(String(error) + "\n");
   process.exitCode = 1;
 } finally {
-  console.log(JSON.stringify(report, null, 2));
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
   await rm(work, { recursive: true, force: true });
 }

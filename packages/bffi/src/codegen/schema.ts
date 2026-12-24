@@ -13,14 +13,10 @@ import {
   type AbiName,
   type OutName,
   type RetAbiName,
-} from "#bffi/loader/loader.ts";
-import { WireTypes } from "./wire-types.ts";
+} from "#bffi/loader/schema-types.ts";
+import { WireTypes, type SchemaIssue } from "./wire-types.ts";
 
-/** One validation failure: the JSON path plus the reason. */
-export interface SchemaIssue {
-  path: string;
-  message: string;
-}
+export type { SchemaIssue } from "./wire-types.ts";
 
 /** Raised by `validateModule`: `issues` is never empty. */
 export class SchemaValidationError extends Error {

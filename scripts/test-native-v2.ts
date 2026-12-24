@@ -25,18 +25,51 @@ export async function checkV2Artifacts(target: string) {
   return artifacts;
 }
 
-export async function checkNativeJUnit(report: string, suite: string, minimum: number) {
-  const summary = (await Bun.file(report).text()).match(/<testsuites\b[^>]*>/)?.[0] ?? "";
+export type FilteredNativeTests = { selected: readonly string[]; excluded: readonly string[] };
+
+export function validateNativeJUnit(
+  xml: string,
+  suite: string,
+  minimum: number,
+  filter?: FilteredNativeTests,
+) {
+  const summary = xml.match(/<testsuites\b[^>]*>/)?.[0] ?? "";
   const count = Number(summary.match(/\btests="(\d+)"/)?.[1]);
+  const skipped = Number(summary.match(/\bskipped="(\d+)"/)?.[1]);
   const errors = summary.match(/\berrors="([^"]+)"/)?.[1];
   assert(
-    count >= minimum &&
-      summary.includes('skipped="0"') &&
+    count - skipped >= minimum &&
+      skipped === (filter?.excluded.length ?? 0) &&
       summary.includes('failures="0"') &&
       (errors === undefined || errors === "0"),
-    `Expected at least ${minimum} tests and no skips or errors in ${suite}: ${summary}`,
+    `Expected at least ${minimum} executed tests and only planned filters in ${suite}: ${summary}`,
   );
-  return count;
+  if (filter) {
+    const selected: string[] = [];
+    const excluded: string[] = [];
+    for (const match of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
+      const name = match[1]?.match(/(?:^|\s)name="([^"]*)"/)?.[1] ?? "";
+      const body = match[2] ?? "";
+      assert(!/<(?:failure|error)\b/.test(body), `Failed test ${name} in ${suite}`);
+      if (/<skipped\b/.test(body)) excluded.push(name);
+      else selected.push(name);
+    }
+    assert.deepEqual(selected.toSorted(), filter.selected.toSorted(), `Wrong executed tests in ${suite}`);
+    assert.equal(count, filter.selected.length + filter.excluded.length, `Wrong test count in ${suite}`);
+    // Bun can account for filtered cases in the summary without writing a row.
+    assert.equal(new Set(excluded).size, excluded.length, `Duplicate skipped tests in ${suite}`);
+    assert(excluded.every((name) => filter.excluded.includes(name)), `Unexpected skipped tests in ${suite}`);
+  }
+  return count - skipped;
+}
+
+export async function checkNativeJUnit(
+  report: string,
+  suite: string,
+  minimum: number,
+  filter?: FilteredNativeTests,
+) {
+  return validateNativeJUnit(await Bun.file(report).text(), suite, minimum, filter);
 }
 
 // Wave10 ff16c3cd757988f1ce149a1382e4464aa76de994, built against the current

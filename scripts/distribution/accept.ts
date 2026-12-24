@@ -392,8 +392,8 @@ async function check() {
   for (const dir of ["bffi", "bffi-cli", "native"]) await pack(join(root, "packages", dir));
   await pack(join(out, "bffi-native-" + report.target));
   assert.deepEqual(
-    [...packs.keys()].sort(),
-    ["@z2net/bffi", "@z2net/bffi-cli", base, base + "-" + report.target].sort(),
+    [...packs.keys()].toSorted(),
+    ["@z2net/bffi", "@z2net/bffi-cli", base, base + "-" + report.target].toSorted(),
   );
   pass();
   step = "partial";

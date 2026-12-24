@@ -19,7 +19,7 @@ import {
   type CanonModule,
 } from "#bffi/codegen/canonical.ts";
 import { isCompositeTs, tablesOf } from "#bffi/loader/composite.ts";
-import type { ModuleJson } from "#bffi/loader/loader.ts";
+import type { ModuleJson } from "#bffi/loader/schema-types.ts";
 
 /** The default module specifier the generated file imports the
  * runtime from: the package ITSELF (generation happens inside

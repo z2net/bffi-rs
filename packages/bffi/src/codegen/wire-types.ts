@@ -1,5 +1,10 @@
-import { TS_NAMES, type AbiName, type RetAbiName } from "#bffi/loader/loader.ts";
-import type { SchemaIssue } from "./schema.ts";
+import { TS_NAMES, type AbiName, type RetAbiName } from "#bffi/loader/schema-types.ts";
+
+/** One validation failure: the JSON path plus the reason. */
+export interface SchemaIssue {
+  path: string;
+  message: string;
+}
 
 type Edge = { target: string; path: string };
 type Transport = AbiName | RetAbiName;

@@ -80,8 +80,9 @@ type NamedArray<P extends string, M extends ModuleJson> = P extends `${infer N}[
     : TsOf<N, M>[]
   : never;
 
-type NullableArray<P extends string, M extends ModuleJson, Fallback> =
-  [NamedArray<P, M>] extends [never] ? Fallback : NamedArray<P, M> | null;
+type NullableArray<P extends string, M extends ModuleJson, Fallback> = [NamedArray<P, M>] extends [never]
+  ? Fallback
+  : NamedArray<P, M> | null;
 
 type TaskArray<P extends string, M extends ModuleJson, Fallback> = P extends `${infer N} | null`
   ? [NamedArray<N, M>] extends [never]

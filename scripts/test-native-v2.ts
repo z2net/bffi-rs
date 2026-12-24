@@ -58,7 +58,10 @@ export function validateNativeJUnit(
     assert.equal(count, filter.selected.length + filter.excluded.length, `Wrong test count in ${suite}`);
     // Bun can account for filtered cases in the summary without writing a row.
     assert.equal(new Set(excluded).size, excluded.length, `Duplicate skipped tests in ${suite}`);
-    assert(excluded.every((name) => filter.excluded.includes(name)), `Unexpected skipped tests in ${suite}`);
+    assert(
+      excluded.every((name) => filter.excluded.includes(name)),
+      `Unexpected skipped tests in ${suite}`,
+    );
   }
   return count - skipped;
 }
@@ -136,7 +139,13 @@ export async function v2ArtifactBuilds(emitMetadata = false): Promise<ArtifactBu
       profile: "release",
       features,
       source: dir === old ? v2FixtureManifest + "#wave10-verified-source" : v2FixtureManifest,
-      flags: ["--locked", "--release", "--target-dir", dir, ...(features.length ? ["--features", profile] : [])],
+      flags: [
+        "--locked",
+        "--release",
+        "--target-dir",
+        dir,
+        ...(features.length ? ["--features", profile] : []),
+      ],
       lockfiles: [fixture + "/Cargo.lock", "Cargo.lock", "bun.lock"],
       outputs: [
         { kind: "emitter", path: emitter },
@@ -157,7 +166,7 @@ export async function testNativeV2(reuse: boolean) {
   const builds = await v2ArtifactBuilds(!reuse);
   if (reuse) {
     await verifyArtifacts(v2ArtifactRecord, builds, true);
-  } else if (process.env.GITHUB_ACTIONS === "true" || await cleanCheckout()) {
+  } else if (process.env.GITHUB_ACTIONS === "true" || (await cleanCheckout())) {
     await Bun.write(v2ArtifactRecord, JSON.stringify(await artifactManifest(builds), null, 2));
   }
   const env = {

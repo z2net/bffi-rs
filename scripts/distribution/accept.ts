@@ -584,7 +584,10 @@ try {
         "candidate commit or tree changed during acceptance",
       );
       assert.equal(sha(await bytes(join(root, "Cargo.lock"))), report.cargoLocks.candidate);
-      assert.equal(sha(await bytes(join(root, dirname(v2FixtureManifest), "Cargo.lock"))), report.cargoLocks.v2);
+      assert.equal(
+        sha(await bytes(join(root, dirname(v2FixtureManifest), "Cargo.lock"))),
+        report.cargoLocks.v2,
+      );
       pass(report.tree);
     } catch (e) {
       fail(e);

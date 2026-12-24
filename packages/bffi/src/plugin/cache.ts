@@ -74,7 +74,7 @@ function validatedFiles(item: Resolved, dir: string, id: string, declaration?: s
     throw new Error("invalid snapshot asset base");
   // A successor can use another supported packaging mode. Derive all
   // paths from the trusted configuration and validate its complete inventory.
-  const expected = declaration ? { ...item, assetBase } : item;
+  const expected: Resolved = declaration ? { ...item, assetBase } : item;
   if (declaration && declaration !== (dts ? "surface" : "index.ts"))
     throw new Error("successor declaration does not match its inventory");
   const asset = id.slice(0, 24) + "-" + basename(item.artifact);

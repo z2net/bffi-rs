@@ -59,7 +59,9 @@ async function identity(producerBun: string) {
   }
   const buildVariable =
     /^(?:RUSTFLAGS|RUSTC(?:_WORKSPACE_WRAPPER|_WRAPPER)?|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_.+|CARGO_TARGET_.+)$/;
-  const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => buildVariable.test(key)));
+  const environment = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => buildVariable.test(key)),
+  );
   return {
     checkoutSha,
     tree,

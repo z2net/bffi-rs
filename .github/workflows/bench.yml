@@ -88,11 +88,11 @@ jobs:
       github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'dev/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 140
-    env:
-      W16_EVIDENCE: ${{ runner.temp }}/w16-evidence
     steps:
       - name: Initialize evidence
         run: |
+          W16_EVIDENCE="$RUNNER_TEMP/w16-evidence"
+          printf 'W16_EVIDENCE=%s\n' "$W16_EVIDENCE" >> "$GITHUB_ENV"
           mkdir -p "$W16_EVIDENCE"
           printf 'Gate\tStatus\tDetail\nsetup\tNOT RUN\tSetup or runner did not complete\n' > "$W16_EVIDENCE/gates.tsv"
 
@@ -123,5 +123,5 @@ jobs:
         if: always()
         with:
           name: w16-paired-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.W16_EVIDENCE }}
+          path: ${{ runner.temp }}/w16-evidence
           if-no-files-found: error

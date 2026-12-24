@@ -63,7 +63,7 @@ Both variants are generated under `#[cfg(debug_assertions)]` /
 | ------------------------------ | --------------------------------------------------- | ----- |
 | `()`                           | `-> ErrorCode`                                      | no out-parameter |
 | primitive / `i64` / `u64`      | `-> ErrorCode` + trailing out-param `__ret: *mut T` | null `__ret` -> `ErrorCode::NullPointer` (no UB) |
-| `String`, `Vec<u8>`, `CopiedBuf`, `Option` of these | `-> u64` handle into the buffer table | JS reads via `bffi_buffer` / `bffi_buffer_length`, releases via `bffi_types_free`; `0` on success = `Option::None`. A nonzero handle can hold zero bytes. Table failures return a nonzero status |
+| `String`, `Vec<u8>`, `CopiedBuf`, `Option` of these | `-> u64` handle into the buffer table | JS reads and releases via the default or opt-in transport in §5. Zero on success represents `Option::None`. A nonzero handle can hold zero bytes. Table failures return a nonzero status |
 | record / enum / `Vec<T>` / `Vec<Vec<u8>>`, `Option` of a record or sequence | `-> u64` handle into the buffer table (wire-encoded payload) | the payload is one complete `[tag][payload]` wire record; `0` = `None` (the same empty-buffer convention) |
 | `Result<T, E>`                 | like `T`; on `Err` returns the converted error's `status_u32()` (a derived user code 0x1000-0xFFFF replaces 13) | `E: Into<BffiError>`; the rich error (variant/payload) drains through the last-error channel (§11) |
 
@@ -97,6 +97,26 @@ pre-encoded composite record, byte-identical to the sync channel).
 | `bffi_buffer`            | `(h: u64) -> *const u8` | pointer to the bytes, valid until `bffi_types_free` |
 | `bffi_buffer_length`     | `(h: u64) -> u64`       | byte length |
 | `bffi_types_free`        | `(h: u64) -> u32`       | `ErrorCode` value: `0` = Ok, `4` = InvalidHandle |
+
+The optional export `bffi_buffer_copy_release_v1(h: u64, destination:
+*mut u8, capacity: u64) -> u32` is emitted by both runtime macro forms.
+Request it before opening the library using `{ bufferCopyRelease: true }`.
+The reader first queries length, validates it against the caller's limit
+and prepares a JS-owned destination. JS releases the handle if preparation
+fails. Once the copy call begins, native code owns any valid transient
+buffer handle and releases it on all return paths. The caller must provide
+a live writable range of at least `capacity` bytes, with exclusive access
+and no overlap with the source during the synchronous call. A zero-length
+payload permits null and still consumes the handle.
+
+Invalid or foreign handles return `InvalidHandle` (4) without consuming
+another entry. For a valid handle, insufficient capacity returns
+`BufferTooSmall` (10) and a null destination for nonempty bytes that fit
+returns `NullPointer` (9). These failures write no payload. JS drains the
+ordinary status error channel and does not retry or release after the call
+begins, including when the FFI outcome is unknown. The export is outside
+the manifest's user functions. Existing binaries use the default pointer
+transport and report a missing symbol when explicitly opted in.
 
 Pointer lifetime: read synchronously, then free. The
 `bffi_error_message_ptr` / `bffi_error_cause_ptr` / `bffi_buffer`
@@ -170,8 +190,7 @@ Failure mapping: malformed signature/argument bytes ->
 registered body -> `InvalidArgument` (11, the `SignatureMismatch`
 message); dead handles -> `InvalidHandle` (4); wrong-thread invoke ->
 `WrongThread` (12). The result buffer follows the §5 lifetime
-contract: read it through `bffi_buffer` / `bffi_buffer_length`, then
-release with `bffi_types_free`.
+contract. The shared reader uses the transport selected for its library.
 
 ### 9.1 `invoke_wait` - marshal-and-wait from any native thread (Rust API, not an ABI export)
 

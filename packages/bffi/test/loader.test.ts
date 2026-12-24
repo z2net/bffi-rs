@@ -386,22 +386,146 @@ describe("createApiFromLib", () => {
     expect(api.add(2, 3)).toBe(5);
   });
 
-  test("numeric calls check arity before dispatch and isolate nested out slots", () => {
+  test("numeric calls check arity, reuse the main slot, and isolate nested slots", () => {
     const symbols = mockLib();
-    let calls = 0;
+    const slots: Uint32Array[] = [];
     symbols.bffi_add = (a, b, out) => {
-      calls++;
+      slots.push(out);
       out[0] = a + b;
-      if (a === 1) expect(nested.add(4, 5)).toBe(9);
+      if (a === 1) {
+        expect(nested.add(4, 5)).toBe(9);
+        expect(nested.add(8, 9)).toBe(17);
+      }
+      if (a === 4) expect(nested.add(6, 7)).toBe(13);
       return 0;
     };
     using nested = createApiFromLib(FIXTURE, asLib(symbols));
     const add = nested.add as (...args: number[]) => number;
     expect(() => add(1)).toThrow("add: expected 2 argument(s), got 1");
     expect(() => add(1, 2, 3)).toThrow("add: expected 2 argument(s), got 3");
-    expect(calls).toBe(0);
+    expect(slots).toHaveLength(0);
     expect(add(1, 2)).toBe(3);
-    expect(calls).toBe(2);
+    expect(slots).toHaveLength(4);
+    expect(new Set(slots).size).toBe(4);
+    expect(add(2, 3)).toBe(5);
+    expect(add(3, 4)).toBe(7);
+    expect(slots[4]).toBe(slots[0]);
+    expect(slots[5]).toBe(slots[0]);
+  });
+
+  test("APIs over the same symbol table each have their own main slot", () => {
+    const symbols = mockLib();
+    const slots: Uint32Array[] = [];
+    symbols.bffi_add = (a, b, out) => {
+      slots.push(out);
+      out[0] = a + b;
+      if (a === 1) expect(second.add(3, 4)).toBe(7);
+      return 0;
+    };
+    const library = asLib(symbols);
+    using first = createApiFromLib(FIXTURE, library);
+    using second = createApiFromLib(FIXTURE, library);
+    expect(first.add(1, 2)).toBe(3);
+    expect(second.add(4, 5)).toBe(9);
+    expect(first.add(5, 6)).toBe(11);
+    expect(slots[0]).not.toBe(slots[1]);
+    expect(slots[2]).toBe(slots[1]);
+    expect(slots[3]).toBe(slots[0]);
+  });
+
+  test("reads typed bool and bigint results and passes no out slot for void", () => {
+    const fixture = {
+      ...FIXTURE,
+      functions: [
+        ...FIXTURE.functions,
+        {
+          name: "flag",
+          export: "bffi_flag",
+          docs: [],
+          params: [{ name: "input", ts: "boolean", abi: "bool" }],
+          ret: { ts: "boolean", abi: "bool" },
+          out: "bool",
+        },
+        {
+          name: "minimum",
+          export: "bffi_minimum",
+          docs: [],
+          params: [],
+          ret: { ts: "bigint", abi: "i64" },
+          out: "i64",
+        },
+      ],
+    } as const satisfies ModuleJson;
+    const flags: Uint8Array[] = [];
+    const minimums: BigInt64Array[] = [];
+    using typed = createApiFromLib(
+      fixture,
+      asLib({
+        ...mockLib(),
+        bffi_flag: (input: number, out: Uint8Array) => {
+          expect(out).toBeInstanceOf(Uint8Array);
+          flags.push(out);
+          out[0] = input;
+          return 0;
+        },
+        bffi_minimum: (out: BigInt64Array) => {
+          expect(out).toBeInstanceOf(BigInt64Array);
+          minimums.push(out);
+          out[0] = -9223372036854775808n;
+          return 0;
+        },
+        bffi_touch: (...args: unknown[]) => {
+          expect(args).toEqual([1]);
+          return 0;
+        },
+      }),
+    );
+    expect(typed.flag(true)).toBe(true);
+    expect(typed.flag(false)).toBe(false);
+    expect(flags[1]).toBe(flags[0]);
+    expect(typed.minimum()).toBe(-9223372036854775808n);
+    expect(typed.minimum()).toBe(-9223372036854775808n);
+    expect(minimums[1]).toBe(minimums[0]);
+    expect(typed.touch(true)).toBeUndefined();
+    expect(typed.touch(true)).toBeUndefined();
+  });
+
+  test("drains a typed error and reuses the main slot after failure", () => {
+    const slots: Uint32Array[] = [];
+    let errorHandle = 0n;
+    const releases: bigint[] = [];
+    using recovering = createApiFromLib(
+      FIXTURE,
+      asLib({
+        ...mockLib(),
+        bffi_add: (a: number, b: number, out: Uint32Array) => {
+          slots.push(out);
+          if (a === 0) {
+            out[0] = 99;
+            errorHandle = 7n;
+            return 11;
+          }
+          out[0] = a + b;
+          return 0;
+        },
+        bffi_error_take_last: () => {
+          const handle = errorHandle;
+          errorHandle = 0n;
+          return handle;
+        },
+        bffi_error_name: () => 2,
+        bffi_error_free: (handle: bigint) => {
+          releases.push(handle);
+          return 0;
+        },
+      }),
+    );
+    expect(recovering.add(1, 2)).toBe(3);
+    expect(() => recovering.add(0, 2)).toThrow(TypeError);
+    expect(releases).toEqual([7n]);
+    expect(recovering.add(2, 3)).toBe(5);
+    expect(slots[1]).toBe(slots[0]);
+    expect(slots[2]).toBe(slots[0]);
   });
 
   test("decodes buffer returns into strings", () => {
@@ -468,8 +592,58 @@ describe("createApiFromLib", () => {
 
   test("decodes payload enum returns into { kind, ... } objects", () => {
     expect(api.shapeOf(0)).toEqual({ kind: "Nothing" });
-    expect(api.shapeOf(1)).toEqual({ kind: "Circle", _0: 2.5 });
+    const circle = api.shapeOf(1);
     expect(api.shapeOf(2)).toEqual({ kind: "Rect", w: 2, h: 3 });
+    expect(circle).toEqual({ kind: "Circle", _0: 2.5 });
+  });
+
+  test("constructors, methods and getters each reuse their own typed slot across instances", () => {
+    const constructors: BigUint64Array[] = [];
+    const methods: Uint32Array[] = [];
+    const getters: Uint32Array[] = [];
+    const values = new Map<bigint, number>();
+    using counters = createApiFromLib(
+      FIXTURE,
+      asLib({
+        ...mockLib(),
+        bffi_counter_new: (start: number, out: BigUint64Array) => {
+          expect(out).toBeInstanceOf(BigUint64Array);
+          constructors.push(out);
+          const handle = BigInt(start);
+          values.set(handle, start);
+          out[0] = handle;
+          return 0;
+        },
+        bffi_counter_increment: (handle: bigint, out: Uint32Array) => {
+          expect(out).toBeInstanceOf(Uint32Array);
+          methods.push(out);
+          const value = (values.get(handle) ?? 0) + 1;
+          values.set(handle, value);
+          out[0] = value;
+          return 0;
+        },
+        bffi_counter_value_get: (handle: bigint, out: Uint32Array) => {
+          expect(out).toBeInstanceOf(Uint32Array);
+          getters.push(out);
+          out[0] = values.get(handle) ?? 0;
+          return 0;
+        },
+        bffi_counter_release: (handle: bigint) => {
+          values.delete(handle);
+          return 0;
+        },
+      }),
+    );
+    using first = new counters.counter(10);
+    using second = new counters.counter(20);
+    expect(first.increment()).toBe(11);
+    expect(second.increment()).toBe(21);
+    expect(first.value).toBe(11);
+    expect(second.value).toBe(21);
+    expect(constructors[1]).toBe(constructors[0]);
+    expect(methods[1]).toBe(methods[0]);
+    expect(getters[1]).toBe(getters[0]);
+    expect(methods[0]).not.toBe(getters[0]);
   });
 
   test("classes wrap the instance handle and release explicitly", () => {

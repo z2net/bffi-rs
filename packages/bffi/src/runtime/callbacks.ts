@@ -23,7 +23,6 @@ import { ErrorCode, type FfiLib, makeTakeError, sym } from "#bffi/runtime/error.
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
 import {
   decodeCallbackResult,
-  encodeCallbackArgs,
   wireBounds,
   TAG_BOOL,
   TAG_F64,
@@ -33,6 +32,7 @@ import {
   TAG_U64,
   type WireValue,
 } from "#bffi/runtime/wire.ts";
+import { withCallbackScratch } from "#bffi/runtime/wire-pool.ts";
 import { registerDisposer } from "#bffi/runtime/dispose.ts";
 
 /**
@@ -210,13 +210,14 @@ export function bindJsCallback(
 export function invokeCallback(lib: FfiLib, handle: bigint, ...args: readonly WireValue[]): WireValue {
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib, wireBounds.bytes);
-  const encoded = encodeCallbackArgs(args);
   const out = new BigUint64Array(1);
-  const status = sym(lib, "bffi_callback_invoke")(
-    handle,
-    encoded.length > 0 ? ptr(encoded) : null,
-    encoded.length,
-    out,
+  const status = withCallbackScratch(lib, args, (encoded) =>
+    sym(lib, "bffi_callback_invoke")(
+      handle,
+      encoded.length > 0 ? ptr(encoded) : null,
+      encoded.length,
+      out,
+    ),
   );
   if (status !== ErrorCode.Ok) {
     throw takeError() ?? new Error(`bffi_callback_invoke failed: ${String(status)}`);

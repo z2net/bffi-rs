@@ -63,6 +63,75 @@ fn buffer_exports_reject_null_and_foreign_handles() {
 const FOREIGN_TAG: bffi::bffi_core::TypeTag = bffi::bffi_core::TypeTag(0x8000);
 
 #[test]
+fn copy_release_copies_only_the_payload_and_consumes_empty_and_nonempty_handles() {
+    let payload = [0xc3, 0xa9, 0, 255];
+    let mut destination = [42; 6];
+    let handle = store(&payload);
+    assert_eq!(bffi_buffer_length(handle), payload.len() as u64);
+    // SAFETY: destination is a live, separate allocation of the supplied capacity.
+    let status = unsafe {
+        bffi_buffer_copy_release_v1(handle, destination.as_mut_ptr(), destination.len() as u64)
+    };
+    assert_eq!(status, ErrorCode::Ok.as_u32());
+    assert_eq!(&destination[..payload.len()], &payload);
+    assert_eq!(&destination[payload.len()..], &[42, 42]);
+    assert_eq!(bffi_types_free(handle), ErrorCode::InvalidHandle.as_u32());
+
+    let empty = store(b"");
+    assert_ne!(empty, 0);
+    assert_eq!(bffi_buffer_length(empty), 0);
+    // SAFETY: an empty payload requires no destination memory.
+    let status = unsafe { bffi_buffer_copy_release_v1(empty, std::ptr::null_mut(), 0) };
+    assert_eq!(status, ErrorCode::Ok.as_u32());
+    assert_eq!(bffi_types_free(empty), ErrorCode::InvalidHandle.as_u32());
+}
+
+#[test]
+fn copy_release_consumes_live_handles_on_destination_errors_without_writing() {
+    let mut destination = [42; 2];
+    let handle = store(b"bytes");
+    // SAFETY: destination is live and nonoverlapping for the supplied capacity.
+    let status = unsafe {
+        bffi_buffer_copy_release_v1(handle, destination.as_mut_ptr(), destination.len() as u64)
+    };
+    assert_eq!(status, ErrorCode::BufferTooSmall.as_u32());
+    assert_eq!(destination, [42; 2]);
+    assert_eq!(bffi_types_free(handle), ErrorCode::InvalidHandle.as_u32());
+    let error = bffi_error_take_last();
+    assert_eq!(bffi_error_name(error), 3);
+    assert_eq!(bffi_error_free(error), ErrorCode::Ok.as_u32());
+
+    let handle = store(b"x");
+    // SAFETY: the documented null destination check rejects this call before copying.
+    let status = unsafe { bffi_buffer_copy_release_v1(handle, std::ptr::null_mut(), 1) };
+    assert_eq!(status, ErrorCode::NullPointer.as_u32());
+    assert_eq!(bffi_types_free(handle), ErrorCode::InvalidHandle.as_u32());
+    let error = bffi_error_take_last();
+    assert_eq!(bffi_error_name(error), 2);
+    assert_eq!(bffi_error_free(error), ErrorCode::Ok.as_u32());
+}
+
+#[test]
+fn copy_release_leaves_a_buffer_in_another_declared_table_alone() {
+    use bffi::bffi_core::Registry;
+    use std::sync::Arc;
+
+    let registry = Registry::global();
+    registry.declare::<CopiedBuf>(FOREIGN_TAG).unwrap();
+    let foreign = registry
+        .insert(FOREIGN_TAG, Arc::new(CopiedBuf::from_slice(b"x")))
+        .unwrap();
+    let mut destination = [42; 1];
+    // SAFETY: destination is live and nonoverlapping for the supplied capacity.
+    let status =
+        unsafe { bffi_buffer_copy_release_v1(foreign.as_u64(), destination.as_mut_ptr(), 1) };
+    assert_eq!(status, ErrorCode::InvalidHandle.as_u32());
+    assert_eq!(destination, [42]);
+    let bytes = registry.remove_typed::<CopiedBuf>(foreign).unwrap();
+    assert_eq!(bytes.as_slice(), b"x");
+}
+
+#[test]
 fn error_exports_expose_name_message_and_free() {
     assert_eq!(
         bffi_error_take_last(),

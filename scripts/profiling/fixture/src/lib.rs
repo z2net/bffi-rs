@@ -62,6 +62,21 @@ pub fn reflect(packet: Packet) -> Packet {
     packet
 }
 
+// A real JS -> Rust callback for the comparative profile.
+#[cfg(feature = "comparison")]
+#[bffi::bffi]
+pub fn register_bytes_callback() -> Result<u64, bffi::BffiError> {
+    let signature = bffi::CallbackSig::new(bffi::ValueType::I32, &[bffi::ValueType::Bytes]);
+    let handle = bffi::register(
+        signature,
+        std::sync::Arc::new(|args| match args {
+            [bffi::Value::Bytes(bytes)] => bffi::Value::I32(bytes.as_slice().len() as i32),
+            _ => unreachable!("the callback registry checks the signature"),
+        }),
+    )?;
+    Ok(handle.as_u64())
+}
+
 // Only the inner Rust loop is timed. The outer call reports elapsed ns.
 #[cfg(feature = "comparison")]
 #[bffi::bffi]
@@ -87,6 +102,8 @@ pub const MODULE: bffi::ModuleDef = bffi::ModuleDef {
         bffi_meta_reflect::FUNCTION,
         #[cfg(feature = "comparison")]
         bffi_meta_native_sum_ns::FUNCTION,
+        #[cfg(feature = "comparison")]
+        bffi_meta_register_bytes_callback::FUNCTION,
         bffi_meta_echo::FUNCTION,
         bffi_meta_drain::FUNCTION,
         bffi_meta_answer::FUNCTION,

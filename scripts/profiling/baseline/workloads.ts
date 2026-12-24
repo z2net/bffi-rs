@@ -6,6 +6,8 @@ import {
   encodeNativeArgs,
   encodeValue,
   jsToWire,
+  invokeCallback,
+  revokeCallback,
   pumpUntil,
   tablesOf,
   wireToJs,
@@ -18,6 +20,7 @@ import type { Fixture } from "../scenarios.ts";
 export interface Api extends Fixture {
   reflect(packet: { id: number; payload: Uint8Array }): { id: number; payload: Uint8Array };
   native_sum_ns(): bigint;
+  register_bytes_callback(): bigint;
 }
 
 export const warmup = 2,
@@ -28,9 +31,24 @@ export interface Row {
   samples: Sample[];
   pumpCalls?: number[];
   verificationMs: number[];
-  statistics: ReturnType<typeof summarize>;
+  statistics: ReturnType<typeof batchStatistics>;
   memory: ReturnType<typeof changes>;
 }
+
+export function batchStatistics(samples: Sample[]) {
+  return {
+    ...summarize(samples),
+    sampleUnit: "batch" as const,
+    sampleCount: samples.length,
+    percentileMethod: "nearest-rank" as const,
+  };
+}
+
+const payloadCases = [
+  [64, 1024],
+  [4096, 256],
+  [1048576, 4],
+] as const;
 
 function check(ok: boolean, name: string) {
   if (!ok) throw new Error("incorrect result: " + name);
@@ -45,6 +63,7 @@ export async function workloads(
   lib: FfiLib,
   json: ModuleJson,
   direct?: Pick<Fixture, "add" | "echo">,
+  callbackTarget = false,
 ) {
   const rows: Row[] = [];
   // Return results to the harness. Only inspect them after stopping the batch clock.
@@ -77,7 +96,7 @@ export async function workloads(
       name,
       samples,
       verificationMs,
-      statistics: summarize(samples),
+      statistics: batchStatistics(samples),
       memory: changes(before, after),
     });
   }
@@ -111,11 +130,7 @@ export async function workloads(
       bytes ? { bytes: count * bytes } : {},
     );
   }
-  for (const [size, n] of [
-    [64, 1024],
-    [4096, 256],
-    [1048576, 4],
-  ] as const) {
+  for (const [size, n] of payloadCases) {
     const input = data(size),
       expected = input.slice();
     await series(
@@ -302,5 +317,51 @@ export async function workloads(
     (out) =>
       out.length === 5 && out[0] === 1 && out[1] === 42 && out[2] === 0 && out[3] === 0 && out[4] === 0,
   );
+  if (callbackTarget) {
+    const handle = api.register_bytes_callback();
+    try {
+      for (const [size, n] of payloadCases) {
+        const input = data(size);
+        await series(
+          "invokeCallback." + size,
+          n,
+          () => invokeCallback(lib, handle, input),
+          (value) => value === size,
+          size,
+        );
+      }
+    } finally {
+      revokeCallback(lib, handle);
+    }
+  }
   return rows;
+}
+
+
+// Run independently of measure() so observation cannot affect timing.
+export async function callbackCounters(api: Api, lib: FfiLib) {
+  const observerPath = import.meta.dir + "/../../../packages/bffi/src/runtime/wire-pool.ts";
+  const observe = (await Bun.file(observerPath).exists())
+    ? ((await import(observerPath)) as typeof import("../../../packages/bffi/src/runtime/wire-pool.ts"))
+        .observeCallbackScratch
+    : undefined;
+  const snapshot = observe?.(lib);
+  const handle = api.register_bytes_callback();
+  try {
+    return payloadCases.map(([size]) => {
+      const input = data(size);
+      const before = snapshot?.();
+      for (let i = 0; i < 4; i++) {
+        check(invokeCallback(lib, handle, input) === size, "invokeCallback." + size);
+      }
+      return {
+        payloadBytesPerCall: size,
+        calls: 4,
+        before: before ?? null,
+        after: snapshot?.() ?? null,
+      };
+    });
+  } finally {
+    revokeCallback(lib, handle);
+  }
 }

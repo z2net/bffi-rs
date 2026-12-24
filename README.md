@@ -141,6 +141,13 @@ unit enums, `Vec<T>` sequences (including `Vec<Vec<u8>>`), and
 `Option<Record>` / `Option<Vec<T>>` returns rendering as
 `| null` (async: `Promise<Sample>`, `Promise<number[]>`).
 
+ABI v1 reads transient buffers with the pointer-based transport by default.
+With a rebuilt library and matching runtime and generated bindings, pass
+`{ bufferCopyRelease: true }` to `createApi(manifest, path, options)` or
+`createApiFromJson(path, options)` to select the two-call transport.
+Results are JS-owned in both modes. Turn the option off before rolling
+back the native binary. [Buffer lifetime and status contract](crates/bffi/CALLING-CONVENTION.md#5-runtime-exports-generated-by-bffi_runtime_abi)
+
 ## Typed errors
 
 Domain errors derive `BffiError` with stable user codes in the

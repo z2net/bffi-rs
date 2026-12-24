@@ -118,7 +118,15 @@ describe("renderModule", () => {
     expect(rendered).toContain("const moduleJson = {");
     expect(rendered).toContain("as const satisfies ModuleJson;");
     expect(rendered).toContain(
-      "export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>",
+      "export function createApiFromJson(\n" +
+        "  libraryPath: string,\n" +
+        "  options?: { bufferCopyRelease?: boolean },\n" +
+        "): ApiOf<typeof moduleJson>",
+    );
+    expect(rendered).toContain(
+      "const lib: FfiLib = options === undefined\n" +
+        "    ? initializeLib(moduleJson, libraryPath)\n" +
+        "    : initializeLib(moduleJson, libraryPath, options);",
     );
     expect(rendered).toContain("export type Api = ReturnType<typeof createApiFromJson>;");
   });

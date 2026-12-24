@@ -13,7 +13,10 @@ descriptor, wrapper and library as one build. Review
 Supported package subpaths include `/runtime`, `/loader`, `/pipeline`,
 `/codegen` and `/plugin` under `@z2net/bffi`.
 
-Copy strings and buffers by default. Respect documented lifetime conditions
+ABI v1 buffer results are JS-owned. Enable `bufferCopyRelease: true` only
+with a rebuilt cdylib and matching runtime. Regenerate bindings to pass
+the option to `createApiFromJson`. Disable it before reverting the library.
+The default supports older binaries. Respect documented lifetime conditions
 for zero-copy. Use bigint for 64-bit handles and the documented signed and
 unsigned representations. Release native resources with `using` or
 `finally`. Inspect the available stage and fields of a native error.

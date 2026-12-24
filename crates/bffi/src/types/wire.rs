@@ -428,14 +428,22 @@ pub fn decode_error_rich(bytes: &[u8], offset: usize) -> Result<(ErrorEnvelope, 
 
 /// Appends one UTF-8 string value record.
 pub fn encode_str(out: &mut Vec<u8>, value: &str) {
-    out.push(TAG_STR);
-    push_u32_le(out, value.len() as u32);
-    out.extend_from_slice(value.as_bytes());
+    encode_payload(out, TAG_STR, value.as_bytes());
 }
 
 /// Appends one raw-bytes value record.
 pub fn encode_bytes(out: &mut Vec<u8>, value: &[u8]) {
-    out.push(TAG_BYTES);
+    encode_payload(out, TAG_BYTES, value);
+}
+
+#[allow(clippy::expect_used, reason = "capacity overflow panics like Vec::reserve")]
+fn encode_payload(out: &mut Vec<u8>, tag: u8, value: &[u8]) {
+    let additional = value
+        .len()
+        .checked_add(5)
+        .expect("wire payload size overflow");
+    out.reserve(additional);
+    out.push(tag);
     push_u32_le(out, value.len() as u32);
     out.extend_from_slice(value);
 }

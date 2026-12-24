@@ -12,8 +12,11 @@ import {
   BFFI_ABI_VERSION,
   buildDeclarations,
   type BuiltinFeatures,
+  type FieldJson,
   type FunctionJson,
   type ModuleJson,
+  type OutName,
+  type RetAbiName,
   type TsName,
 } from "#bffi/loader/loader.ts";
 import { wrapTask } from "#bffi/runtime/async.ts";
@@ -179,27 +182,37 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib);
 
-  /** Runs one export; throws the drained error on a non-zero status. */
-  const call = (exportName: string, args: unknown[], outName: string | undefined): unknown => {
-    const symbol = lib[exportName];
-    if (typeof symbol !== "function") {
-      throw new Error(`missing export: ${exportName}`);
-    }
-    const out = outName === undefined ? undefined : allocOut(outName);
-    // Avoid rebuilding short argument lists. Longer lists are private to this call.
-    let status: number;
-    if (out === undefined) status = Number(symbol(...args));
-    else if (args.length === 0) status = Number(symbol(out));
-    else if (args.length === 1) status = Number(symbol(args[0], out));
-    else if (args.length === 2) status = Number(symbol(args[0], args[1], out));
-    else {
-      args.push(out);
-      status = Number(symbol(...args));
-    }
-    if (status !== ErrorCode.Ok) {
-      throw takeError(status) ?? new Error(`${exportName} failed: ${String(status)}`);
-    }
-    return readOut(outName, out);
+  const makeCall = (exportName: string, outName: OutName | undefined, retAbi?: RetAbiName) => {
+    // Task and stream starts keep their per-call slots.
+    const primary =
+      outName !== undefined && retAbi !== "task" && retAbi !== "stream" ? allocOut(outName) : undefined;
+    let busy = false;
+    return (args: unknown[] | undefined, getterHandle?: bigint): unknown => {
+      const ownsPrimary = primary !== undefined && !busy;
+      if (ownsPrimary) busy = true;
+      try {
+        const symbol = sym(lib, exportName);
+        const out = ownsPrimary ? primary : outName === undefined ? undefined : allocOut(outName);
+        // Getters pass their handle directly. Longer lists are private to this call.
+        let status: number;
+        if (args === undefined) status = Number(symbol(getterHandle, out));
+        else if (out === undefined) status = Number(symbol(...args));
+        else if (args.length === 0) status = Number(symbol(out));
+        else if (args.length === 1) status = Number(symbol(args[0], out));
+        else if (args.length === 2) status = Number(symbol(args[0], args[1], out));
+        else {
+          args.push(out);
+          status = Number(symbol(...args));
+        }
+        if (status !== ErrorCode.Ok) {
+          throw takeError(status) ?? new Error(`${exportName} failed: ${String(status)}`);
+        }
+        return readOut(outName, out);
+      } finally {
+        // A reentrant call's temporary slot never releases the outer slot.
+        if (ownsPrimary) busy = false;
+      }
+    };
   };
 
   const callFunction = (fn: FunctionJson): ((...args: unknown[]) => unknown) => {
@@ -208,10 +221,11 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
     const { name, export: exportName, out, params } = fn;
     const arity = params.length;
     const passThrough = params.every(({ abi }) => numericArgs.has(abi));
+    const call = makeCall(exportName, out, fn.ret.abi);
     return (...jsArgs: unknown[]) => {
       if (passThrough) checkArity(name, arity, jsArgs.length);
       const args = passThrough ? jsArgs : encodeNativeArgs(params, jsArgs, name, json);
-      const raw = call(exportName, args, out);
+      const raw = call(args);
       return decodeReturn(fn, raw, readBuffer, lib, json);
     };
   };
@@ -219,10 +233,18 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   /** Class methods: the instance handle is prepended by the wrapper,
    * NOT counted in the descriptor's own parameter list. */
   const callMethod = (method: FunctionJson): ((handle: bigint, ...jsArgs: unknown[]) => unknown) => {
+    const call = makeCall(method.export, method.out, method.ret.abi);
     return (handle, ...jsArgs) => {
       const args = encodeNativeArgs(method.params, jsArgs, method.name, json);
-      const raw = call(method.export, [handle, ...args], method.out);
+      const raw = call([handle, ...args]);
       return decodeReturn(method, raw, readBuffer, lib, json);
+    };
+  };
+
+  const makeGetter = (field: FieldJson): ((this: NativeInstance) => unknown) => {
+    const call = makeCall(field.export, field.out);
+    return function (this: NativeInstance) {
+      return call(undefined, this.handle);
     };
   };
 
@@ -231,7 +253,7 @@ function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
     api[fn.name] = callFunction(fn);
   }
   for (const cls of json.classes) {
-    api[cls.name] = makeClass(cls, callFunction, callMethod, lib, takeError);
+    api[cls.name] = makeClass(cls, callFunction, callMethod, makeGetter, lib, takeError);
   }
   // The Api carries the JS-side dispose surface: `using api = ...`
   // retires every JSCallback trampoline created against this library.
@@ -514,6 +536,7 @@ function makeClass(
   cls: ModuleJson["classes"][number],
   callFunction: (fn: FunctionJson) => (...args: unknown[]) => unknown,
   callMethod: (method: FunctionJson) => (handle: bigint, ...jsArgs: unknown[]) => unknown,
+  makeGetter: (field: FieldJson) => (this: NativeInstance) => unknown,
   lib: FfiLib,
   takeError: (status?: number) => Error | null,
 ): new (...args: unknown[]) => unknown {
@@ -540,14 +563,7 @@ function makeClass(
 
   for (const field of cls.fields) {
     Object.defineProperty(Wrapper.prototype, field.name, {
-      get(this: NativeInstance) {
-        const out = allocOut(field.out);
-        const status = Number(sym(lib, field.export)(this.handle, out));
-        if (status !== ErrorCode.Ok) {
-          throw takeError(status) ?? new Error(`${field.export} failed: ${String(status)}`);
-        }
-        return readOut(field.out, out);
-      },
+      get: makeGetter(field),
     });
   }
   for (const method of cls.methods) {

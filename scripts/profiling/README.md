@@ -7,7 +7,9 @@ Bun 1.4.x runs from 1.4.2 are best effort under the project policy.
 
 For a manual [direct vs generated vs generic comparison](baseline/README.md)
 use `bun run profile:compare` from the repository root on Linux. It builds
-the opt-in fixture in target/profile and prints comparisonSchema 1 JSON.
+the opt-in fixture in target/profile and prints comparisonSchema 1 JSON. The comparison supports JIT-only runs, buffer
+transport selection and a separately collected mechanism report.
+See [the W16 runner procedure](baseline/README.md#w16-review-and-runner-gates).
 Keep results outside Git. Restore the normal fixture with `bun run build:profile`
 before using the schema 2 profiler. CI smoke runs the regular fixture only.
 

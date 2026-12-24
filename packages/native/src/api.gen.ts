@@ -91,9 +91,15 @@ const moduleJson = {
 /** The explicit low-level loader: opens the native library at
  * `libraryPath` and returns the typed API. Passing a raw binary
  * path is a trust decision - the pipeline resolves platform
- * packages by default. */
-export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson> {
-  const lib: FfiLib = initializeLib(moduleJson, libraryPath);
+ * packages by default. Enable bufferCopyRelease only with a
+ * binary exporting bffi_buffer_copy_release_v1. */
+export function createApiFromJson(
+  libraryPath: string,
+  options?: { bufferCopyRelease?: boolean },
+): ApiOf<typeof moduleJson> {
+  const lib: FfiLib = options === undefined
+    ? initializeLib(moduleJson, libraryPath)
+    : initializeLib(moduleJson, libraryPath, options);
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib);
   const sym = (name: string): FfiSymbol => {

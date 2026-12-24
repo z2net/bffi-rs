@@ -9,6 +9,7 @@ candidate in the 0.x series. Bounded-1 v2, owner-v1 and E1 are experimental.
 - [Resource ownership and Worker sessions](docs/SESSION-LIFECYCLE.md)
 - [Build plugin and trust requirements](docs/BUN-PLUGIN.md)
 - [CI, platforms and runtime policy](docs/CI-CD.md)
+- [Runtime diagnostics and v1 buffer transport](docs/RUNTIME-DIAGNOSTICS.md)
 - [Practical agent guide](llm.md)
 
 Packages are @z2net/bffi, @z2net/bffi-cli and @z2net/bffi-native.

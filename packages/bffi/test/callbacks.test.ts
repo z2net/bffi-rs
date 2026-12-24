@@ -2,16 +2,15 @@
  * Callback surface tests over a mock implementation of the generic
  * callback ABI: the mock encodes/decodes the same wire protocol as
  * the Rust side (`bffi_callback::abi`), so the JS wrapper's protocol
- * conformance is exercised end-to-end without dlopen. The mock cannot
- * dereference real pointers, so decoded arguments travel through a
- * side channel (`queueArgs`) - the byte format itself is covered by
- * the Rust-side `bffi-callback` tests.
+ * conformance is exercised without dlopen. Most tests feed decoded
+ * arguments through `queueArgs`. Scratch lifecycle tests read the live
+ * byte range synchronously as the native callee would.
  *
  * Run with `bun test packages/bffi`.
  */
 import { decodeCallbackResult, encodeCallbackArgs } from "#bffi/runtime/wire.ts";
 import { describe, expect, test } from "bun:test";
-import { CFunction, JSCallback, ptr } from "bun:ffi";
+import { CFunction, JSCallback, ptr, toArrayBuffer } from "bun:ffi";
 
 import {
   bindJsCallback,
@@ -28,6 +27,7 @@ import {
   type WireValue,
 } from "#bffi";
 import { disposeLib, makeLibDisposer, manageSession } from "#bffi/runtime/dispose.ts";
+import { observeCallbackScratch } from "#bffi/runtime/wire-pool.ts";
 import type { FfiLib } from "#bffi/runtime/error.ts";
 
 /** Mock-side wire encoder: a `WireValue` into the transient buffer
@@ -62,7 +62,7 @@ const encode = (value: WireValue): Uint8Array => {
 
 /** Builds the mock native side: a JS re-implementation of the four
  * callback exports with the same status contract. */
-function makeCallbackMock() {
+function makeCallbackMock(observeArgs?: (pointer: number | null, length: number) => void) {
   const natives = new Map<bigint, { body: (args: WireValue[]) => WireValue }>();
   const jsBinds = new Map<bigint, { retTag: number; jsPtr: bigint }>();
   const buffers: { bytes: Uint8Array; pointer: number }[] = [];
@@ -101,7 +101,8 @@ function makeCallbackMock() {
       out[0] = handle;
       return 0;
     },
-    bffi_callback_invoke: (handle: bigint, _argsPtr: unknown, _len: number, out: BigUint64Array) => {
+    bffi_callback_invoke: (handle: bigint, pointer: number | null, length: number, out: BigUint64Array) => {
+      observeArgs?.(pointer, length);
       const native = natives.get(handle);
       if (!native) {
         return 4; // InvalidHandle
@@ -150,6 +151,76 @@ describe("callbacks over the mock ABI", () => {
   test("invokeCallback surfaces dead handles as a thrown error", () => {
     const mock = makeCallbackMock();
     expect(() => invokeCallback(mock.lib, 999n)).toThrow("bffi_callback_invoke failed: 4");
+  });
+
+  test("nested getter and synchronous native reentry preserve the outer bytes", () => {
+    let inside = false;
+    const mock = makeCallbackMock((pointer, length) => {
+      if (pointer === null) throw new Error("expected argument pointer");
+      const live = new Uint8Array(toArrayBuffer(pointer, 0, length));
+      if (inside) {
+        expect(live).toEqual(encodeCallbackArgs([123n]));
+        return;
+      }
+      const snapshot = live.slice();
+      reenter();
+      expect(live).toEqual(snapshot);
+      expect(snapshot).toEqual(encodeCallbackArgs([false, { fields: [true] }]));
+    });
+    const stats = observeCallbackScratch(mock.lib);
+    const handle = mock.registerNative(() => 1);
+    function reenter(): void {
+      inside = true;
+      try {
+        expect(invokeCallback(mock.lib, handle, 123n)).toBe(1);
+      } finally {
+        inside = false;
+      }
+    }
+    let getters = 0;
+    const record = {
+      get fields(): WireValue[] {
+        getters++;
+        reenter();
+        return [true];
+      },
+    };
+    expect(invokeCallback(mock.lib, handle, false, record)).toBe(1);
+    expect(getters).toBe(1);
+    expect(stats()).toMatchObject({ hits: 1, misses: 2, freeBytes: 128 });
+  });
+
+  test("invokeCallback returns scratch on encoding failures and native rejection", () => {
+    let reject = false;
+    const mock = makeCallbackMock(() => {
+      if (reject) throw new Error("native call failed");
+    });
+    const stats = observeCallbackScratch(mock.lib);
+    const handle = mock.registerNative(() => 9);
+    const badRecord = {
+      get fields(): WireValue[] {
+        throw new Error("getter failed");
+      },
+    };
+    expect(() => invokeCallback(mock.lib, handle, true, badRecord)).toThrow("getter failed");
+    expect(() => invokeCallback(mock.lib, 999n, true)).toThrow("bffi_callback_invoke failed: 4");
+    reject = true;
+    expect(() => invokeCallback(mock.lib, handle, true)).toThrow("native call failed");
+    reject = false;
+    expect(invokeCallback(mock.lib, handle, true)).toBe(9);
+    expect(stats()).toMatchObject({ hits: 3, misses: 1, freeBytes: 64 });
+  });
+
+  test("disposal inside the native call leaves the argument lease live through return", () => {
+    const mock = makeCallbackMock((pointer, length) => {
+      if (pointer === null) throw new Error("expected argument pointer");
+      disposeLib(mock.lib);
+      expect(new Uint8Array(toArrayBuffer(pointer, 0, length))).toEqual(encodeCallbackArgs([true]));
+    });
+    const stats = observeCallbackScratch(mock.lib);
+    const handle = mock.registerNative(() => 2);
+    expect(invokeCallback(mock.lib, handle, true)).toBe(2);
+    expect(stats()).toMatchObject({ closed: true, freeBytes: 0, freeCapacities: [] });
   });
 
   test("bindJsCallback stores the pointer under a handle and revokes", () => {

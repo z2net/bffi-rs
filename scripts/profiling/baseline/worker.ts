@@ -14,7 +14,7 @@ import {
   type FfiLib,
   type ModuleJson,
 } from "@z2net/bffi";
-import { workloads, type Api } from "./workloads.ts";
+import { callbackCounters, workloads, type Api } from "./workloads.ts";
 
 function raw(lib: FfiLib) {
   const add = sym(lib, "bffi_add"),
@@ -40,7 +40,62 @@ function raw(lib: FfiLib) {
   };
 }
 
-export async function execute(json: ModuleJson, generated: (path: string) => Api) {
+async function countMechanisms(json: ModuleJson, path: string, bufferCopyRelease: boolean) {
+  const lib = initializeLib(json, path, { callbacks: true, bufferCopyRelease });
+  const addSlots = new Set<unknown>();
+  const transport: string[] = [];
+  const watched = new Set([
+    "bffi_buffer_length",
+    "bffi_buffer",
+    "bffi_types_free",
+    "bffi_buffer_copy_release_v1",
+  ]);
+  const observed = new Proxy({} as FfiLib, {
+    get(_target, key) {
+      const symbol = Reflect.get(lib, key);
+      if (typeof symbol !== "function") return symbol;
+      if (key === "bffi_add") {
+        return (...args: unknown[]) => {
+          addSlots.add(args[2]);
+          return symbol(...args);
+        };
+      }
+      if (typeof key === "string" && watched.has(key)) {
+        return (...args: unknown[]) => {
+          transport.push(key);
+          return symbol(...args);
+        };
+      }
+      return symbol;
+    },
+  });
+  using api = createApiFromLib(json, observed) as unknown as Api;
+  try {
+    const calls = 16;
+    for (let i = 0; i < calls; i++) {
+      if (api.add(i, 1) !== i + 1) throw new Error("incorrect add result");
+    }
+    const input = Uint8Array.of(0, 127, 255);
+    const output = api.echo(input);
+    if (output.buffer === input.buffer || Buffer.compare(input, output) !== 0)
+      throw new Error("incorrect echo result");
+    const expected = bufferCopyRelease
+      ? ["bffi_buffer_length", "bffi_buffer_copy_release_v1"]
+      : ["bffi_buffer_length", "bffi_buffer", "bffi_types_free"];
+    if (!Bun.deepEquals(transport, expected)) throw new Error("unexpected buffer transport");
+    return {
+      genericAdd: { calls, distinctOutSlots: addSlots.size },
+      genericEcho: { transport, resultPayloadBytes: output.length },
+      callbackScratch: await callbackCounters(api, lib),
+    };
+  } finally {
+    disposeLib(lib);
+  }
+}
+
+type BufferOptions = { bufferCopyRelease: boolean };
+
+export async function execute(json: ModuleJson, generated: (path: string, options?: BufferOptions) => Api) {
   const entryMs = performance.now();
   const [mode, loader] = process.argv.slice(2);
   if (
@@ -48,6 +103,10 @@ export async function execute(json: ModuleJson, generated: (path: string) => Api
     (loader !== "generic" && loader !== "generated" && loader !== "direct")
   )
     throw new Error("invalid comparison request");
+  const countOnly = process.env.BFFI_COMPARE_COUNTERS === "1";
+  const callbackTarget = process.env.BFFI_COMPARE_CALLBACK === "1";
+  const bufferCopyRelease = process.env.BFFI_BUFFER_COPY_RELEASE === "1";
+  const options = { bufferCopyRelease };
   if ((mode === "aot") !== Boolean(Bun.isStandaloneExecutable) || !Bun.main.endsWith("matrix.ts"))
     throw new Error("wrong comparison worker");
   if (!json.abiVersion || !json.exportsHash || json.module !== "profile_fixture")
@@ -58,7 +117,7 @@ export async function execute(json: ModuleJson, generated: (path: string) => Api
   let api: Api;
   let direct;
   if (loader === "direct") {
-    const declarations = buildDeclarations(json, { async: true, stream: true });
+    const declarations = buildDeclarations(json, { async: true, stream: true, ...options });
     const prepared = performance.now();
     const symbols = openStreamLib(path, declarations);
     const opened = performance.now();
@@ -87,17 +146,29 @@ export async function execute(json: ModuleJson, generated: (path: string) => Api
       rawSetupMs: performance.now() - checked,
     };
   } else {
-    api = loader === "generated" ? generated(path) : (createApi(json, path) as unknown as Api);
+    api =
+      loader === "generated"
+        ? generated(path, options)
+        : (createApi(json, path, options) as unknown as Api);
   }
   const coldMs = performance.now() - start;
   using owned = api;
   const provenance = owned.provenance();
   // The generated factory hides its symbols. Register the callback through
   // the same companion binding for both loaders, outside factory timings.
-  const lib = initializeLib(json, path, { callbacks: true });
-  let rows;
+  const lib = initializeLib(json, path, { callbacks: true, ...options });
+  const copyReleaseSelected = typeof lib.bffi_buffer_copy_release_v1 === "function";
+  const bufferTransport = copyReleaseSelected ? "copy-release-v1" : "pointer-free";
+  let rows: Awaited<ReturnType<typeof workloads>>;
+  let mechanisms;
   try {
-    rows = await workloads(owned, lib, json, direct);
+    if (copyReleaseSelected !== bufferCopyRelease) throw new Error("requested buffer transport unavailable");
+    if (countOnly) {
+      rows = [];
+      mechanisms = await countMechanisms(json, path, copyReleaseSelected);
+    } else {
+      rows = await workloads(owned, lib, json, direct, callbackTarget);
+    }
   } finally {
     disposeLib(lib);
   }
@@ -111,7 +182,9 @@ export async function execute(json: ModuleJson, generated: (path: string) => Api
     entryMs,
     coldMs,
     stages,
-    rows,
+    bufferTransport,
+    rows: rows.map((row) => ({ ...row, bufferTransport })),
+    mechanisms,
     environment: {
       provenance,
       artifactSha256,

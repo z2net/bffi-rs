@@ -65,6 +65,36 @@ These are invariants, not implementation details:
 | Errors are values: `BffiError` = code + message + source; domain errors convert losslessly. | The JS side drains them into `Error` with `cause` - failures are structured, never silent. |
 | Stable E-codes for macro diagnostics. | Macros must fail with readable, greppable errors, not token soup. |
 
+### V1 synchronous calls and buffer ownership
+
+The generic loader owns one out slot per synchronous wrapper that has
+an out parameter, including constructors, methods and getters. A
+reentrant invocation borrows an uncached temporary slot. The wrapper
+extracts the result before releasing the slot and decodes that value
+outside the lease. The persistent payload footprint is 1–8 bytes plus
+one typed array per eligible wrapper. Void calls need no slot. Task
+and stream starts keep their call-local storage.
+
+The default transient-buffer reader queries length, copies from the
+native view and releases the handle. Rebuild with the current
+`bffi_runtime_abi!`, update the JS runtime and regenerate bindings to use
+`{ bufferCopyRelease: true }` with `createApi` or `createApiFromJson`.
+The extended reader validates length and prepares the final JS array
+before transferring ownership to the native copy-and-release export.
+It preserves owned results and the ordinary ABI/version/hash handshake.
+Before replacing a rebuilt library with W15, turn the option off in all
+callers. [ABI contract](../crates/bffi/CALLING-CONVENTION.md#5-runtime-exports-generated-by-bffi_runtime_abi)
+
+`invokeCallback` borrows encoder scratch only for the synchronous
+JavaScript-to-Rust call. Each FfiLib in each JS runtime retains up to
+four idle backing buffers, at most 16 KiB each and 64 KiB in total.
+Active leases are exclusive, and disposal clears idle scratch and
+discards later returns. Public encoders return owned arrays.
+
+The W16 candidate also routes only transient buffer tag `0x0401` through
+a published Registry entry. Acceptance of this change depends on the
+isolated load benchmark. [ADR W16](adr/ADR-W16.md)
+
 ## 5. Async & event loop model
 
 JavaScript runs on one thread **per isolate**. Three roles cooperate around it:

@@ -50,6 +50,24 @@ A snapshot cannot prove that a mapped library or process executor has exited.
   The snapshot omits messages, payloads, causes, paths, stacks, pointers,
   owner identifiers and the original objects.
 
+## V1 hot-path observations
+
+The profile harness can collect mechanism counts apart from timing.
+Out-slot identity counts distinct arrays passed to the ABI. The buffer
+transport probe records explicit length, pointer, release and
+copy-and-release calls. The Rust routing probe counts catalog reads after
+table declaration. Owner ticket `waitNs` covers delivery scheduling.
+Callback scratch counters record cache hits, misses, growth and idle
+backing capacities scoped to one FfiLib in one JS runtime. Capacities are
+logical bytes and growth records a writer event. RSS and heap describe the
+process and cannot attribute allocation or relocation to these mechanisms.
+
+The optional v1 buffer transport is selected at load time. A missing
+`bffi_buffer_copy_release_v1` export after an explicit opt-in means the
+native library needs rebuilding or the caller needs the default
+transport. ABI and exports hash checks continue to diagnose mismatched
+libraries. [Profiling and runner instructions](../scripts/profiling/baseline/README.md)
+
 ## Experimental registry-v1 companion
 
 A trusted Rust library can invoke `bffi::bffi_registry_v1!();` once alongside

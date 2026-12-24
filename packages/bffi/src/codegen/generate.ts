@@ -473,7 +473,11 @@ function emitClass(
  * `createApiFromJson`). */
 function renderFactory(m: CanonModule, needs: Needs, tables: ReturnType<typeof tablesOf>): string {
   const lines: string[] = [];
-  lines.push(`  const lib: FfiLib = initializeLib(moduleJson, libraryPath);`);
+  lines.push(
+    `  const lib: FfiLib = options === undefined`,
+    `    ? initializeLib(moduleJson, libraryPath)`,
+    `    : initializeLib(moduleJson, libraryPath, options);`,
+  );
   lines.push(`  const takeError = makeTakeError(lib);`);
   if (needs.needReadBuffer) {
     lines.push(`  const readBuffer = makeReadBuffer(lib);`);
@@ -579,8 +583,12 @@ export function renderModule(raw: unknown, runtime: string = DEFAULT_RUNTIME): s
     `/** The explicit low-level loader: opens the native library at\n` +
     ` * \`libraryPath\` and returns the typed API. Passing a raw binary\n` +
     ` * path is a trust decision - the pipeline resolves platform\n` +
-    ` * packages by default. */\n` +
-    `export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson> {\n` +
+    ` * packages by default. Enable bufferCopyRelease only with a\n` +
+    ` * binary exporting bffi_buffer_copy_release_v1. */\n` +
+    `export function createApiFromJson(\n` +
+    `  libraryPath: string,\n` +
+    `  options?: { bufferCopyRelease?: boolean },\n` +
+    `): ApiOf<typeof moduleJson> {\n` +
     renderFactory(m, needs, tables) +
     `}\n\n` +
     `export type Api = ReturnType<typeof createApiFromJson>;\n\n` +

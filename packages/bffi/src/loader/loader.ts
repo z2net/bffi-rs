@@ -68,6 +68,9 @@ export interface BuiltinFeatures {
   /** `bffi_runtime_abi!()` exports (error drain + buffer pair).
    * Default: true. */
   runtime?: boolean;
+  /** Versioned transient-buffer copy and release. Requires runtime.
+   * Default: false. */
+  bufferCopyRelease?: boolean;
   /** `bffi_async_abi!()` exports (attach/cancel). Default: false. */
   async?: boolean;
   /** `bffi_callback_abi!()` exports. Default: false. */
@@ -137,6 +140,12 @@ export function builtinDeclarations(
   const out: Record<string, { args: FfiType[]; returns: FfiType }> = {};
   if (features.runtime ?? true) {
     Object.assign(out, RUNTIME_DECLARATIONS);
+  }
+  if (features.bufferCopyRelease) {
+    if (features.runtime === false) {
+      throw new Error("features.bufferCopyRelease requires features.runtime");
+    }
+    out.bffi_buffer_copy_release_v1 = { args: ["u64", "pointer", "u64"], returns: "u32" };
   }
   if (features.async) {
     Object.assign(out, ASYNC_DECLARATIONS);

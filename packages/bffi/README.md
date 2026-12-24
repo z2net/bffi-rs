@@ -172,15 +172,14 @@ then flows:
 4. **The out-slot is read** and transported by the RETURN ABI:
    - `void` -> `undefined`;
    - primitive slots (`i32`, `u64`, ...) -> `number` / `bigint`;
-   - `buffer` (String / Vec<u8> / CopiedBuf returns) -> the `__ret`
-     handle is READ IMMEDIATELY: `bffi_buffer_length` +
-     `bffi_buffer` copy the bytes into a fresh JS `Uint8Array` and
-     `bffi_types_free` releases the native slot (copy-before-free;
-     the JS side never holds native memory). `string` returns are
-     `TextDecoder`-decoded; `string | null` / `Uint8Array | null`
-     map an EMPTY payload to `null` (an empty payload is
-     indistinguishable from `Option::None` - a documented v1
-     limitation);
+   - `buffer` returns a transient handle. The default reader queries length,
+     copies from the native view into a fresh JS array and frees the
+     handle. With a rebuilt library, pass `{ bufferCopyRelease: true }`
+     to `createApi(manifest, path, options)` or to a regenerated
+     `createApiFromJson(path, options)`. The reader then obtains the length
+     and transfers the handle with the native copy-and-release call.
+     Strings use UTF-8. Nullable descriptors distinguish a zero handle
+     (`None`) from a live handle holding zero bytes.
    - `task` (async returns) -> the `u64` handle goes to
      [`wrapTask`](#7-async-tasks-promises-and-the-pump) and the call
      returns a `Promise`.
@@ -422,9 +421,8 @@ rejects). The CLI prints the same message and exits `2`.
    `bffi::unsafe_zero_copy`, and is never the default.)
 3. **Empty `Uint8Array` arguments travel as a NULL pointer with
    `len == 0`** - bun:ffi rejects empty TypedArrays as pointers.
-4. **Empty payload == `Option::None`**: a `null`-able return maps an
-   empty buffer to `null`. v1 cannot distinguish "empty Some" from
-   "None" - do not rely on it.
+4. **Zero handle means `Option::None`** for a nullable buffer return.
+   A nonzero handle can represent a present payload of zero bytes.
 5. **Strings are UTF-8, canonical.** bun:ffi cstrings handle the NUL
    termination; invalid UTF-8 is Rust-side `InvalidUtf8`.
 6. **64-bit integers are `bigint`** - they never pass through

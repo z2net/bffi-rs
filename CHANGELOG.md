@@ -9,6 +9,12 @@ any minor).
 
 ### Stability candidate
 
+- Reuse synchronous out slots in the generic loader with separate slots
+  for reentrant calls.
+- Add an opt-in ABI v1 copy-and-release buffer transport for rebuilt
+  cdylibs. Keep the pointer transport available by default.
+- Bound reusable JavaScript-to-Rust callback scratch per library and
+  reserve capacity for byte and string records during wire encoding.
 - Share v1 metadata validation between the loader and code generation.
   Resolve nullable and async arrays of named types in generic bindings.
 - Reject the v1 iterator return promise when native release fails, with

@@ -5,6 +5,14 @@ name: bench
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Benchmark mode
+        type: choice
+        default: standard
+        options:
+          - standard
+          - w16-paired
   schedule:
     - cron: "0 4 * * 2"
 
@@ -13,7 +21,7 @@ permissions:
 
 jobs:
   bench:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode != 'w16-paired'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -73,3 +81,47 @@ jobs:
           name: owner-soak
           path: target/owner-soak.json
           if-no-files-found: ignore
+
+  w16-paired:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.mode == 'w16-paired' &&
+      github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'dev/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 140
+    env:
+      W16_EVIDENCE: ${{ runner.temp }}/w16-evidence
+    steps:
+      - name: Initialize evidence
+        run: |
+          mkdir -p "$W16_EVIDENCE"
+          printf 'Gate\tStatus\tDetail\nsetup\tNOT RUN\tSetup or runner did not complete\n' > "$W16_EVIDENCE/gates.tsv"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.5.0"
+
+      - uses: dtolnay/rust-toolchain@6b67682f6259948ffbad00982e0dcbec59609d61 # 1.98.0
+
+      - name: Run W16 gates and paired measurements
+        run: python3 -u scripts/profiling/w16.py "$W16_EVIDENCE" "$RUNNER_TEMP/w16-work" "$GITHUB_SHA"
+
+      - name: Report evidence
+        if: always()
+        run: |
+          if [[ -f "$W16_EVIDENCE/summary.md" ]]; then
+            cat "$W16_EVIDENCE/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'W16 evidence is incomplete. See gates.tsv and the job log. C acceptance remains pending.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: w16-paired-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.W16_EVIDENCE }}
+          if-no-files-found: error

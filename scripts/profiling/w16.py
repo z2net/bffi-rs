@@ -25,21 +25,21 @@ TREES = {
     "W15-repeat": "092b68e1b0dce5d53cc21e45708bc86b255a6dd1",
     "W15-probe": "5f581f7fe9d790996d73b673cc3776bc98c14ff0",
     "A": "90a61fa60174eb404d9a61cbbb31160ad32d8fdd",
-    "B": "6adaff66ebff26e3cedb9cfc7a1a082fb4c26257",
+    "B": "7a30ff390414d19e77a287d9b94d5688cfececea",
     "C": "bb68afdb8786b4b0b56a35453c7a12c56bca9276",
-    "D": "b8c5bf4002bf0b9bbe9cc5a8fb8aed7fa0da3662",
-    "BC": "36c5be2f10730bce3a1d74bc8e5511695279ae1e",
-    "ABCD": "587866e2dcab6516ccd5734e2038e06b2a71cbcf",
-    "ABD": "425b403a797fabdbc230969690d60701cef2ef19",
+    "D": "74bce5ea91d4ef0404b9672075f3e5210eb787b2",
+    "BC": "c84f83dbd48b3854b90f9ed702cbde8effae7e88",
+    "ABCD": "00c68de609cdcc54c01845ababe8ccced8637e5f",
+    "ABD": "24469fb57e551a89d825e70122c9a6039f4c98f0",
 }
 # Trees after applying the common measurement files. W15-repeat uses the W15 tree.
 MEASUREMENT_TREES = {
     "W15": "a20828a730ef62147d8f1a05c4cced908b2adcd8",
     "A": "a749348331d0586378d9594bba8300e11ab32ada",
-    "B": "539b744b5f99cfaa20a9193918e18efca9ffc432",
+    "B": "dec95a64918287b09bed4922f621705d138ece00",
     "C": "022787585c403b34d1babbf993df71b3667a080c",
-    "D": "58138673821c1ae257a733215da61d57a00abb82",
-    "BC": "4b9368da2009cefa8838f12e45a4769da4bc66ae",
+    "D": "24710155a453f48eff34234c050b75ed33c5c8d9",
+    "BC": "8b0bbc3a17af8cd933bbda0ff1b6277d400b5436",
 }
 PATHS = {
     "A": ("packages/bffi/src/loader/api.ts", "packages/bffi/test/loader.test.ts"),

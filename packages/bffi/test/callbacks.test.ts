@@ -159,13 +159,13 @@ describe("callbacks over the mock ABI", () => {
       if (pointer === null) throw new Error("expected argument pointer");
       const live = new Uint8Array(toArrayBuffer(pointer, 0, length));
       if (inside) {
-        expect(live).toEqual(encodeCallbackArgs([123n]));
+        expect(Array.from(live)).toEqual(Array.from(encodeCallbackArgs([123n])));
         return;
       }
       const snapshot = live.slice();
       reenter();
       expect(live).toEqual(snapshot);
-      expect(snapshot).toEqual(encodeCallbackArgs([false, { fields: [true] }]));
+      expect(Array.from(snapshot)).toEqual(Array.from(encodeCallbackArgs([false, { fields: [true] }])));
     });
     const stats = observeCallbackScratch(mock.lib);
     const handle = mock.registerNative(() => 1);
@@ -215,7 +215,8 @@ describe("callbacks over the mock ABI", () => {
     const mock = makeCallbackMock((pointer, length) => {
       if (pointer === null) throw new Error("expected argument pointer");
       disposeLib(mock.lib);
-      expect(new Uint8Array(toArrayBuffer(pointer, 0, length))).toEqual(encodeCallbackArgs([true]));
+      const live = new Uint8Array(toArrayBuffer(pointer, 0, length));
+      expect(Array.from(live)).toEqual(Array.from(encodeCallbackArgs([true])));
     });
     const stats = observeCallbackScratch(mock.lib);
     const handle = mock.registerNative(() => 2);

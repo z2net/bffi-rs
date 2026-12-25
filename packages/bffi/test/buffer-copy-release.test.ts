@@ -2,7 +2,7 @@ import { ptr, toArrayBuffer } from "bun:ffi";
 import { expect, test } from "bun:test";
 import { createApiFromJson, moduleJson } from "../../native/src/api.gen.ts";
 import { createApi, createApiFromLib } from "#bffi/loader/api.ts";
-import { builtinDeclarations } from "#bffi/loader/loader.ts";
+import { builtinDeclarations, type ModuleJson } from "#bffi/loader/loader.ts";
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
 import { ErrorCode, type FfiLib } from "#bffi/runtime/error.ts";
 
@@ -167,7 +167,7 @@ test("generic nullable returns preserve None, present empty bytes, and UTF-8", (
     exportsHash: "123",
     functions: [
       {
-        name: "maybeBytes",
+        name: "maybeBytes" as const,
         export: "bffi_maybe_bytes",
         docs: [],
         params: [{ name: "present", ts: "boolean", abi: "bool" }],
@@ -175,7 +175,7 @@ test("generic nullable returns preserve None, present empty bytes, and UTF-8", (
         out: "handle",
       },
       {
-        name: "text",
+        name: "text" as const,
         export: "bffi_text",
         docs: [],
         params: [],
@@ -184,7 +184,7 @@ test("generic nullable returns preserve None, present empty bytes, and UTF-8", (
       },
     ],
     classes: [],
-  } as const;
+  } satisfies ModuleJson;
   const utf8 = new TextEncoder().encode("héllo");
   const calls: bigint[] = [];
   const lib: FfiLib = {
@@ -208,7 +208,13 @@ test("generic nullable returns preserve None, present empty bytes, and UTF-8", (
       return ErrorCode.Ok;
     },
   };
-  const api = createApiFromLib(manifest, lib);
+  const api: { maybeBytes: (present: boolean) => Uint8Array | null; text: () => string } = createApiFromLib(
+    manifest,
+    lib,
+  );
+  if (typeof api.maybeBytes !== "function" || typeof api.text !== "function") {
+    throw new Error("expected the maybeBytes and text exports");
+  }
   expect(api.maybeBytes(false)).toBeNull();
   expect(calls).toEqual([]);
   expect(api.maybeBytes(true)).toEqual(new Uint8Array());

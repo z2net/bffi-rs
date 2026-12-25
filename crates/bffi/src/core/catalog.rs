@@ -197,7 +197,11 @@ impl Registry {
         .flatten()
     }
 
-    fn with_erased_table<R>(&self, tag: TypeTag, f: impl FnOnce(&dyn ErasedTable) -> R) -> Option<R> {
+    fn with_erased_table<R>(
+        &self,
+        tag: TypeTag,
+        f: impl FnOnce(&dyn ErasedTable) -> R,
+    ) -> Option<R> {
         if tag == TRANSIENT_BUFFER_TAG
             && let Some(table) = self.transient_buffers.get()
         {

@@ -436,7 +436,10 @@ pub fn encode_bytes(out: &mut Vec<u8>, value: &[u8]) {
     encode_payload(out, TAG_BYTES, value);
 }
 
-#[allow(clippy::expect_used, reason = "capacity overflow panics like Vec::reserve")]
+#[allow(
+    clippy::expect_used,
+    reason = "capacity overflow panics like Vec::reserve"
+)]
 fn encode_payload(out: &mut Vec<u8>, tag: u8, value: &[u8]) {
     let additional = value
         .len()

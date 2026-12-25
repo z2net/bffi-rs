@@ -147,9 +147,7 @@ export async function execute(json: ModuleJson, generated: (path: string, option
     };
   } else {
     api =
-      loader === "generated"
-        ? generated(path, options)
-        : (createApi(json, path, options) as unknown as Api);
+      loader === "generated" ? generated(path, options) : (createApi(json, path, options) as unknown as Api);
   }
   const coldMs = performance.now() - start;
   using owned = api;

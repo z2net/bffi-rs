@@ -171,7 +171,11 @@ pub fn free_buffer(handle: Handle) -> bool {
 /// native buffer. The caller must allow exclusive writes for this call.
 #[doc(hidden)]
 #[must_use]
-pub unsafe fn copy_release_buffer(handle: Handle, destination: *mut u8, capacity: u64) -> ErrorCode {
+pub unsafe fn copy_release_buffer(
+    handle: Handle,
+    destination: *mut u8,
+    capacity: u64,
+) -> ErrorCode {
     fn fail(code: ErrorCode) -> ErrorCode {
         set_last_error(BffiError::new(code, code.to_string()));
         code

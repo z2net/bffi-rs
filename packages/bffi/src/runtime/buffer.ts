@@ -34,8 +34,12 @@ export function makeReadBuffer(
         const status = Number(copyRelease(handle, destination, capacity));
         if (status !== ErrorCode.Ok) {
           const error = makeTakeError(lib)(status);
-          throw error ??
-            Object.assign(new Error(`bffi_buffer_copy_release_v1 failed: ${String(status)}`), { code: status });
+          throw (
+            error ??
+            Object.assign(new Error(`bffi_buffer_copy_release_v1 failed: ${String(status)}`), {
+              code: status,
+            })
+          );
         }
         return result;
       }

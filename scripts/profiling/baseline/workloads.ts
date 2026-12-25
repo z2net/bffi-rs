@@ -337,7 +337,6 @@ export async function workloads(
   return rows;
 }
 
-
 // Run independently of measure() so observation cannot affect timing.
 export async function callbackCounters(api: Api, lib: FfiLib) {
   const observerPath = import.meta.dir + "/../../../packages/bffi/src/runtime/wire-pool.ts";

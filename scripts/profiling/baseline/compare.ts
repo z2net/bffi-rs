@@ -66,7 +66,8 @@ for (let round = 0; round < (counters ? 1 : 4); round++) {
     }
     if (result.mechanisms || result.rows.length < 4) throw new Error("missing timing rows");
     const hasCallback = result.rows.some((row) => row.name.startsWith("invokeCallback."));
-    if (hasCallback !== (callbackTarget && loader === "direct")) throw new Error("callback workload mismatch");
+    if (hasCallback !== (callbackTarget && loader === "direct"))
+      throw new Error("callback workload mismatch");
     const shape = result.rows.map((r) => [
       r.name,
       r.samples[0]?.operations,

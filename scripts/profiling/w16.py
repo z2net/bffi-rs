@@ -25,12 +25,21 @@ TREES = {
     "W15-repeat": "092b68e1b0dce5d53cc21e45708bc86b255a6dd1",
     "W15-probe": "5f581f7fe9d790996d73b673cc3776bc98c14ff0",
     "A": "90a61fa60174eb404d9a61cbbb31160ad32d8fdd",
-    "B": "aebcb84753f5b17f888059d2edba2c3852f2c980",
-    "C": "1bb455a9ac2445049ba32436280fd98937185022",
-    "D": "65b0a6d71372a83a972e49190de90a1d50b1b23e",
-    "BC": "5c645122af50c8a923607f000b509cc460361174",
-    "ABCD": "ad88c189a2df94c663c9f7b406f0d2f817d97ba6",
-    "ABD": "57a617b81769e0ab1b9dab5e230075010d8dd3bd",
+    "B": "6adaff66ebff26e3cedb9cfc7a1a082fb4c26257",
+    "C": "bb68afdb8786b4b0b56a35453c7a12c56bca9276",
+    "D": "b8c5bf4002bf0b9bbe9cc5a8fb8aed7fa0da3662",
+    "BC": "36c5be2f10730bce3a1d74bc8e5511695279ae1e",
+    "ABCD": "587866e2dcab6516ccd5734e2038e06b2a71cbcf",
+    "ABD": "425b403a797fabdbc230969690d60701cef2ef19",
+}
+# Trees after applying the common measurement files. W15-repeat uses the W15 tree.
+MEASUREMENT_TREES = {
+    "W15": "a20828a730ef62147d8f1a05c4cced908b2adcd8",
+    "A": "a749348331d0586378d9594bba8300e11ab32ada",
+    "B": "539b744b5f99cfaa20a9193918e18efca9ffc432",
+    "C": "022787585c403b34d1babbf993df71b3667a080c",
+    "D": "58138673821c1ae257a733215da61d57a00abb82",
+    "BC": "4b9368da2009cefa8838f12e45a4769da4bc66ae",
 }
 PATHS = {
     "A": ("packages/bffi/src/loader/api.ts", "packages/bffi/test/loader.test.ts"),
@@ -242,9 +251,14 @@ class Runner:
             overlay = patch(self.repo, BASE, approved, "--", *overlays) if overlays else b""
             apply(cwd, overlay)
             git(cwd, "diff", "--cached", "--check")
+            measurement = tree(cwd)
+            measurement_lane = "W15" if lane == "W15-repeat" else lane
+            expected_measurement = MEASUREMENT_TREES.get(measurement_lane, expected)
+            require(measurement == expected_measurement,
+                    f"{lane} measurement tree {measurement} differs from {expected_measurement}")
             meta["lanes"][lane] = {
                 "sourceTree": actual, "sourcePatchSha256": digest(source_patch),
-                "measurementTree": tree(cwd), "overlaySha256": digest(overlay),
+                "measurementTree": measurement, "overlaySha256": digest(overlay),
                 "overlayPaths": overlays,
             }
             json_file(self.out / "sources.json", meta)

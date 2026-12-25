@@ -31,7 +31,10 @@ test("copy-release is declared only by explicit opt-in with the runtime", () => 
 
 test("the shared reader selects once and transfers each live handle in two calls", () => {
   const bytes = new Uint8Array([0xc3, 0xa9, 0, 255]);
-  const buffers = new Map([[1n, bytes], [2n, new Uint8Array()]]);
+  const buffers = new Map([
+    [1n, bytes],
+    [2n, new Uint8Array()],
+  ]);
   const calls: string[] = [];
   let probes = 0;
   const lib: FfiLib = {

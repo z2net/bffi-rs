@@ -212,12 +212,7 @@ export function invokeCallback(lib: FfiLib, handle: bigint, ...args: readonly Wi
   const readBuffer = makeReadBuffer(lib, wireBounds.bytes);
   const out = new BigUint64Array(1);
   const status = withCallbackScratch(lib, args, (encoded) =>
-    sym(lib, "bffi_callback_invoke")(
-      handle,
-      encoded.length > 0 ? ptr(encoded) : null,
-      encoded.length,
-      out,
-    ),
+    sym(lib, "bffi_callback_invoke")(handle, encoded.length > 0 ? ptr(encoded) : null, encoded.length, out),
   );
   if (status !== ErrorCode.Ok) {
     throw takeError() ?? new Error(`bffi_callback_invoke failed: ${String(status)}`);

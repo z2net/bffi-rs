@@ -260,7 +260,10 @@ function writeCallbackArgs(args: readonly WireValue[], writer: (capacity: number
 }
 
 export function encodeCallbackArgs(args: readonly WireValue[]): Uint8Array {
-  return writeCallbackArgs(args, (capacity) => new ByteWriter(new ArrayBuffer(capacity), wireBounds.bytes)).finish();
+  return writeCallbackArgs(
+    args,
+    (capacity) => new ByteWriter(new ArrayBuffer(capacity), wireBounds.bytes),
+  ).finish();
 }
 
 function initialSize(value: WireValue): number {
@@ -348,7 +351,8 @@ class CallbackScratchPool {
       capacity > MAX_BUFFER_BYTES ||
       this.free.length >= MAX_FREE_BUFFERS ||
       this.freeBytes + capacity > MAX_FREE_BYTES
-    ) return;
+    )
+      return;
     this.free.push(buffer);
     this.freeBytes += capacity;
   }

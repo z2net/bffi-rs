@@ -137,12 +137,7 @@ fn bench_transient_buffers(c: &mut Criterion) {
         .declare::<CopiedBuf>(BUFFER_TAG)
         .expect("buffer tag");
     let direct = HandleTable::new(BUFFER_TAG);
-    bench_buffer_lifecycle::<true>(
-        c,
-        "buffers/length_pointer_remove",
-        registry,
-        &direct,
-    );
+    bench_buffer_lifecycle::<true>(c, "buffers/length_pointer_remove", registry, &direct);
     bench_buffer_lifecycle::<false>(c, "buffers/length_remove", registry, &direct);
 }
 

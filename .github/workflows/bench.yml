@@ -1,91 +1,19 @@
-# Boundary-benchmark runner: the numbers published in the README
-# come from THIS workflow (a clean GitHub Actions runner), never from
-# a maintainer's machine. Manual dispatch.
 name: bench
-
 on:
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: Benchmark mode
-        type: choice
-        default: standard
-        options:
-          - standard
-          - w16-paired
-  schedule:
-    - cron: "0 4 * * 2"
+  push:
+    branches: [review/w16-benchmark-evidence]
 
 permissions:
   contents: read
 
 jobs:
-  bench:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode != 'w16-paired'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.5.0"
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.0
-
-      - name: Install workspace dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build the reference library (release)
-        run: bun run build:native
-
-      - name: Run the boundary benchmark
-        run: bun run bench
-
-      - name: Profile native operations on the host
-        run: |
-          bun run build:profile
-          bun build --compile --aot scripts/profiling/worker.ts --outfile target/profile/worker-aot
-          BFFI_PROFILE_E2E=1 BFFI_PROFILE_AOT=1 bun test scripts/profiling
-          bun run profile
-
-      - name: Runner environment
-        run: |
-          echo "cpu: $(grep 'model name' /proc/cpuinfo | head -1 | cut -d: -f2 | xargs)"
-          echo "os: $(lsb_release -ds 2>/dev/null || cat /etc/os-release | head -1)"
-
-
-  owner-soak:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.5.0"
-      - uses: dtolnay/rust-toolchain@1.98.0
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Build the fixed ABI v2 fixture
-        run: cargo build --locked --release --manifest-path packages/bffi/test/testdata/runtime-v2/Cargo.toml --target-dir target/runtime-v2
-      - name: Run the bounded owner churn soak
-        run: bun packages/bffi/test/testdata/owner-scale.ts churn soak > target/owner-soak.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: owner-soak
-          path: target/owner-soak.json
-          if-no-files-found: ignore
-
   w16-paired:
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.mode == 'w16-paired' &&
-      github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'dev/main'
+      github.repository == 'z2net/bffi-rs' && github.event_name == 'push' &&
+      github.ref_type == 'branch' && github.ref == 'refs/heads/review/w16-benchmark-evidence' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '446b2559dcec74885d673658358a56f740f2d788' &&
+      github.event.after == github.sha && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 140
     steps:
@@ -98,6 +26,7 @@ jobs:
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: '446b2559dcec74885d673658358a56f740f2d788'
           fetch-depth: 0
           persist-credentials: false
 
@@ -107,8 +36,28 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@6b67682f6259948ffbad00982e0dcbec59609d61 # 1.98.0
 
+      - name: Verify W16 checkout and trigger
+        shell: bash
+        run: |
+          set -euo pipefail
+          s=446b2559dcec74885d673658358a56f740f2d788
+          test "$GITHUB_REPOSITORY_ID" = 1354792814
+          test "$GITHUB_REF" = refs/heads/review/w16-benchmark-evidence
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_REF" = "z2net/bffi-rs/.github/workflows/bench.yml@$GITHUB_REF"
+          test "$(git show -s --format=%P "$GITHUB_SHA")" = "$s"
+          test "$(git diff --name-only "$s" "$GITHUB_SHA")" = .github/workflows/bench.yml
+          test "$(git rev-parse HEAD)" = "$s"
+          test "$(git rev-parse 'HEAD^{tree}')" = 34f77d7f265aaad5156661c57ce1da7c161e5d35
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = github-hosted/Linux/X64
+          printf '%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKFLOW_REF" "$GITHUB_SHA" "$RUNNER_NAME" "${ImageOS:?}" "${ImageVersion:?}"
+          git show -s --format='%H %T' HEAD "$GITHUB_SHA"
+          sha256sum .github/workflows/bench.yml scripts/profiling/w16.py
+          git show "$GITHUB_SHA:.github/workflows/bench.yml" | sha256sum
+
       - name: Run W16 gates and paired measurements
-        run: python3 -u scripts/profiling/w16.py "$W16_EVIDENCE" "$RUNNER_TEMP/w16-work" "$GITHUB_SHA"
+        run: python3 -u scripts/profiling/w16.py "$W16_EVIDENCE" "$RUNNER_TEMP/w16-work" 446b2559dcec74885d673658358a56f740f2d788
 
       - name: Report evidence
         if: always()

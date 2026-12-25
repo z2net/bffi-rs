@@ -11,7 +11,7 @@ use super::hooks::{Callback, CallbackInputs, CallbackLease, Owner};
 use super::owner::{self, Participant, Participation};
 use super::shape::{Shape, word};
 use super::sync::{Runtime, input, reason, safe};
-use super::value::{self, Checked, Invalid, Reader, Wire, Writer};
+use super::value::{Checked, Invalid, Reader, Wire, Writer};
 
 mod native;
 pub use native::{ArgumentsCons, Structural, native_declaration};
@@ -331,13 +331,13 @@ struct JsArgs { first: Option<JsArg>, second: Option<JsArg> }
 // Expand only the sealed six scalar/cstring ABI choices for each position.
 macro_rules! with_arg {
     ($arg:expr, $value:ident, $body:expr) => {
-        match $arg {
+        match *$arg {
             JsArg::I32($value) => $body,
             JsArg::I64($value) => $body,
             JsArg::U64($value) => $body,
             JsArg::F64($value) => $body,
             JsArg::Bool($value) => $body,
-            JsArg::String(text) => { let $value = text.as_ptr(); $body }
+            JsArg::String(ref text) => { let $value = text.as_ptr(); $body }
         }
     };
 }
@@ -352,10 +352,10 @@ impl JsArgs {
         Ok(Self { first, second })
     }
 
-    unsafe fn invoke(self, pointer: usize, result: SlotType, active: &Active, w: &mut Writer) -> ResultBody {
+    unsafe fn invoke(&self, pointer: usize, result: SlotType, active: &Active, w: &mut Writer) -> ResultBody {
         macro_rules! call {
             ($result:ty) => {
-                match (self.first, self.second) {
+                match (&self.first, &self.second) {
                     (None, None) => unsafe { std::mem::transmute::<usize, unsafe extern "C" fn() -> $result>(pointer)() },
                     (Some(a), None) => with_arg!(a, a, unsafe {
                         std::mem::transmute::<usize, unsafe extern "C" fn(_) -> $result>(pointer)(a)

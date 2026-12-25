@@ -276,7 +276,10 @@ fn invoke_js_entry(handle: Handle, args: &[Value]) -> Result<Value, CallbackErro
     let entry = Registry::global()
         .get_typed::<JsEntry>(handle)
         .ok_or(CallbackError::InvalidHandle(handle))?;
-    if entry.thread != 0 && entry.thread != super::thread::current_thread_id() {
+    if entry.thread != 0
+        && (entry.thread != super::thread::current_thread_id()
+            || !super::thread::is_js_thread(entry.thread))
+    {
         // The trampoline belongs to another isolate: calling it from
         // here would cross a JS-thread boundary (undefined behavior
         // for bun:ffi JSCallbacks).
@@ -555,6 +558,9 @@ fn invoke_js_entry_wait(
         }
         entry.thread
     };
+    if thread != 0 && !super::thread::is_js_thread(thread) {
+        return Err(CallbackError::LoopStopped);
+    }
     if ensure_js_thread().is_ok() {
         return invoke_js_entry(handle, args);
     }
@@ -656,23 +662,52 @@ mod tests {
     }
 
     #[test]
+    fn retired_owner_cannot_call_a_still_registered_callback() {
+        let _guard = process_state_lock();
+        let result = std::thread::spawn(|| {
+            super::super::thread::set_js_thread().unwrap();
+            // SAFETY: static, ABI-matching function valid for the entire test.
+            let handle = unsafe {
+                bind_js_callback(
+                    CallbackSig::new(ValueType::I32, &[ValueType::I32]),
+                    fake_js_double as extern "C" fn(i32) -> i32 as usize,
+                )
+            }
+            .unwrap();
+            super::super::thread::unset_js_thread().unwrap();
+            let result = invoke_wait(handle, &[Value::I32(21)], Duration::ZERO);
+            assert!(super::super::registry::revoke(handle));
+            result
+        })
+        .join()
+        .unwrap();
+        assert_eq!(result, Err(CallbackError::LoopStopped));
+    }
+
+    #[test]
     fn invoke_wait_js_bound_calls_the_bound_pointer() {
         let _guard = process_state_lock();
         // The dispatch transmutes the bound pointer to the declared C
         // shape; a plain extern "C" fn stands in for the JSCallback.
-        let handle = bind_js_callback(
-            CallbackSig::new(ValueType::I32, &[ValueType::I32]),
-            fake_js_double as extern "C" fn(i32) -> i32 as usize,
-        )
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        let handle = unsafe {
+            bind_js_callback(
+                CallbackSig::new(ValueType::I32, &[ValueType::I32]),
+                fake_js_double as extern "C" fn(i32) -> i32 as usize,
+            )
+        }
         .unwrap();
         let result = invoke_wait(handle, &[Value::I32(21)], Duration::ZERO);
         assert_eq!(result, Ok(Value::I32(42)));
 
         // The bool return (bun:ffi spells it `u8`).
-        let handle = bind_js_callback(
-            CallbackSig::new(ValueType::Bool, &[]),
-            fake_js_ping as extern "C" fn() -> u8 as usize,
-        )
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        let handle = unsafe {
+            bind_js_callback(
+                CallbackSig::new(ValueType::Bool, &[]),
+                fake_js_ping as extern "C" fn() -> u8 as usize,
+            )
+        }
         .unwrap();
         let result = invoke_wait(handle, &[], Duration::ZERO);
         assert_eq!(result, Ok(Value::Bool(true)));
@@ -681,10 +716,13 @@ mod tests {
     #[test]
     fn invoke_wait_js_bound_crosses_strings_as_cstrings() {
         let _guard = process_state_lock();
-        let handle = bind_js_callback(
-            CallbackSig::new(ValueType::I32, &[ValueType::Str]),
-            fake_js_len as extern "C" fn(*const c_char) -> i32 as usize,
-        )
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        let handle = unsafe {
+            bind_js_callback(
+                CallbackSig::new(ValueType::I32, &[ValueType::Str]),
+                fake_js_len as extern "C" fn(*const c_char) -> i32 as usize,
+            )
+        }
         .unwrap();
         let result = invoke_wait(handle, &[Value::Str("héllo".to_owned())], Duration::ZERO);
         // "héllo" is 6 bytes of UTF-8.
@@ -694,7 +732,9 @@ mod tests {
     #[test]
     fn invoke_wait_js_bound_null_pointer_is_rejected() {
         let _guard = process_state_lock();
-        let handle = bind_js_callback(CallbackSig::new(ValueType::Bool, &[]), 0).unwrap();
+        let handle =
+            // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+            unsafe { bind_js_callback(CallbackSig::new(ValueType::Bool, &[]), 0) }.unwrap();
         assert_eq!(
             invoke_wait(handle, &[], Duration::ZERO).err(),
             Some(CallbackError::NullPointer)
@@ -705,10 +745,13 @@ mod tests {
     fn invoke_wait_js_bound_rejects_uncalleble_signatures_early() {
         let _guard = process_state_lock();
         // `Bytes` parameters have no C spelling in the dispatch.
-        let handle = bind_js_callback(
-            CallbackSig::new(ValueType::Unit, &[ValueType::Bytes]),
-            fake_js_ping as extern "C" fn() -> u8 as usize,
-        )
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        let handle = unsafe {
+            bind_js_callback(
+                CallbackSig::new(ValueType::Unit, &[ValueType::Bytes]),
+                fake_js_ping as extern "C" fn() -> u8 as usize,
+            )
+        }
         .unwrap();
         assert_eq!(
             invoke_wait(handle, &[], Duration::ZERO).err(),
@@ -721,7 +764,9 @@ mod tests {
     #[test]
     fn invoke_wait_js_bound_rejects_wrong_typing_without_a_queue() {
         let _guard = process_state_lock();
-        let handle = bind_js_callback(CallbackSig::new(ValueType::Bool, &[]), 0).unwrap();
+        let handle =
+            // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+            unsafe { bind_js_callback(CallbackSig::new(ValueType::Bool, &[]), 0) }.unwrap();
         // The mismatch is detected on the CALLING thread - no timeout
         // wait, no marshal job.
         assert_eq!(

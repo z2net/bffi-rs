@@ -15,10 +15,7 @@
  */
 
 import { createApi, joinOut } from "@z2net/bffi";
-import {
-  createApiFromJson,
-  moduleJson,
-} from "../../crates/bffi-native/.bffi/api.gen.ts";
+import { createApiFromJson, moduleJson } from "../../crates/bffi-native/.bffi/api.gen.ts";
 
 /** The cargo cdylib name for this platform. */
 function defaultLibraryName(): string {
@@ -37,8 +34,9 @@ let repoRoot = import.meta.dir.replaceAll("\\", "/");
 for (let i = 0; i < 2; i++) {
   repoRoot = repoRoot.slice(0, repoRoot.lastIndexOf("/"));
 }
+const smoke = process.argv[2] === "--smoke";
 const libraryPath =
-  process.argv[2] ?? joinOut(repoRoot, "target", "release", defaultLibraryName());
+  (smoke ? undefined : process.argv[2]) ?? joinOut(repoRoot, "target", "release", defaultLibraryName());
 const calls = Number(process.argv[3] ?? 1_000_000);
 const warmupCalls = 50_000;
 const a = 1;
@@ -68,6 +66,13 @@ for (const [label, add] of loaders) {
   }
 }
 
+if (smoke) {
+  specialized[Symbol.dispose]();
+  generic[Symbol.dispose]();
+  console.info("Both loaders returned 3");
+  process.exit(0);
+}
+
 /** Warmup + one timed pass; returns total ms and M calls/s. */
 function bench(add: (x: number, y: number) => number): { ms: number; rate: number } {
   for (let i = 0; i < warmupCalls; i++) {
@@ -89,13 +94,9 @@ const baseline = results[0]?.rate ?? 1;
 
 console.info(`bffi JS boundary benchmark - add(${String(a)}, ${String(b)})`);
 console.info(`library : ${libraryPath}`);
-console.info(
-  `calls   : ${String(calls)} per loader (warmup ${String(warmupCalls)})`,
-);
+console.info(`calls   : ${String(calls)} per loader (warmup ${String(warmupCalls)})`);
 console.info("");
-console.info(
-  "  loader          total ms    M calls/s    vs specialized",
-);
+console.info("  loader          total ms    M calls/s    vs specialized");
 for (const result of results) {
   const ratio = result.rate / baseline;
   console.info(

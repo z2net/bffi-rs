@@ -5,6 +5,251 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 the versioning is [SemVer](https://semver.org/) (`0.x` may break at
 any minor).
 
+## [Unreleased]
+
+### Stability candidate
+
+- Reuse synchronous out slots in the generic loader with separate slots
+  for reentrant calls.
+- Add an opt-in ABI v1 copy-and-release buffer transport for rebuilt
+  cdylibs. Keep the pointer transport available by default.
+- Bound reusable JavaScript-to-Rust callback scratch per library and
+  reserve capacity for byte and string records during wire encoding.
+- Share v1 metadata validation between the loader and code generation.
+  Resolve nullable and async arrays of named types in generic bindings.
+- Reject the v1 iterator return promise when native release fails, with
+  retry available through a subsequent return.
+- Verify the active plugin snapshot and its declaration pointer before
+  retiring an older snapshot offline.
+- Run selected native v2 suites on Linux, Windows and macOS. Add nonpublishing
+  RC staging and host build manifests shared with local package acceptance.
+- Document the v1 stability contract, experimental profiles and the scope of
+  platform evidence. Add `llm.txt` and `llm.md`.
+
+### Experimental owner bindings and delivery
+
+- Rotate ready owner generations on a shared delivery thread while preserving
+  FIFO within each owner and among legacy jobs. Retain callback admission
+  charges through deferred close.
+- Add opt-in `activity-v1` observations for owner polls, registered native
+  handlers and delivered task and stream errors. Preserve the existing
+  owner and registry layouts. Require the new native checks in Linux CI.
+
+- Add opt-in `bffi_impl_v2(async_owned)` methods and revocable
+  `bffi_impl_v2(callback)` Rust handlers with bounded E1 errors and
+  immediate cause accounting. Regenerate typed bindings for these
+  descriptors. V1 remains the default.
+- Run the extended fixture beside the existing Linux native v2 profiles.
+- Add explicit private installation and offline retirement for trusted
+  embedded Linux x64 AOT applications. Sidecars remain the default.
+- Rehearse local package installation, missing dependency recovery and
+  pinned downstream examples with the manual distribution runner.
+
+### Generated v2 bindings
+
+- Typed `load` now accepts inline `diagnostics: "registry-v1"` on owner
+  options. Regenerate existing typed bindings to update their declarations.
+  Classes and push still require an owner. The native ABI is unchanged.
+
+### Native CI
+
+- Run the bounded-1 suites in the existing Linux native job for affected
+  changes. Check for skipped tests and reuse the same builds for Bun 1.4
+  compatibility, including a fixture without registry-v1.
+
+### Bounded-1 inspection and registry snapshots
+
+- Add [`bffi inspect --v2`](docs/ABI-INSPECTOR.md#experimental-bounded-1-report)
+  for bounded-1 metadata, comparisons and explicit trusted probes. Keep v1
+  as the default. Cross-version comparisons cover only a limited projection.
+- Add experimental [`registry-v1`](docs/RUNTIME-DIAGNOSTICS.md#experimental-registry-v1-companion)
+  for owner-local class instances, task and stream handles and push wake
+  slots. Older libraries report unavailable when the companion is missing.
+  The original owner statistics and required ABI checks remain unchanged.
+
+### Experimental classes and diagnostics
+
+- Negotiate `classes` (bit 6) for [owner-local typed classes](docs/TYPE-SUPPORT.md#owner-local-classes-and-callbacks).
+  Release instances explicitly on their creating thread, including after close.
+- Bound structural callback arguments and results on the existing callback ABI.
+  Malformed or trailing result data now fails validation.
+- Export [`runtimeSnapshot`](docs/RUNTIME-DIAGNOSTICS.md), `RuntimeSnapshot` and
+  `SnapshotOptions` from `@z2net/bffi`. Read existing owner counters, safe error
+  labels and optional memory metrics at explicit checkpoints.
+
+### Event loop and experimental owner-v1
+
+- Synchronize global wakeups and the final stop check with each registered
+  runner's wait lock. Bound the regression test's waits for delivery and exit.
+- Resolve bounded-1 export names once per binding and reuse the completion
+  handler for pending owner tasks. Local sync timings improved. See the
+  [measurement limits](ROADMAP.md#session-and-measurement-evidence).
+
+### Installed packages and enum types
+
+- Match v1 enum inference to runtime values. Unit-only variants use
+  strings even with explicit empty field lists. A nonempty payload
+  selects tagged objects for the entire enum.
+- Resolve `createNative()` platform dependencies from the installed
+  module. Keep explicit paths and direct resolver defaults unchanged.
+  Report the lookup directory and recovery steps for missing packages.
+
+### Typed streams and standalone lab
+
+- Batch [typed pull](docs/TYPE-SUPPORT.md#batched-pull-and-bounded-push)
+  and add experimental bounded push for a single owned Rust iterator.
+  Push requires owner-v1, with targeted wakeups and explicit pumping.
+- Add a [Linux standalone lab](docs/BUN-STANDALONE-LAB.md) for sidecar
+  delivery and a one-shot embedded fixture with manual retirement.
+
+### Mixed typed delivery and plugin declarations
+
+- Add [mixed typed bindings](docs/TYPE-SUPPORT.md) for sync, tasks and
+  ready pull. E1 distinguishes error families sharing a code and carries
+  positional payloads and an optional immediate cause.
+- Expose declaration paths for imported aliases through the optional
+  [Bun plugin callback](docs/BUN-PLUGIN.md). Coordinate writers per target,
+  retain immutable snapshots and provide explicit offline maintenance.
+
+### Dispatch and typed sync
+
+- Reduce argument copying in generic v1 calls and select the numeric
+  argument path once after validation. Keep arity and status checks.
+- Add an experimental [typed sync aggregation](docs/TYPE-SUPPORT.md)
+  under bounded-1 with source-derived descriptors, explicit generic
+  opt-in and generated bindings. It supports multiple arguments and
+  nested data with framework E1 failures. It cannot mix with the
+  original task and stream aggregation.
+
+### Experimental owner lifecycle
+
+- Add opt-in [owner-v1](docs/RUNTIME-V2.md#experimental-owner-v1) for
+  bounded-1. Managed close waits for tracked native work and JS cleanup.
+  The default loader keeps request-only disposal. Per-context limits,
+  delivery counters and bounded pumping leave the shared executor running.
+
+### Opt-in runtime v2
+
+- Add [bounded-1](docs/RUNTIME-V2.md) for one u64 input and a u32
+  result or stream item. Generic and generated callers verify the BFF2
+  probe and receive BFER errors on supported channels. The existing
+  static profile stays non-loadable. The CLI and default runtime use v1.
+
+### Wire encoding and static metadata
+
+- Share one wire v1 writer across generated and generic composite argument
+  paths. Each call owns its bytes. The existing `encodeValue` append API,
+  v1 metadata and wire tags are preserved.
+- Add optional Rust descriptors and [static schema v2](docs/SCHEMA-V2.md)
+  sealing, validation and comparison. The experimental profile rejects
+  native loading. Default bindings and the CLI continue to use v1.
+
+### Sessions and profiling
+
+- Add opt-in `manageSession` at the package root and `@z2net/bffi/runtime`.
+  Closing seals new starts and reports `closed`, `pending` or `timeout`.
+  Supply a nonblocking owner-thread pump to drain outstanding deliveries.
+  Legacy disposal still requests cleanup and keeps the library mapped.
+- Add the manual Linux `bun run profile:compare` baseline for direct,
+  generated and generic calls in JIT and AOT. Standard profile JSON stays
+  at schema 2. The separate comparison document uses comparisonSchema 1.
+
+### Development
+
+- Give parallel hazard tests distinct marker addresses to avoid observing
+  another test’s active publication.
+- Share Bun entry points for release, Tokio, feature checks, native tests,
+  profiling fixtures and packaging builds across local development and CI.
+  `bun run build` now emits the reference metadata and target/reference.gen.ts.
+- Check the locked dependency policy with optional features enabled.
+  Update serde_json and Tokio for RustSec advisories and replace yanked
+  serde family and pin-project-lite versions in Cargo.lock.
+- Pin the isolated fuzz nightly and add bounded host-aware smoke runs.
+  Align editor tasks and translated contributor guides with Bun 1.5.0.
+
+### Integration
+
+- Validate named records, enum payloads and nullable sequences before
+  code generation or inspection. Report the offending JSON path for
+  unknown types and inline cycles. See [wire validation](docs/WIRE-VALIDATION.md).
+- Keep inspector JSON v1 and exit codes, add staged failures, native
+  verification status and `comparison.structuredChanges`. Shared validation
+  now rejects incompatible known TS and ABI pairs.
+- Register multiple trusted crates by alias in `Bun.build`, retain
+  `bffi:local` (including JS without Bun types) and expose `openCallbacks()`.
+  Registry declaration generation uses `@types/bun`. Rebuild emitters that omit
+  the ABI version or exports hash. Ship sidecars with the application.
+- Migrate profiler reports to `schemaVersion: 2` and `runs[].scenarios`.
+  Iterations count operations per scenario, with stream elements separate.
+  `--mode aot` runs AOT alone and `--aot` retains the JIT/AOT pair.
+- Select the short profiling smoke independently from the native matrix.
+  Full profiling stays manual. Linux x64 verified locally, other hosts pending.
+
+### Developer tools
+
+- Inspect local manifests with `bffi inspect` or `inspect()`. Native
+  handshake requires an explicit trusted library path.
+- Build one trusted Cargo project via `@z2net/bffi/plugin` and ship the
+  sidecar. Add bounded host measurements via `bun run profile`.
+- Designate Bun 1.5.x as the bffi LTS line and 1.4.x from 1.4.2 as
+  best effort. Keep 1.5.0 required and Linux 1.4 smoke checks advisory.
+- Use Bun's built-in lint, check, fmt and test commands. Preserve custom
+  lint rules, remove direct Oxlint and TypeScript dependencies and format
+  authored TypeScript separately from generated files.
+
+### Diagnostics
+
+- Add opt-in `check` and `doctor` JSON v1 and bounded `--diff` locations.
+  Validate explicit config paths and improve CLI stage and recovery hints.
+- Report module and binary disagreements, expose `BffiNativeError` and
+  `resolveFeatures`, and improve E001 and E003 macro help.
+- Exercise split Bun 1.5 declaration output in JS CI. Runtime floor stays
+  at 1.4.2 and package publication formats are unchanged.
+- Keep the disposal registry shared across the five public entry points
+  in the Bun declaration smoke test. Verify both API factories against a
+  native typed error and retain the first changed line on Bun 1.4.2.
+
+### Changed
+
+- Development, CI and release tools use Bun 1.5.0 and `@types/bun`
+  1.5.0; the existing Bun 1.4.2 runtime floor is retained.
+- CI plans checks from the change set with a single required status;
+  the CD pipeline validates annotated tags on main and version pins,
+  builds all eight platform packages before publication, and publishes
+  the dependency families in order.
+- Raw Rust callback/resolver/wake-address APIs explicitly require
+  `unsafe`. Callers must uphold the ABI, owning thread and lifetime
+  contracts; ordinary JS APIs keep their existing signatures.
+
+### Fixed
+
+- Generated factories now run the runtime handshake, infer task and stream
+  declarations and expose disposal. Regenerate TypeScript with the matching loader.
+- Encode optional ABI slots consistently, preserve non-null empty strings and
+  bytes, reject NUL in cstrings and diagnose mismatched return slots.
+- Revoke queued stream wakes before closing JS trampolines, release terminal
+  handles and surface native producer errors. Older libraries use polling
+  without the additive `bffi_stream_set_wake_v2` capability.
+- Build nested CLI scaffolds via their own manifest and descriptor emitter.
+  Preserve existing files and diagnose stale generated output in `check`.
+
+
+- Atomically claim a live handle generation before removal; stale
+  handles cannot unlink a recycled object. Retire-list reclamation
+  never runs user destructors while its mutex is held.
+- Preserve async wakes during polling, prevent cancelled tasks from
+  republishing, retire attached terminal tasks, and settle Promise
+  rejection when a Rust error contains NUL. Keep resolver trampolines
+  alive until delivery and close outside the native callback stack.
+- Validate callback ownership and raw arguments; failed binds and
+  repeated disposal no longer leak trampolines or close an active one.
+- Preserve transient buffer/error ownership on JS exceptions and
+  finish remaining resource disposal even if one closer fails.
+- Support negative i64 wire values without weakening native u64 checks;
+  reject truncated boolean and invalid UTF-8 records.
+- Correct Bun 1.5 subprocess exit-code typing and await asynchronous
+  test assertions.
+
 ## [0.2.3] - 2026-09-21
 
 A release-pipeline hotfix: 0.2.2 shipped the loader and the CLI at

@@ -1,5 +1,8 @@
 # 为 bffi-rs 做贡献
 
+bffi 将 Bun 1.5.x 作为项目的 LTS 系列，开发、必需的 CI 和发布固定使用 1.5.0。
+Bun 1.4.x 从 1.4.2 起仅尽力兼容 (BE)，不维护独立实现。这是 bffi 自身的支持策略。
+
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/CONTRIBUTING.md) | **[简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/CONTRIBUTING.md)**
 
 感谢你有兴趣参与贡献。
@@ -20,34 +23,31 @@
 ### 要求
 
 - **Rust / Cargo 1.98.0**(已锁定)
-- **Bun >= 1.4.2**
+- **Bun 1.5.0** 用于开发和 CI (最低运行时版本 1.4.2)
 - Git
 
 ```bash
 # Install / select Rust toolchain
 rustup toolchain install 1.98.0
-rustup default 1.98.0
 
 # Clone
 git clone https://github.com/z2net/bffi-rs.git
 cd bffi-rs
 
 # JS tooling
-bun install
+bun install --frozen-lockfile
 ```
 
 ### 常用命令
 
-```bash
-bun run lint          # oxlint
-bun run typecheck     # TypeScript 检查
-bun run build         # 构建参考 cdylib(release)
-bun run test:js       # 运行包的单元测试(bun test packages)
-bun run ci            # 完整 CI 等价:lint、typecheck、fmt、clippy、测试、JS 测试
-cargo fmt
-cargo clippy
-cargo check
-cargo test
+在仓库根目录开发时请参阅[命令表](../../CONTRIBUTING.md#useful-commands)。
+构建会生成 cdylib、元数据和 target/reference.gen.ts。
+
+```sh
+bun run check
+bun run fmt:check
+bun run ci
+bun run test:native
 ```
 
 ---

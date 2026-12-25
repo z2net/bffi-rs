@@ -31,14 +31,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import {
-  ErrorCode,
-  decodeUtf8,
-  makeReadBuffer,
-  setJsThread,
-  sym,
-  type FfiLib,
-} from "#bffi";
+import { ErrorCode, decodeUtf8, makeReadBuffer, setJsThread, sym, type FfiLib } from "#bffi";
 
 /** The release cdylib name of the `bffi-native` reference crate. */
 const CDYLIB_NAME =

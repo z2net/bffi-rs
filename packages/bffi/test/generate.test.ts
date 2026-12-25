@@ -113,11 +113,21 @@ describe("renderModule", () => {
     // wire helpers; the generated module imports the PUBLIC package
     // name (the internal `#bffi` aliases are for this repo's own
     // sources).
-    expect(rendered).toContain('import { dlopen, ptr } from "bun:ffi";');
+    expect(rendered).toContain('import { ptr } from "bun:ffi";');
     expect(rendered).toContain('} from "@z2net/bffi";');
     expect(rendered).toContain("const moduleJson = {");
     expect(rendered).toContain("as const satisfies ModuleJson;");
-    expect(rendered).toContain("export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>");
+    expect(rendered).toContain(
+      "export function createApiFromJson(\n" +
+        "  libraryPath: string,\n" +
+        "  options?: { bufferCopyRelease?: boolean },\n" +
+        "): ApiOf<typeof moduleJson>",
+    );
+    expect(rendered).toContain(
+      "const lib: FfiLib = options === undefined\n" +
+        "    ? initializeLib(moduleJson, libraryPath)\n" +
+        "    : initializeLib(moduleJson, libraryPath, options);",
+    );
     expect(rendered).toContain("export type Api = ReturnType<typeof createApiFromJson>;");
   });
 
@@ -129,9 +139,11 @@ describe("renderModule", () => {
     // Exact positional parameters annotated through TsOf.
     expect(rendered).toContain('a0: TsOf<"number", typeof moduleJson>');
     // The arity check is exact.
-    expect(rendered).toContain('if (arguments.length !== 2) {');
+    expect(rendered).toContain("if (arguments.length !== 2) {");
     // Task returns wrap through the runtime.
-    expect(rendered).toContain('wrapTask(lib, (out_compute[0] ?? 0n), "Promise<number>", moduleJson) as unknown as TsOf<"Promise<number>", typeof moduleJson>');
+    expect(rendered).toContain(
+      'wrapTask(lib, (out_compute[0] ?? 0n), "Promise<number>", moduleJson) as unknown as TsOf<"Promise<number>", typeof moduleJson>',
+    );
     // Classes: the constructor writes this.handle (no value return).
     expect(rendered).toContain("      this.handle = (out_counter_constructor[0] ?? 0n);");
     expect(rendered.includes("return (out_counter_constructor")).toBeFalse();
@@ -203,8 +215,8 @@ describe("renderModule", () => {
     expect(withComposites).toContain(
       '/**\n * A geometric shape.\n */\nexport type Shape = TsOf<"Shape", typeof moduleJson>;\n',
     );
-    const pointAt = withComposites.indexOf('export type Point = ');
-    const shapeAt = withComposites.indexOf('export type Shape = ');
+    const pointAt = withComposites.indexOf("export type Point = ");
+    const shapeAt = withComposites.indexOf("export type Shape = ");
     expect(shapeAt).toBeGreaterThan(pointAt);
     // A module without composites emits no alias block (the Shape
     // function goes with its table - the validator rejects the
@@ -303,5 +315,106 @@ describe("golden", () => {
     }
     const committed = await Bun.file(GOLDEN_PATH).text();
     expect(rendered).toBe(committed.replace(/\r\n/g, "\n"));
+  });
+});
+
+test("codegen pinpoints out-of-range hash metadata", () => {
+  expect(() => renderModule({ ...FIXTURE, exportsHash: "18446744073709551616" })).toThrow(
+    "$.exportsHash: expected a decimal u64 string",
+  );
+});
+
+test("codegen rejects an out slot narrower than the shim write", () => {
+  const functions = [{ ...FIXTURE.functions[0], out: "u8" }];
+  expect(() => renderModule({ ...FIXTURE, functions })).toThrow("$.functions[0].out");
+});
+
+test("codegen rejects individually known but incompatible ABI and TS types", () => {
+  const params = [{ name: "id", abi: "u64", ts: "string" }];
+  const functions = [{ ...FIXTURE.functions[0], params }];
+  expect(() => renderModule({ ...FIXTURE, functions })).toThrow(
+    "$.functions[0].params[0].ts: incompatible TS type for ABI u64",
+  );
+});
+
+const field = (name: string, ts: string) => ({ name, ts, docs: [] });
+
+describe("schema v1 wire contracts", () => {
+  const record = (name: string, ...fields: ReturnType<typeof field>[]) => ({ name, docs: [], fields });
+  const tree = record("Tree", field("children", "Tree[]"), field("shape", "Shape | null"));
+  const result = (abi: string, ts: string) => ({
+    ...FIXTURE,
+    records: [tree],
+    functions: [{ ...FIXTURE.functions[2], ret: { abi, ts } }],
+  });
+
+  test("resolves named items in transport context and checks nested arity", () => {
+    for (const [abi, ts] of [
+      ["task", "Promise<Tree[] | null>"],
+      ["stream", "AsyncIterableIterator<Shape>"],
+      ["stream", "AsyncIterableIterator<bigint | Error>"],
+      ["buffer", "Uint8Array[] | null"],
+      ["handle", "bigint"],
+    ] as const)
+      expect(() => renderModule(result(abi, ts))).not.toThrow();
+    for (const [abi, ts] of [
+      ["task", "Promise<Promise<number>>"],
+      ["task", "Promise<number | null>"],
+      ["task", "Promise<Tree, Shape>"],
+      ["stream", "AsyncIterableIterator<Tree[]>"],
+      ["stream", "AsyncIterableIterator<void>"],
+      ["buffer", "Tree[][]"],
+      ["buffer", "number"],
+      ["buffer", "Unknown[] | null"],
+    ] as const)
+      expect(() => renderModule(result(abi, ts))).toThrow("$.functions[0].ret.ts");
+  });
+
+  test("a sequence breaks a layout cycle, repeated references are not cycles", () => {
+    const pair = record("Pair", field("left", "Tree"), field("right", "Tree"));
+    expect(() => renderModule({ ...FIXTURE, records: [pair, tree] })).not.toThrow();
+    const recursive = record("Tree", field("parent", "Pair | null"));
+    expect(() => renderModule({ ...FIXTURE, records: [pair, recursive] })).toThrow(
+      "$.records[1].fields[0].ts: recursive inline wire type",
+    );
+    expect(() => renderModule({ ...FIXTURE, records: [record("Shape")] })).toThrow(
+      "$.enums[0].name: duplicate",
+    );
+  });
+
+  test("reports the declaration site of invalid payloads and incompatible slots", () => {
+    const broken = {
+      ...FIXTURE,
+      records: [record("Tree", field("children", "Missing[]"))],
+      enums: [
+        {
+          name: "Shape",
+          docs: [],
+          variants: [{ name: "Circle", docs: [], fields: [field("_0", "Promise<Tree>")] }],
+        },
+      ],
+      errors: [
+        {
+          name: "Lookup",
+          docs: [],
+          variants: [{ name: "Missing", docs: [], code: "0x1001", fields: [field("id", "void")] }],
+        },
+      ],
+      classes: [
+        { ...FIXTURE.classes[0], fields: [{ ...field("value", "string"), export: "get", out: "u32" }] },
+      ],
+    };
+    try {
+      renderModule(broken);
+      throw new Error("expected schema diagnostics");
+    } catch (error) {
+      if (!(error instanceof SchemaValidationError)) throw error;
+      expect(error.issues.map((issue) => issue.path)).toEqual([
+        "$.classes[0].fields[0].ts",
+        "$.records[0].fields[0].ts",
+        "$.enums[0].variants[0].fields[0].ts",
+        "$.errors[0].variants[0].fields[0].ts",
+      ]);
+    }
   });
 });

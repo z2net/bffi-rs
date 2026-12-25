@@ -1,28 +1,65 @@
 name: CI
 
-# CI parity with `bun run ci`, spread across the operating systems the
+# Local `bun run ci` checks plus selected jobs across the operating systems the
 # foundation is expected to support. The macOS runner is arm64, which
 # exercises the aarch64 NEON UTF-8 validation path.
 on:
   # every pull request is checked regardless of its target branch (stacked
   # feature PRs must be validated too); pushes are limited to the mainlines
+  workflow_call:
+    inputs:
+      force-full:
+        type: boolean
+        default: true
   pull_request:
   push:
     branches: [main, dev/main]
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.paths.outputs.rust }}
+      js: ${{ steps.paths.outputs.js }}
+      native: ${{ steps.paths.outputs.native }}
+      profile: ${{ steps.paths.outputs.profile }}
+      supply: ${{ steps.paths.outputs.supply }}
+      rust-os: ${{ steps.paths.outputs.rust-os }}
+      native-matrix: ${{ steps.paths.outputs.native-matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan checks from the diff
+        id: paths
+        env:
+          FORCE_FULL: ${{ inputs.force-full }}
+        run: |
+          python3 .github/scripts/test-ci-plan.py
+          python3 .github/scripts/ci-plan.py
+
   rust:
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.plan.outputs.rust-os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@1.98.0
         with:
@@ -30,28 +67,30 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
       - name: cargo fmt
-        run: cargo fmt --check
+        run: bun run fmt:rust:check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: bun run clippy
 
       - name: cargo test (debug)
-        run: cargo test --workspace
+        run: bun run test:rust
 
       # release configuration on one OS keeps the matrix cheap while still
       # covering the optimized build of the lock-free and SIMD code
       - name: cargo test (release)
         if: matrix.os == 'ubuntu-latest'
-        run: cargo test --workspace --release
+        run: bun run test:release
 
       # the tokio opt-in feature of the async module: keep the gated code
       # compiling and tested (one OS keeps the matrix cheap)
       - name: cargo test bffi-async (tokio feature)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo clippy -p bffi --features tokio --all-targets -- -D warnings
-          cargo test -p bffi --features tokio
+        run: bun run test:tokio
 
       # minimal feature slices must compile: the facade re-exports are
       # feature-gated, and this step keeps them from rotting (one OS,
@@ -60,67 +99,204 @@ jobs:
       # historical spellings.
       - name: cargo check bffi (feature slices)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          cargo check -p bffi --no-default-features
-          cargo check -p bffi --no-default-features --features core
-          cargo check -p bffi --no-default-features --features types
-          cargo check -p bffi --no-default-features --features error
-          cargo check -p bffi --no-default-features --features dts
-          cargo check -p bffi --no-default-features --features object
-          cargo check -p bffi --no-default-features --features build
-          cargo check -p bffi --no-default-features --features callback
-          cargo check -p bffi --no-default-features --features event-loop
-          cargo check -p bffi --no-default-features --features stream
-          cargo check -p bffi --no-default-features --features class
-          cargo check -p bffi --no-default-features --features macros,async
+        run: bun run check:features
 
   js:
+    needs: plan
+    if: needs.plan.outputs.js == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: "1.5.0"
 
-      # the unit-test suite is mock-based: lint, typecheck and
-      # `bun test packages` never invoke cargo, so no Rust toolchain
-      # is installed in this job
+      # The mock unit tests run independently of the real native E2E matrix.
       - name: bun install
         run: bun install --frozen-lockfile
 
-      - name: oxlint
+      - name: Bun lint
         run: bun run lint
 
-      - name: tsc
+      - name: Bun format
+        run: bun run fmt:js:check
+
+      - name: Bun type check
         run: bun run typecheck
 
-      - name: bun unit tests (packages)
-        run: bun test packages
+      - name: Check Bun declaration outputs and shared runtime state
+        run: bun run check:library
+
+      - uses: dtolnay/rust-toolchain@1.98.0
+        if: needs.plan.outputs.profile == 'true'
+        with:
+          components: rustfmt, clippy
+
+      - name: Prepare the bounded Linux profile smoke
+        if: needs.plan.outputs.profile == 'true'
+        run: |
+          bun run check:profile
+          bun run build:profile
+
+      - name: Bun unit tests and selected profile smoke
+        env:
+          BFFI_PROFILE_E2E: ${{ needs.plan.outputs.profile == 'true' && '1' || '0' }}
+        run: bun run test:js
+
+  native-e2e:
+    needs: plan
+    if: needs.plan.outputs.native == 'true'
+    name: native E2E (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.native-matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      BFFI_E2E: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@1.98.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build, check generated API and run isolated v1 suites
+        if: matrix.v1
+        env:
+          BFFI_COMPAT_OUTPUT: ${{ runner.temp }}/bffi-consumer
+        run: |
+          bun scripts/artifact-manifest.ts reference
+          bun run check:generated
+          bun run build:async
+          bun scripts/test-native.ts --v1-only
+
+      - name: Build and verify native v2 profiles
+        if: matrix.v2
+        run: bun scripts/test-native.ts --v2-only
+
+      - name: Verify sync, async, callback and pull stream delivery in two Workers
+        if: matrix.v2
+        run: bun packages/bffi/test/testdata/owner-scale.ts after 2 20
+
+      - name: Best-effort Bun 1.4 compatibility (Linux x64)
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        continue-on-error: true
+        env:
+          V1: ${{ matrix.v1 }}
+          V2: ${{ matrix.v2 }}
+          COMPAT_DIR: ${{ runner.temp }}/bffi-compat
+          CONSUMER: ${{ runner.temp }}/bffi-consumer/main.js
+          PR: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        run: |
+          check_suites() {
+            if [[ "$V1" == true ]]; then
+              "$runtime" test packages/bffi/test/inspect.test.ts packages/bffi-cli/test/inspect.test.ts || return 1
+              "$runtime" test packages/bffi/test/e2e-async.test.ts || return 1
+              "$runtime" test packages/bffi/test/e2e-string-return.test.ts || return 1
+              test "$("$runtime" "$CONSUMER")" = "42 true" || return 1
+            fi
+            if [[ "$V2" == true ]]; then
+              "$runtime" scripts/test-native.ts --v2-reuse || return 1
+            fi
+          }
+          versions=(1.4.2)
+          if [[ "$PR" != true ]]; then versions+=(1.4.3 1.4.4 1.4.5); fi
+          failed=0
+          for version in "${versions[@]}"; do
+            dir="$COMPAT_DIR/$version"
+            mkdir -p "$dir"
+            printf '{"private":true,"dependencies":{"@oven/bun-linux-x64":"%s"}}' "$version" > "$dir/package.json"
+            runtime="$dir/node_modules/@oven/bun-linux-x64/bin/bun"
+            if ! (cd "$dir" && bun install --ignore-scripts) ||
+               ! test "$("$runtime" --version)" = "$version" ||
+               ! check_suites; then
+              echo "::warning::Best-effort compatibility failed on Bun $version"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Smoke-test generated and generic loaders
+        if: matrix.v1
+        run: bun run bench --smoke
 
   # supply-chain policy: license/ban/source checks are strict, the
   # RUSTSEC advisory scan is informational until 1.0 (known advisories
   # in dependencies must not block CI). One OS, no compilation -
   # cargo-deny/cargo-audit only resolve the dependency graph.
   supply-chain:
+    needs: plan
+    if: needs.plan.outputs.supply == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       # match the rust/js jobs: the pinned toolchain, installed once
       - uses: dtolnay/rust-toolchain@1.98.0
 
       - uses: Swatinem/rust-cache@v2
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
       - uses: taiki-e/install-action@cargo-deny
 
       - name: cargo deny check (advisories, bans, licenses, sources)
-        run: cargo deny check
+        run: bun run deny
 
-      # advisories are informational until 1.0
+      # cargo-deny blocks vulnerabilities. Only this extra audit is informational.
       - uses: taiki-e/install-action@cargo-audit
 
       - name: cargo audit
         continue-on-error: true
-        run: cargo audit
+        run: bun run audit:rust
+
+
+  # Require this stable check in branch protection. Skips are only valid
+  # when the planner explicitly marked that component unnecessary.
+  gate:
+    name: CI gate
+    if: always()
+    needs: [plan, rust, js, native-e2e, supply-chain]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PLAN_RESULT: ${{ needs.plan.result }}
+      RUST_EXPECTED: ${{ needs.plan.outputs.rust }}
+      JS_EXPECTED: ${{ needs.plan.outputs.js }}
+      NATIVE_EXPECTED: ${{ needs.plan.outputs.native }}
+      SUPPLY_EXPECTED: ${{ needs.plan.outputs.supply }}
+      RUST_RESULT: ${{ needs.rust.result }}
+      JS_RESULT: ${{ needs.js.result }}
+      NATIVE_RESULT: ${{ needs.native-e2e.result }}
+      SUPPLY_RESULT: ${{ needs.supply-chain.result }}
+    steps:
+      - name: Check that every planned job succeeded
+        run: |
+          test "$PLAN_RESULT" = success
+          for job in RUST JS NATIVE SUPPLY; do
+            expected="${job}_EXPECTED"
+            result="${job}_RESULT"
+            case "${!expected}:${!result}" in
+              true:success|false:skipped) ;;
+              *) echo "Unexpected status: $job ${!expected}:${!result}"; exit 1 ;;
+            esac
+          done

@@ -5,49 +5,133 @@
  * {@link makeLibDisposer} - attached to every `Api` as
  * `[Symbol.dispose]` - runs all of them. This is the JS half of the
  * `using` contract (Bun 1.4 executes it natively): `await using api =
- * await bffi({...})` leaves no JSCallback trampoline behind.
+ * await bffi({...})` requests cancellation. Keep pumping until delivery.
  */
 import type { FfiLib } from "#bffi/runtime/error.ts";
 
 /** The closer sets, keyed by the dlopen'ed symbol table object. */
 const REGISTRY = new WeakMap<FfiLib, Set<() => void>>();
+// These closers request retirement. Only their final cleanup can remove them.
+const DEFERRED = new WeakSet<() => void>();
+const OWNERS = new WeakMap<Disposable[typeof Symbol.dispose], FfiLib>();
+const ACK = new WeakMap<FfiLib, () => boolean>();
+const DISPOSING = new WeakSet<FfiLib>();
 
 /** Registers a closer for `lib`; returns the live set (removing the
  * closer from it unregisters - an explicitly revoked callback no
  * longer needs the Api-level dispose). */
-export function registerDisposer(lib: FfiLib, closer: () => void): Set<() => void> {
+export function registerDisposer(lib: FfiLib, closer: () => void, deferred = false): Set<() => void> {
   let set = REGISTRY.get(lib);
   if (set === undefined) {
     set = new Set();
     REGISTRY.set(lib, set);
   }
+  if (deferred) DEFERRED.add(closer);
   set.add(closer);
   return set;
 }
 
-/** Runs every registered closer for `lib` and clears the set.
+/** Runs every registered closer for `lib` and retains unfinished deliveries.
  * Idempotent per close: the closers themselves are idempotent. */
 export function disposeLib(lib: FfiLib): void {
   const set = REGISTRY.get(lib);
-  if (set === undefined) {
-    return;
+  if (set === undefined || DISPOSING.has(lib)) return;
+  DISPOSING.add(lib);
+  const errors: unknown[] = [];
+  try {
+    const pending = Array.from(set);
+    for (const closer of pending) {
+      if (!set.has(closer)) continue;
+      try {
+        closer();
+        if (!DEFERRED.has(closer)) set.delete(closer);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  } finally {
+    DISPOSING.delete(lib);
+    if (set.size === 0) REGISTRY.delete(lib);
   }
-  REGISTRY.delete(lib);
-  for (const closer of set) {
-    closer();
-  }
+  if (errors.length > 0) throw new AggregateError(errors, "bffi disposal failed");
 }
 
 /**
  * The `[Symbol.dispose]` implementation every Api carries: retires
  * the JS-side trampolines created against this library. The dlopen'ed
- * library itself stays loaded (bun:ffi has no dlclose) - dispose
- * claims the CALLBACK surface, not the code.
+ * library stays loaded because pending deliveries can still call into it.
  */
-export function makeLibDisposer(lib: FfiLib): { [Symbol.dispose](): void } {
+export function makeLibDisposer(lib: FfiLib, acknowledged?: () => boolean): { [Symbol.dispose](): void } {
+  const dispose = (): void => disposeLib(lib);
+  OWNERS.set(dispose, lib);
+  if (acknowledged) ACK.set(lib, acknowledged);
+  return { [Symbol.dispose]: dispose };
+}
+
+export interface SessionCloseOptions {
+  /** Synchronous non-blocking owner-thread drain. Omit for request only. */
+  pump?: () => unknown;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+export type SessionCloseResult = "closed" | "pending" | "timeout";
+
+interface SessionState {
+  phase: "open" | "closing" | "closed";
+  active: number;
+  draining: boolean;
+}
+
+const SESSIONS = new WeakMap<FfiLib, SessionState>();
+
+/** Transfer an API into an explicit admission gate. Start native work
+ * synchronously inside run, and await its result outside. Never retain
+ * the raw API or start operations through aliases after transfer. */
+export function manageSession<T extends Disposable>(api: T) {
+  const lib = OWNERS.get(api[Symbol.dispose]);
+  if (!lib) throw new TypeError("expected an API from this bffi runtime");
+  const state: SessionState = SESSIONS.get(lib) ?? { phase: "open", active: 0, draining: false };
+  SESSIONS.set(lib, state);
+  const finished = (): boolean =>
+    !DISPOSING.has(lib) && !REGISTRY.get(lib)?.size && (ACK.get(lib)?.() ?? true);
   return {
-    [Symbol.dispose](): void {
-      disposeLib(lib);
+    get state(): SessionState["phase"] {
+      return state.phase;
+    },
+    run<R>(start: (api: T) => R): R {
+      if (state.phase !== "open") throw new Error("bffi session is closing or closed");
+      state.active++;
+      try {
+        return start(api);
+      } finally {
+        state.active--;
+      }
+    },
+    async close({ pump, timeoutMs, signal }: SessionCloseOptions): Promise<SessionCloseResult> {
+      if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new RangeError("invalid timeoutMs");
+      if (state.phase === "closed") return "closed";
+      if (state.draining) return "pending";
+      state.phase = "closing";
+      state.draining = true;
+      const deadline = performance.now() + timeoutMs;
+      try {
+        // A callback can request close before its enclosing export
+        // has returned the handle that still needs to be attached.
+        if (state.active || DISPOSING.has(lib)) await Bun.sleep(0);
+        disposeLib(lib);
+        while (!finished()) {
+          if (!pump || signal?.aborted) return "pending";
+          if (performance.now() >= deadline) return "timeout";
+          pump();
+          // Let native stacks unwind and deferred trampoline cleanup run.
+          await Bun.sleep(0);
+        }
+        state.phase = "closed";
+        return "closed";
+      } finally {
+        state.draining = false;
+      }
     },
   };
 }

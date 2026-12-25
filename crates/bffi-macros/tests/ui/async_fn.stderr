@@ -1,6 +1,6 @@
 error: bffi[E001]: unsupported function shape: async function
-         = help: plain `fn`s only in P1
-         = note: boundary rules: DESIGN.md (https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md)
+         = help: replace #[bffi] with #[bffi_async] or remove async
+         = note: async exports require bffi_async_abi!() and an event-loop pump
  --> tests/ui/async_fn.rs:5:1
   |
 5 | async fn f() {}

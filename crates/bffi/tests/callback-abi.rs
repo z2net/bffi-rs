@@ -62,7 +62,8 @@ fn bind_body_accepts_the_extended_tag_matrix() {
     // The wry IPC signature: `unit(str)` - a void-returning callback
     // taking one cstring.
     let mut slot: u64 = 0;
-    let status = bind_body(wire::TAG_UNIT, &[wire::TAG_STR], 0xBEEF, &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { bind_body(wire::TAG_UNIT, &[wire::TAG_STR], 0, &mut slot) };
     assert_eq!(status, ErrorCode::Ok);
     let info = bffi::bffi_callback::js_callback(bffi::bffi_core::Handle::from_raw(slot))
         .expect("the bound slot is readable");
@@ -74,7 +75,8 @@ fn bind_body_accepts_the_extended_tag_matrix() {
 
     // `Bytes` binds too (the dispatch is what rejects it later).
     let mut slot: u64 = 0;
-    let status = bind_body(wire::TAG_BYTES, &[], 0, &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { bind_body(wire::TAG_BYTES, &[], 0, &mut slot) };
     assert_eq!(status, ErrorCode::Ok);
     assert!(revoke_body(slot) == ErrorCode::Ok.as_u32());
 }
@@ -154,7 +156,8 @@ fn invoke_body_carries_u64_and_composite_args() {
     Value::U64(u64::MAX).encode_into(&mut bytes);
     Value::Wire(vec![wire::TAG_RECORD, 0, 0, 0, 0]).encode_into(&mut bytes);
     let mut slot: u64 = 0;
-    let status = invoke_body(handle.as_u64(), &bytes, &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { invoke_body(handle.as_u64(), &bytes, &mut slot) };
     assert_eq!(status, ErrorCode::Ok);
     assert!(revoke_body(handle.as_u64()) == ErrorCode::Ok.as_u32());
 }
@@ -186,7 +189,8 @@ fn encode_result_writes_one_wire_record() {
 #[test]
 fn bind_body_stores_the_signature_and_pointer() {
     let mut slot: u64 = 0;
-    let status = bind_body(wire::TAG_I32, &[wire::TAG_I32], 0xDEAD_BEEF, &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { bind_body(wire::TAG_I32, &[wire::TAG_I32], 0, &mut slot) };
     assert_eq!(status, ErrorCode::Ok);
     assert_ne!(slot, 0, "a fresh handle must be written");
 
@@ -196,7 +200,7 @@ fn bind_body_stores_the_signature_and_pointer() {
         info.sig,
         CallbackSig::new(ValueType::I32, &[ValueType::I32])
     );
-    assert_eq!(info.ptr, 0xDEAD_BEEF);
+    assert_eq!(info.ptr, 0);
 
     assert!(revoke_body(slot) == ErrorCode::Ok.as_u32());
 }
@@ -204,13 +208,15 @@ fn bind_body_stores_the_signature_and_pointer() {
 #[test]
 fn bind_body_rejects_unknown_signature_tags() {
     let mut slot: u64 = 0;
-    let status = bind_body(200, &[wire::TAG_I32], 0, &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { bind_body(200, &[wire::TAG_I32], 0, &mut slot) };
     assert_eq!(status, ErrorCode::InvalidArgument);
     let error = take_last_error().expect("a last error is stored");
     assert!(error.message.contains("unknown callback return tag 200"));
 
     // Tag 50 is outside the framework-wide wire table.
-    let status = bind_body(wire::TAG_I32, &[50], 0, &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { bind_body(wire::TAG_I32, &[50], 0, &mut slot) };
     assert_eq!(status, ErrorCode::InvalidArgument);
     let error = take_last_error().expect("a last error is stored");
     assert!(
@@ -222,7 +228,8 @@ fn bind_body_rejects_unknown_signature_tags() {
 
 #[test]
 fn bind_body_rejects_a_null_out_pointer() {
-    let status = bind_body(wire::TAG_I32, &[], 0, std::ptr::null_mut());
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { bind_body(wire::TAG_I32, &[], 0, std::ptr::null_mut()) };
     assert_eq!(status, ErrorCode::NullPointer);
 }
 
@@ -239,7 +246,8 @@ fn invoke_body_returns_the_result_through_the_buffer_table() {
 
     let mut slot: u64 = 0;
     let args = i32_args(&[21]);
-    let status = invoke_body(handle.as_u64(), &args, &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { invoke_body(handle.as_u64(), &args, &mut slot) };
     assert_eq!(status, ErrorCode::Ok);
     assert_ne!(slot, 0, "the result buffer handle must be written");
 
@@ -265,7 +273,8 @@ fn invoke_body_maps_malformed_args_to_invalid_argument() {
     .expect("table has room");
 
     let mut slot: u64 = 0;
-    let status = invoke_body(handle.as_u64(), &[0xFF], &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { invoke_body(handle.as_u64(), &[0xFF], &mut slot) };
     assert_eq!(status, ErrorCode::InvalidArgument);
     let error = take_last_error().expect("a last error is stored");
     assert!(error.message.contains("malformed callback arguments"));
@@ -282,7 +291,8 @@ fn invoke_body_maps_signature_mismatch_to_invalid_argument() {
     // An EMPTY argument record is a valid wire encoding of "no
     // arguments" - and a deliberate arity mismatch.
     let mut slot: u64 = 0;
-    let status = invoke_body(handle.as_u64(), &[], &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { invoke_body(handle.as_u64(), &[], &mut slot) };
     assert_eq!(status, ErrorCode::InvalidArgument);
     let error = take_last_error().expect("a last error is stored");
     assert!(
@@ -302,16 +312,80 @@ fn invoke_body_maps_dead_handles_to_invalid_handle() {
     assert!(bffi::bffi_callback::revoke(handle));
 
     let mut slot: u64 = 0;
-    let status = invoke_body(handle.as_u64(), &[], &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { invoke_body(handle.as_u64(), &[], &mut slot) };
     assert_eq!(status, ErrorCode::InvalidHandle);
 }
 
 #[test]
 fn revoke_body_reports_ok_once_then_invalid_handle() {
     let mut slot: u64 = 0;
-    let status = bind_body(wire::TAG_BOOL, &[], 0, &mut slot);
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let status = unsafe { bind_body(wire::TAG_BOOL, &[], 0, &mut slot) };
     assert_eq!(status, ErrorCode::Ok);
 
     assert_eq!(revoke_body(slot), ErrorCode::Ok.as_u32());
     assert_eq!(revoke_body(slot), ErrorCode::InvalidHandle.as_u32());
+}
+
+#[test]
+fn raw_inputs_reject_null_nonempty_and_oversized_lengths() {
+    use bffi::bffi_callback::abi::check_input;
+    assert_eq!(
+        check_input(std::ptr::null(), 1),
+        Err(ErrorCode::NullPointer)
+    );
+    assert_eq!(check_input(std::ptr::null(), 0), Ok(()));
+    assert_eq!(
+        check_input([0u8].as_ptr(), u64::MAX),
+        Err(ErrorCode::InvalidArgument)
+    );
+}
+
+#[test]
+fn abi_rejects_nonzero_pointer_bound_from_unregistered_thread() {
+    extern "C" fn callback() -> i32 {
+        42
+    }
+    let mut slot = 123;
+    // SAFETY: a static callback of the exact shape and a valid output slot.
+    let status = unsafe {
+        bind_body(
+            wire::TAG_I32,
+            &[],
+            callback as *const () as usize as u64,
+            &mut slot,
+        )
+    };
+    assert_eq!(status, ErrorCode::WrongThread);
+    assert_eq!(slot, 123);
+}
+
+#[test]
+fn callback_depth_and_single_result_boundary() {
+    let mut value = vec![wire::TAG_UNIT];
+    for _ in 0..wire::MAX_WIRE_DEPTH {
+        let mut layer = vec![wire::TAG_SEQ, 1, 0, 0, 0];
+        layer.extend(value);
+        value = layer;
+    }
+    assert!(decode_args(&value).is_ok());
+    let mut outer = vec![wire::TAG_RECORD, 1, 0, 0, 0];
+    outer.extend(&value);
+    assert!(decode_args(&outer).is_err());
+    // A concatenation is legal for two arguments only.
+    value.push(wire::TAG_UNIT);
+    assert_eq!(decode_args(&value).unwrap().len(), 2);
+    let h = register(
+        CallbackSig::new(ValueType::Wire, &[]),
+        Arc::new(move |_| Value::Wire(value.clone())),
+    )
+    .unwrap();
+    let mut slot = 0;
+    // SAFETY: valid output slot for this synchronous invocation.
+    let status = unsafe { invoke_body(h.as_u64(), &[], &mut slot) };
+    assert_eq!(status, ErrorCode::InvalidArgument);
+    assert_eq!(slot, 0);
+    assert!(take_last_error().is_some());
+    assert_eq!(revoke_body(h.as_u64()), ErrorCode::Ok.as_u32());
 }

@@ -11,16 +11,12 @@ import { joinOut, platformTriple } from "@z2net/bffi";
 import { flagString, parseArgs } from "#cli/args.ts";
 import { EXIT, writeErr, writeOut } from "#cli/output.ts";
 
-export const usage =
-  `bffi pack --src <binary> --triple <t> [--name <base>] [--binary <b>] [--out <dir>]`;
+export const usage = `bffi pack --src <binary> --triple <t> [--name <base>] [--binary <b>] [--out <dir>]`;
 
 /** triple -> npm os/cpu/libc fields. Extend the map when you add
  * targets. The binary file name follows the artifact convention:
  * `<binary>.dll` on Windows, `lib<binary>.so|.dylib` elsewhere. */
-const PLATFORMS: Record<
-  string,
-  { os: string; cpu: string; libc?: string; ext: string; prefix: string }
-> = {
+const PLATFORMS: Record<string, { os: string; cpu: string; libc?: string; ext: string; prefix: string }> = {
   "win32-x64-msvc": { os: "win32", cpu: "x64", ext: "dll", prefix: "" },
   "win32-arm64-msvc": { os: "win32", cpu: "arm64", ext: "dll", prefix: "" },
   "linux-x64-gnu": { os: "linux", cpu: "x64", libc: "glibc", ext: "so", prefix: "lib" },
@@ -44,21 +40,31 @@ export async function pack(argv: string[]): Promise<number> {
   }
   const platform = PLATFORMS[triple];
   if (platform === undefined) {
-    writeErr(
-      `pack: unknown triple ${triple} (shipped: ${Object.keys(PLATFORMS).join(", ")})`,
-    );
+    writeErr(`pack: unknown triple ${triple} (shipped: ${Object.keys(PLATFORMS).join(", ")})`);
     return EXIT.fail;
   }
 
-  const main = JSON.parse(
-    await Bun.file(joinOut(process.cwd(), "package.json")).text(),
-  ) as { name: string; version: string; license?: string };
+  if (!(await Bun.file(src).exists())) {
+    writeErr(`pack: missing binary ${src} for ${triple}. Run bffi build or correct --src`);
+    return EXIT.fail;
+  }
+  const manifestPath = joinOut(process.cwd(), "package.json");
+  let main: { version: string; license?: string };
+  try {
+    main = await Bun.file(manifestPath).json();
+    if (!main || typeof main.version !== "string" || !main.version.trim()) {
+      writeErr(`pack: ${manifestPath} needs a non-empty version string`);
+      return EXIT.fail;
+    }
+  } catch {
+    writeErr(`pack: cannot read or parse ${manifestPath}. Run from the package directory with valid JSON`);
+    return EXIT.fail;
+  }
   const parts = base.split("/");
-  const scopeless = parts.length > 1 ? parts[parts.length - 1] ?? base : base;
+  const scopeless = parts.length > 1 ? (parts[parts.length - 1] ?? base) : base;
   // The cdylib base name (`bffi_mylib`): defaults to the package base
   // with dashes replaced, matching the Rust `binary` config field.
-  const binary =
-    flagString(args, "binary") ?? scopeless.replaceAll("-", "_");
+  const binary = flagString(args, "binary") ?? scopeless.replaceAll("-", "_");
   const file = `${platform.prefix}${binary}.${platform.ext}`;
   const pkgName = `${base}-${triple}`;
   const pkgDir = joinOut(process.cwd(), outDir, `${scopeless}-${triple}`);
@@ -87,10 +93,7 @@ export async function pack(argv: string[]): Promise<number> {
     integrity,
   };
   // The package.json write creates the package directory tree.
-  await Bun.write(
-    joinOut(pkgDir, "package.json"),
-    `${JSON.stringify(pkg, null, 2)}\n`,
-  );
+  await Bun.write(joinOut(pkgDir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
   // Copy (never move) the binary under the artifact-convention name.
   await Bun.write(joinOut(pkgDir, file), bytes);
 
@@ -105,4 +108,3 @@ module.exports = { path: __dirname + ${JSON.stringify(`/${file}`)} };
   writeOut(`packed ${pkgName} -> ${pkgDir} (${file})`);
   return EXIT.ok;
 }
-

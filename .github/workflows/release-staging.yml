@@ -1,0 +1,24 @@
+name: RC staging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify candidate checkout and release bookkeeping
+        run: python3 .github/scripts/check-release.py --candidate-sha "$GITHUB_SHA"
+
+  platforms:
+    needs: candidate
+    uses: ./.github/workflows/release-platform.yml
+    with:
+      staging: true

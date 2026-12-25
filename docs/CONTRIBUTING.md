@@ -1,5 +1,11 @@
 # Contributing to bffi-rs
 
+bffi designates Bun 1.5.x as its LTS line for active development.
+Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
+from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
+legacy implementation or dependencies. These labels describe bffi policy
+and imply no upstream LTS designation or guarantee for untested versions.
+
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/CONTRIBUTING.md) | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/CONTRIBUTING.md)
 
 Thank you for your interest in contributing.
@@ -20,35 +26,64 @@ Please also read:
 ### Requirements
 
 - **Rust / Cargo 1.98.0** (pinned)
-- **Bun >= 1.4.2**
+- **Bun 1.5.0** for development and CI (runtime floor: 1.4.2)
 - Git
 
 ```bash
 # Install / select Rust toolchain
 rustup toolchain install 1.98.0
-rustup default 1.98.0
 
 # Clone
 git clone https://github.com/z2net/bffi-rs.git
 cd bffi-rs
 
 # JS tooling
-bun install
+bun install --frozen-lockfile
 ```
+
+Read [CI & releases](CI-CD.md) for change-aware checks, the stable required gate and publication order.
 
 ### Useful commands
 
-```bash
-bun run lint          # oxlint
-bun run typecheck     # TypeScript check
-bun run build         # builds the reference cdylib (release)
-bun run test:js       # runs the package unit tests (bun test packages)
-bun run ci            # full CI parity: lint, typecheck, fmt, clippy, tests, JS tests
-cargo fmt
-cargo clippy
-cargo check
-cargo test
-```
+Run these commands at the repository root. Use Bun 1.5.0 for tooling.
+`bun run` selects a package script. On Bun 1.5.0, a bare `bun lint`,
+`bun check` or `bun fmt` can select a same-named script. These scripts use
+`--no-script` to reach the built-ins even when script names overlap.
+`bun build` invokes the bundler. `bun run build` builds this repository.
+
+| Command | What runs |
+| --- | --- |
+| `bun run lefthook install` | Optional local hooks. The commit message hook needs Bash. |
+| `bun run lint` / `bun run lint:fix` | Built-in lint using .oxlintrc.json, optionally applying fixes |
+| `bun run typecheck` / `bun run check` | Bun project check alone or lint, typecheck and locked Cargo check |
+| `bun run fmt` / `bun run fmt:check` | Write or verify authored JS/TS and Rust. JS formatting excludes generated API and declaration files. |
+| `bun run fmt:js:check` / `bun run fmt:rust:check` | Check one side only. Remove `:check` to write. |
+| `bun run clippy` | Cargo Clippy for all workspace targets with warnings denied |
+| `bun test` / `bun run test:js` | Bun discovery or the CI JS selection under packages and scripts/profiling |
+| `bun run test` / `bun run test:rust` | Rust debug plus JS, or Cargo workspace tests alone, including trybuild |
+| `bun run test:release` / `bun run test:tokio` | Release workspace tests or Tokio Clippy and tests |
+| `bun run check:features` | Check 12 isolated feature combinations |
+| `bun run ci` | Lint, types, formatting, Clippy and debug Rust + JS tests. Native and OS jobs run separately. |
+| `bun run build:workspace` / `bun run build:native` | Debug workspace or locked release reference library |
+| `bun run build` | Build native, then `build:api` runs `emit:json` and codegen into target/reference.gen.ts |
+| `bun run check:generated` | After build, verify the manifest against Git and compare both committed TS copies |
+| `bun run test:native` | Build and check reference output, run `build:async` and isolated [native suites](CI-CD.md) |
+| `bun run bffi --help` / `bun run codegen input.json -o api.gen.ts` | Workspace CLI and generator alias |
+| `bun run check:library` / `bun run check:aot` | Temporary Bun.build declarations and export checks, or CLI AOT compatibility |
+| `bun run compile:cli` | Host CLI under target/compiled. Add `--all` for release targets. |
+| `bun run bench --smoke` | After native build, check two loaders. Omit the flag for timings. |
+| `bun run check:profile` / `bun run build:profile` | Check or build the detached profile fixture and emit metadata |
+| `bun run profile` | Run [local profiling](../scripts/profiling/README.md) after fixture build |
+| `bun run profile:compare` | Manual [JIT/AOT comparison](../scripts/profiling/baseline/README.md) on Linux. Restore with `bun run build:profile` |
+| `bun run deny` / `bun run audit:rust` | Required cargo-deny policy and additional cargo-audit report |
+| `bun run fuzz:smoke` | [Four bounded targets](../fuzz/README.md) with cargo-fuzz and isolated nightly |
+
+The packages ship TypeScript source. Generate bindings from Rust descriptors.
+Run the build in a clean checkout because the emitter refreshes tracked
+metadata. Review any changes before updating the two generated copies.
+Zed and VS Code tasks use the same scripts. Use the format task for JS/TS.
+No local TypeScript SDK, Oxc extension or editor-specific Bun formatter is required.
+
 
 ---
 

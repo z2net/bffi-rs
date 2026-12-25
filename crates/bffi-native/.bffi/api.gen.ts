@@ -3,7 +3,6 @@
 // Wrapper style: specialized (hoisted symbols and out slots,
 // inline argument encoding and return decoding per ABI kind).
 
-import { dlopen } from "bun:ffi";
 import {
   type ApiOf,
   ErrorCode,
@@ -11,8 +10,10 @@ import {
   type FfiSymbol,
   type ModuleJson,
   type TsOf,
-  buildDeclarations,
   decodeUtf8,
+  encodeNativeArgs,
+  initializeLib,
+  makeLibDisposer,
   makeReadBuffer,
   makeTakeError,
 } from "@z2net/bffi";
@@ -90,9 +91,15 @@ const moduleJson = {
 /** The explicit low-level loader: opens the native library at
  * `libraryPath` and returns the typed API. Passing a raw binary
  * path is a trust decision - the pipeline resolves platform
- * packages by default. */
-export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson> {
-  const lib: FfiLib = dlopen(libraryPath, buildDeclarations(moduleJson)).symbols as FfiLib;
+ * packages by default. Enable bufferCopyRelease only with a
+ * binary exporting bffi_buffer_copy_release_v1. */
+export function createApiFromJson(
+  libraryPath: string,
+  options?: { bufferCopyRelease?: boolean },
+): ApiOf<typeof moduleJson> {
+  const lib: FfiLib = options === undefined
+    ? initializeLib(moduleJson, libraryPath)
+    : initializeLib(moduleJson, libraryPath, options);
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib);
   const sym = (name: string): FfiSymbol => {
@@ -121,7 +128,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
     if (arguments.length !== 1) {
       throw new Error("shout: expected 1 argument(s), got " + arguments.length);
     }
-    const status = Number(sym_shout(a0, out_shout));
+    const status = Number(sym_shout(...encodeNativeArgs([{"name":"name","ts":"string","abi":"cstring"}], [a0], "shout", moduleJson), out_shout));
     if (status !== ErrorCode.Ok) {
       const error = takeError(status);
       throw error ?? new Error("bffi_shout failed: " + String(status));
@@ -150,6 +157,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
     return decodeUtf8(bytes_version);
   };
   return {
+    ...makeLibDisposer(lib),
     "add": fn_add,
     "shout": fn_shout,
     "version": fn_version,

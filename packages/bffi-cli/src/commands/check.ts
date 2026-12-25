@@ -1,14 +1,11 @@
-/** `bffi check [--config <p>] [--root <d>]`: validates the project
- * WITHOUT building - config, loader JSON, generated file, artifact
- * presence. Exit 0 when everything passes, 2 otherwise. */
+/** Shared check and doctor UI. Config objects must never enter a report. */
 import { findProjectRoot, rootFromConfigPath } from "@z2net/bffi";
-import { flagString, parseArgs } from "#cli/args.ts";
-import { runProjectChecks, type CheckResult } from "#cli/checks.ts";
-import { EXIT, writeOut } from "#cli/output.ts";
+import { flagBool, flagString, parseArgs } from "#cli/args.ts";
+import { runProjectChecks, runDoctorChecks, type CheckResult } from "#cli/checks.ts";
+import { EXIT, writeOut, describeError } from "#cli/output.ts";
 
-export const usage = `bffi check [--config <p>] [--root <d>]`;
+export const usage = "bffi check [--config <p>] [--root <d>] [--json] [--diff]";
 
-/** Prints one line per check: `ok   name - detail` / `FAIL name - detail`. */
 export function printResults(results: CheckResult[]): void {
   for (const r of results) {
     const mark = r.ok ? "ok  " : "FAIL";
@@ -17,21 +14,46 @@ export function printResults(results: CheckResult[]): void {
   }
 }
 
-export async function check(argv: string[]): Promise<number> {
+export async function diagnose(command: "check" | "doctor", argv: string[]): Promise<number> {
   const args = parseArgs(argv);
   const config = flagString(args, "config");
-  const rootFlag = flagString(args, "root");
-
-  const resolved =
-    config !== undefined
-      ? rootFromConfigPath(config)
-      : (await findProjectRoot(rootFlag)) ?? "";
-  if (resolved.length === 0) {
-    writeOut("FAIL  config (.bffi/bffi.json) - not found (walked up from the working directory)");
-    return EXIT.fail;
+  const start = flagString(args, "root") ?? process.cwd();
+  const diff = flagBool(args, "diff");
+  let results: CheckResult[];
+  try {
+    const root = config ? rootFromConfigPath(config) : await findProjectRoot(start);
+    if ("config" in args.flags && (!config || !/(?:^|[\\/])\.bffi[\\/]bffi\.json$/.test(config))) {
+      results = [
+        { id: "config", name: "config", ok: false, detail: "expected --config <project>/.bffi/bffi.json" },
+      ];
+    } else if (!root) {
+      results = [
+        {
+          id: "config",
+          name: "config (.bffi/bffi.json)",
+          ok: false,
+          detail: `not found from ${start}. Run bffi init or pass --root <project>`,
+        },
+      ];
+    } else {
+      const run = command === "doctor" ? runDoctorChecks : runProjectChecks;
+      results = (await run(root, diff)).results;
+    }
+  } catch (error) {
+    results = [{ id: "project", name: "project", ok: false, detail: describeError(error) }];
   }
+  const checks = results.map(({ id, name, ok, detail }) => ({
+    id,
+    name: describeError(name),
+    ok,
+    detail: describeError(detail),
+  }));
+  const ok = checks.every((item) => item.ok);
+  if (flagBool(args, "json")) writeOut(JSON.stringify({ version: 1, command, ok, checks }));
+  else printResults(checks);
+  return ok ? EXIT.ok : EXIT.fail;
+}
 
-  const run = await runProjectChecks(resolved);
-  printResults(run.results);
-  return run.allOk ? EXIT.ok : EXIT.fail;
+export function check(argv: string[]): Promise<number> {
+  return diagnose("check", argv);
 }

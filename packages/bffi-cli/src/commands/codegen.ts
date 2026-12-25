@@ -3,9 +3,14 @@
  * same input yields a byte-identical file (safe to commit). */
 import { renderModule, SchemaValidationError } from "@z2net/bffi";
 import { flagString, parseArgs } from "#cli/args.ts";
-import { EXIT, writeErr } from "#cli/output.ts";
+import { EXIT, writeErr, describeError } from "#cli/output.ts";
 
 export const usage = `bffi codegen <input.json> -o <out.ts> [--runtime <module>]`;
+
+// Preserve narrowing when the runtime package is external in a library build.
+function isSchemaError(error: unknown): error is SchemaValidationError {
+  return error instanceof SchemaValidationError;
+}
 
 export async function codegen(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
@@ -21,7 +26,9 @@ export async function codegen(argv: string[]): Promise<number> {
   try {
     raw = JSON.parse(await Bun.file(input).text());
   } catch (error) {
-    writeErr(`${input}: cannot read or parse JSON: ${String(error)}`);
+    writeErr(
+      `${input}: cannot read or parse JSON: ${describeError(error)}. Check the input path and JSON syntax`,
+    );
     return EXIT.fail;
   }
 
@@ -29,12 +36,14 @@ export async function codegen(argv: string[]): Promise<number> {
     await Bun.write(out, renderModule(raw, runtime));
     return EXIT.ok;
   } catch (error) {
-    if (error instanceof SchemaValidationError) {
-      for (const issue of error.issues) {
-        writeErr(`${input} ${issue.path}: ${issue.message}`);
+    if (isSchemaError(error)) {
+      for (const issue of error.issues.slice(0, 8)) {
+        writeErr(`codegen ${input} ${issue.path}: ${describeError(issue.message)}`);
       }
+      writeErr("codegen: fix the Rust descriptors and regenerate loader JSON");
       return EXIT.fail;
     }
-    throw error;
+    writeErr(`codegen: ${input} -> ${out}: ${describeError(error)}. Check output permissions and ABI slots`);
+    return EXIT.fail;
   }
 }

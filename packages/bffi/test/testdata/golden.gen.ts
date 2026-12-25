@@ -3,7 +3,7 @@
 // Wrapper style: specialized (hoisted symbols and out slots,
 // inline argument encoding and return decoding per ABI kind).
 
-import { dlopen, ptr } from "bun:ffi";
+import { ptr } from "bun:ffi";
 import {
   type ApiOf,
   ErrorCode,
@@ -11,10 +11,12 @@ import {
   type FfiSymbol,
   type ModuleJson,
   type TsOf,
-  buildDeclarations,
   decodeUtf8,
-  encodeValue,
+  encodeArgs,
+  encodeNativeArgs,
+  initializeLib,
   jsToWire,
+  makeLibDisposer,
   makeReadBuffer,
   makeRelease,
   makeTakeError,
@@ -198,9 +200,15 @@ export type Shape = TsOf<"Shape", typeof moduleJson>;
 /** The explicit low-level loader: opens the native library at
  * `libraryPath` and returns the typed API. Passing a raw binary
  * path is a trust decision - the pipeline resolves platform
- * packages by default. */
-export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson> {
-  const lib: FfiLib = dlopen(libraryPath, buildDeclarations(moduleJson)).symbols as FfiLib;
+ * packages by default. Enable bufferCopyRelease only with a
+ * binary exporting bffi_buffer_copy_release_v1. */
+export function createApiFromJson(
+  libraryPath: string,
+  options?: { bufferCopyRelease?: boolean },
+): ApiOf<typeof moduleJson> {
+  const lib: FfiLib = options === undefined
+    ? initializeLib(moduleJson, libraryPath)
+    : initializeLib(moduleJson, libraryPath, options);
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib);
   const sym = (name: string): FfiSymbol => {
@@ -213,9 +221,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
   const tables = tablesOf(moduleJson);
   const wireBytes = (ts: string, value: unknown, ctx: string): Uint8Array => {
     const record = jsToWire(tables, ts, value, ctx);
-    const bytes: number[] = [];
-    encodeValue(bytes, record);
-    return new Uint8Array(bytes);
+    return encodeArgs([record]);
   };
   const out_add = new Uint32Array(1);
   const sym_add = sym("bffi_add");
@@ -236,7 +242,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
     if (arguments.length !== 1) {
       throw new Error("shout: expected 1 argument(s), got " + arguments.length);
     }
-    const status = Number(sym_shout(a0, out_shout));
+    const status = Number(sym_shout(...encodeNativeArgs([{"name":"name","ts":"string","abi":"cstring"}], [a0], "shout", moduleJson), out_shout));
     if (status !== ErrorCode.Ok) {
       const error = takeError(status);
       throw error ?? new Error("bffi_shout failed: " + String(status));
@@ -306,7 +312,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
         throw error ?? new Error("bffi_counter_new failed: " + String(status));
       }
       this.handle = (out_counter_constructor[0] ?? 0n);
-      finalizers_counter.register(this, this.handle);
+      finalizers_counter.register(this, this.handle, this);
     }
     release(): void {
       finalizers_counter.unregister(this);
@@ -333,6 +339,7 @@ export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson>
     }
   };
   return {
+    ...makeLibDisposer(lib),
     "add": fn_add,
     "shout": fn_shout,
     "compute": fn_compute,

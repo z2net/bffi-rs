@@ -11,7 +11,7 @@
  * Output: target/compiled/bffi-<triple>[.exe] (gitignored). Requires
  * Bun >= 1.4.2: bytecode cross-compilation needs 1.4.1+ and the repo
  * floor is 1.4.2 - older local runtimes skip with a message, CI
- * (release-compiled, bun 1.4.2) is the real gate.
+ * (release-compiled, Bun 1.5.0) is the real gate.
  */
 
 interface CompiledTarget {
@@ -76,9 +76,7 @@ function hostTriple(): string {
 }
 
 function rel(file: string): string {
-  return file.startsWith(`${ROOT}/`) || file.startsWith(`${ROOT}\\`)
-    ? file.slice(ROOT.length + 1)
-    : file;
+  return file.startsWith(`${ROOT}/`) || file.startsWith(`${ROOT}\\`) ? file.slice(ROOT.length + 1) : file;
 }
 
 async function main(): Promise<number> {
@@ -86,12 +84,16 @@ async function main(): Promise<number> {
   const all = args.includes("--all");
   const bad = args.filter((a) => a !== "--all" && a !== "--host-only");
   if (bad.length > 0) {
-    err(`compile:cli: unknown argument(s) ${bad.join(", ")}; usage: bun scripts/compile-cli.ts [--host-only] [--all]`);
+    err(
+      `compile:cli: unknown argument(s) ${bad.join(", ")}; usage: bun scripts/compile-cli.ts [--host-only] [--all]`,
+    );
     return 1;
   }
 
   if (!bunMeetsFloor(Bun.version)) {
-    out(`SKIP compile:cli: bun ${Bun.version} is below 1.4.2 - bytecode cross-compilation needs 1.4.1+ and the repo floor is 1.4.2. Nothing was built; CI (release-compiled, bun 1.4.2) is the real gate.`);
+    out(
+      `SKIP compile:cli: bun ${Bun.version} is below 1.4.2 - bytecode cross-compilation needs 1.4.1+ and the repo floor is 1.4.2. Nothing was built; CI (release-compiled, Bun 1.5.0) is the real gate.`,
+    );
     return 0;
   }
 

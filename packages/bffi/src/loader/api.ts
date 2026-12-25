@@ -7,16 +7,38 @@
 import { dlopen, ptr } from "bun:ffi";
 import { ErrorCode, symOptional, type FfiLib, makeTakeError, sym } from "#bffi/runtime/error.ts";
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
-import { assertSchema, BFFI_ABI_VERSION, buildDeclarations, type BuiltinFeatures, type FunctionJson, type ModuleJson, type TsName } from "#bffi/loader/loader.ts";
+import {
+  assertSchema,
+  BFFI_ABI_VERSION,
+  buildDeclarations,
+  type BuiltinFeatures,
+  type FieldJson,
+  type FunctionJson,
+  type ModuleJson,
+  type OutName,
+  type RetAbiName,
+  type TsName,
+} from "#bffi/loader/loader.ts";
 import { wrapTask } from "#bffi/runtime/async.ts";
-import { streamItemTs, wrapStream } from "#bffi/runtime/stream.ts";
+import { openStreamLib, streamItemTs, wrapStream } from "#bffi/runtime/stream.ts";
 import { isCompositeTs, jsToWire, tablesOf, wireToJs } from "#bffi/loader/composite.ts";
-import { decodeAt, encodeValue } from "#bffi/runtime/wire.ts";
+import { decodeAt, encodeArgs } from "#bffi/runtime/wire.ts";
 import { makeLibDisposer } from "#bffi/runtime/dispose.ts";
 import type { ApiOf } from "#bffi/loader/api-types.ts";
 
 const decoder = new TextDecoder();
-
+const numericArgs: ReadonlySet<string> = new Set([
+  "i8",
+  "i16",
+  "i32",
+  "i64",
+  "u8",
+  "u16",
+  "u32",
+  "u64",
+  "f32",
+  "f64",
+]);
 
 /**
  * Opens the native library at `libraryPath` with the dlopen
@@ -33,9 +55,48 @@ export function createApi<J extends ModuleJson>(
   libraryPath: string,
   features: BuiltinFeatures = {},
 ): ApiOf<J> {
+  return buildApi(json, initializeLib(json, libraryPath, features));
+}
+
+/** Resolve ABI groups without loading or executing native code. */
+export function resolveFeatures(json: ModuleJson, features: BuiltinFeatures = {}): BuiltinFeatures {
+  const functions = [...json.functions, ...json.classes.flatMap((cls) => cls.methods)];
+  const tasks = functions.some((fn) => fn.ret.abi === "task");
+  const streams = functions.some((fn) => fn.ret.abi === "stream");
+  if ((tasks && features.async === false) || (streams && features.stream === false)) {
+    const group = tasks && features.async === false ? "async" : "stream";
+    throw new Error(
+      `disabled ABI group: ${json.module} needs features.${group}. Enable it and expand bffi_${group}_abi!()`,
+    );
+  }
+  return {
+    ...features,
+    async: features.async ?? tasks,
+    stream: features.stream ?? streams,
+  };
+}
+
+/** Shared initialization for generic and generated wrappers. */
+export function initializeLib(json: ModuleJson, libraryPath: string, features: BuiltinFeatures = {}): FfiLib {
   assertSchema(json);
-  const { symbols } = dlopen(libraryPath, buildDeclarations(json, features));
-  return createApiFromLib(json, symbols as unknown as FfiLib);
+  const selected = resolveFeatures(json, features);
+  const declarations = buildDeclarations(json, selected);
+  let lib: FfiLib;
+  try {
+    lib = selected.stream
+      ? openStreamLib(libraryPath, declarations)
+      : (dlopen(libraryPath, declarations).symbols as unknown as FfiLib);
+  } catch (cause) {
+    throw new Error(
+      `dlopen ${libraryPath} (${process.platform}-${process.arch}): ${String(cause)}. Check target and *_abi!() exports`,
+      { cause },
+    );
+  }
+  try {
+    return initializeSymbols(json, lib);
+  } catch (cause) {
+    throw new Error(`ABI handshake ${libraryPath}: ${String(cause)}`, { cause });
+  }
 }
 
 /**
@@ -70,13 +131,12 @@ function runHandshake(json: ModuleJson, lib: FfiLib): void {
   }
   const binaryHash = lib.bffi_module_exports_hash;
   if (typeof binaryHash !== "function") {
-    throw new Error(
-      "binary predates the ABI handshake exports - rebuild with the current bffi version",
-    );
+    throw new Error("binary predates the ABI handshake exports - rebuild with the current bffi version");
   }
-  if (BigInt(exportsHash) !== binaryHash()) {
+  const actual = binaryHash();
+  if (BigInt(exportsHash) !== actual) {
     throw new Error(
-      "exports hash mismatch: the loader manifest does not describe this binary " +
+      `exports hash mismatch: ${json.module} manifest ${exportsHash}, binary ${String(actual)}. Run bffi build ` +
         "(stale .bffi/bffi.api.json vs the built cdylib)",
     );
   }
@@ -109,34 +169,63 @@ function autoBindJsThread(lib: FfiLib): void {
  */
 export function createApiFromLib<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   assertSchema(json);
+  return buildApi(json, initializeSymbols(json, lib));
+}
+
+function initializeSymbols(json: ModuleJson, lib: FfiLib): FfiLib {
   runHandshake(json, lib);
   autoBindJsThread(lib);
+  return lib;
+}
+
+function buildApi<J extends ModuleJson>(json: J, lib: FfiLib): ApiOf<J> {
   const takeError = makeTakeError(lib);
   const readBuffer = makeReadBuffer(lib);
 
-  /** Runs one export; throws the drained error on a non-zero status. */
-  const call = (
-    exportName: string,
-    args: unknown[],
-    outName: string | undefined,
-  ): unknown => {
-    const symbol = lib[exportName];
-    if (typeof symbol !== "function") {
-      throw new Error(`missing export: ${exportName}`);
-    }
-    const out = outName === undefined ? undefined : allocOut(outName);
-    const full = out === undefined ? args : [...args, out];
-    const status = Number(symbol(...full));
-    if (status !== ErrorCode.Ok) {
-      throw takeError(status) ?? new Error(`${exportName} failed: ${String(status)}`);
-    }
-    return readOut(outName, out);
+  const makeCall = (exportName: string, outName: OutName | undefined, retAbi?: RetAbiName) => {
+    // Task and stream starts keep their per-call slots.
+    const primary =
+      outName !== undefined && retAbi !== "task" && retAbi !== "stream" ? allocOut(outName) : undefined;
+    let busy = false;
+    return (args: unknown[] | undefined, getterHandle?: bigint): unknown => {
+      const ownsPrimary = primary !== undefined && !busy;
+      if (ownsPrimary) busy = true;
+      try {
+        const symbol = sym(lib, exportName);
+        const out = ownsPrimary ? primary : outName === undefined ? undefined : allocOut(outName);
+        // Getters pass their handle directly. Longer lists are private to this call.
+        let status: number;
+        if (args === undefined) status = Number(symbol(getterHandle, out));
+        else if (out === undefined) status = Number(symbol(...args));
+        else if (args.length === 0) status = Number(symbol(out));
+        else if (args.length === 1) status = Number(symbol(args[0], out));
+        else if (args.length === 2) status = Number(symbol(args[0], args[1], out));
+        else {
+          args.push(out);
+          status = Number(symbol(...args));
+        }
+        if (status !== ErrorCode.Ok) {
+          throw takeError(status) ?? new Error(`${exportName} failed: ${String(status)}`);
+        }
+        return readOut(outName, out);
+      } finally {
+        // A reentrant call's temporary slot never releases the outer slot.
+        if (ownsPrimary) busy = false;
+      }
+    };
   };
 
-  const callFunction = (fn: FunctionJson): (...args: unknown[]) => unknown => {
+  const callFunction = (fn: FunctionJson): ((...args: unknown[]) => unknown) => {
+    // Numeric parameters already have the native argument layout. Decide
+    // once, after schema validation. Other shapes need the full encoder.
+    const { name, export: exportName, out, params } = fn;
+    const arity = params.length;
+    const passThrough = params.every(({ abi }) => numericArgs.has(abi));
+    const call = makeCall(exportName, out, fn.ret.abi);
     return (...jsArgs: unknown[]) => {
-      const args = encodeArgs(fn.params, jsArgs, fn.name, json);
-      const raw = call(fn.export, args, fn.out);
+      if (passThrough) checkArity(name, arity, jsArgs.length);
+      const args = passThrough ? jsArgs : encodeNativeArgs(params, jsArgs, name, json);
+      const raw = call(args);
       return decodeReturn(fn, raw, readBuffer, lib, json);
     };
   };
@@ -144,10 +233,18 @@ export function createApiFromLib<J extends ModuleJson>(json: J, lib: FfiLib): Ap
   /** Class methods: the instance handle is prepended by the wrapper,
    * NOT counted in the descriptor's own parameter list. */
   const callMethod = (method: FunctionJson): ((handle: bigint, ...jsArgs: unknown[]) => unknown) => {
+    const call = makeCall(method.export, method.out, method.ret.abi);
     return (handle, ...jsArgs) => {
-      const args = encodeArgs(method.params, jsArgs, method.name, json);
-      const raw = call(method.export, [handle, ...args], method.out);
+      const args = encodeNativeArgs(method.params, jsArgs, method.name, json);
+      const raw = call([handle, ...args]);
       return decodeReturn(method, raw, readBuffer, lib, json);
+    };
+  };
+
+  const makeGetter = (field: FieldJson): ((this: NativeInstance) => unknown) => {
+    const call = makeCall(field.export, field.out);
+    return function (this: NativeInstance) {
+      return call(undefined, this.handle);
     };
   };
 
@@ -156,11 +253,17 @@ export function createApiFromLib<J extends ModuleJson>(json: J, lib: FfiLib): Ap
     api[fn.name] = callFunction(fn);
   }
   for (const cls of json.classes) {
-    api[cls.name] = makeClass(cls, callFunction, callMethod, lib, takeError);
+    api[cls.name] = makeClass(cls, callFunction, callMethod, makeGetter, lib, takeError);
   }
   // The Api carries the JS-side dispose surface: `using api = ...`
   // retires every JSCallback trampoline created against this library.
   return Object.assign(api, makeLibDisposer(lib)) as unknown as ApiOf<J>;
+}
+
+function checkArity(fnName: string, expected: number, actual: number): void {
+  if (actual !== expected) {
+    throw new Error(`${fnName}: expected ${String(expected)} argument(s), got ${String(actual)}`);
+  }
 }
 
 /**
@@ -172,17 +275,13 @@ export function createApiFromLib<J extends ModuleJson>(json: J, lib: FfiLib): Ap
  * borrowed `(ptr, len)` pair, everything else passes through
  * (numbers, bigints).
  */
-function encodeArgs(
+export function encodeNativeArgs(
   params: readonly { name: string; ts: TsName; abi: string }[],
   jsArgs: readonly unknown[],
   fnName: string,
   json: ModuleJson,
 ): unknown[] {
-  if (jsArgs.length !== params.length) {
-    throw new Error(
-      `${fnName}: expected ${String(params.length)} argument(s), got ${String(jsArgs.length)}`,
-    );
-  }
+  checkArity(fnName, params.length, jsArgs.length);
   const tables = tablesOf(json);
   const args: unknown[] = [];
   for (const [index, param] of params.entries()) {
@@ -207,6 +306,9 @@ function encodeArgs(
           args.push(null);
           break;
         }
+        if (typeof value !== "string" || value.includes("\0")) {
+          throw new TypeError(`${fnName}(${param.name}): expected a string without NUL`);
+        }
         args.push(value);
         break;
       }
@@ -216,12 +318,11 @@ function encodeArgs(
           args.push(null, 0);
           break;
         }
-        if (isCompositeTs(param.ts, tables)) {
-          const wire = jsToWire(tables, param.ts, value, `${fnName}(${param.name})`);
-          const out: number[] = [];
-          encodeValue(out, wire);
-          const bytes = new Uint8Array(out);
-          args.push(bytes.length > 0 ? ptr(bytes) : null);
+        const bare = param.ts.replace(/ \| null$/, "");
+        if (isCompositeTs(bare, tables)) {
+          const wire = jsToWire(tables, bare, value, `${fnName}(${param.name})`);
+          const bytes = encodeArgs([wire]);
+          args.push(bytes.length > 0 ? bytes : null);
           args.push(bytes.length);
           break;
         }
@@ -258,6 +359,8 @@ function encodeArgs(
         if (typeof value !== "bigint") {
           throw new TypeError(`${fnName}(${param.name}): expected ${String(param.ts)}`);
         }
+        const exact = param.abi === "opt_i64" ? BigInt.asIntN(64, value) : BigInt.asUintN(64, value);
+        if (exact !== value) throw new RangeError(`${fnName}(${param.name}): outside ${param.abi} range`);
         args.push(value, 1);
         break;
       }
@@ -341,9 +444,8 @@ function readOut(outName: string | undefined, out: OutSlot | undefined): unknown
 
 /**
  * Transports a successful raw return into the JS-visible value:
- * buffer handles become `Uint8Array`/`string` (or `null` when the
- * type is nullable and the payload is empty - the same
- * empty-vs-None limitation as the reference loader), task handles
+ * nonzero buffer handles become `Uint8Array`/`string` even if empty.
+ * Zero represents None for nullable results. Task handles
  * wrap into promises, primitives pass through.
  */
 function decodeReturn(
@@ -368,9 +470,7 @@ function decodeReturn(
     }
     const itemTs = streamItemTs(fn.ret.ts);
     if (itemTs === null) {
-      throw new Error(
-        `${fn.name}: stream return type must be AsyncIterableIterator<T>, got ${fn.ret.ts}`,
-      );
+      throw new Error(`${fn.name}: stream return type must be AsyncIterableIterator<T>, got ${fn.ret.ts}`);
     }
     return wrapStream(lib, raw, itemTs, json);
   }
@@ -389,14 +489,8 @@ function decodeReturn(
       const ts = fn.ret.ts.endsWith(" | null") ? fn.ret.ts.slice(0, -" | null".length) : fn.ret.ts;
       return wireToJs(tables, ts, decodeAt(bytes, 0).value, `${fn.name}()`);
     }
-    if (fn.ret.ts === "string") {
+    if (fn.ret.ts === "string" || fn.ret.ts === "string | null") {
       return decoder.decode(bytes);
-    }
-    if (fn.ret.ts === "string | null") {
-      return bytes.length === 0 ? null : decoder.decode(bytes);
-    }
-    if (fn.ret.ts === "Uint8Array | null") {
-      return bytes.length === 0 ? null : bytes;
     }
     return bytes;
   }
@@ -442,6 +536,7 @@ function makeClass(
   cls: ModuleJson["classes"][number],
   callFunction: (fn: FunctionJson) => (...args: unknown[]) => unknown,
   callMethod: (method: FunctionJson) => (handle: bigint, ...jsArgs: unknown[]) => unknown,
+  makeGetter: (field: FieldJson) => (this: NativeInstance) => unknown,
   lib: FfiLib,
   takeError: (status?: number) => Error | null,
 ): new (...args: unknown[]) => unknown {
@@ -455,7 +550,7 @@ function makeClass(
     handle: bigint;
     constructor(...args: unknown[]) {
       this.handle = (ctor(...args) as bigint) ?? 0n;
-      finalizers.register(this, this.handle);
+      finalizers.register(this, this.handle, this);
     }
     release(): void {
       finalizers.unregister(this);
@@ -468,14 +563,7 @@ function makeClass(
 
   for (const field of cls.fields) {
     Object.defineProperty(Wrapper.prototype, field.name, {
-      get(this: NativeInstance) {
-        const out = allocOut(field.out);
-        const status = Number(sym(lib, field.export)(this.handle, out));
-        if (status !== ErrorCode.Ok) {
-          throw takeError(status) ?? new Error(`${field.export} failed: ${String(status)}`);
-        }
-        return readOut(field.out, out);
-      },
+      get: makeGetter(field),
     });
   }
   for (const method of cls.methods) {

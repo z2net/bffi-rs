@@ -19,10 +19,9 @@
 //!   (`String`/`Vec<u8>`/`CopiedBuf` returned to JS) and for **drained
 //!   last errors**, both addressed by opaque handles in the
 //!   process-wide registry (tags `0x0400`/`0x0401`);
-//! - [`bffi_runtime_abi!`] - the declarative generator of the eight
-//!   JS-facing exports (`bffi_error_*`, `bffi_buffer`,
-//!   `bffi_buffer_length`, `bffi_types_free`), expanded **in the user
-//!   crate** so the linker cannot drop them from the cdylib;
+//! - [`bffi_runtime_abi!`] - the declarative generator of the JS-facing
+//!   error, handshake and transient-buffer exports, expanded **in the
+//!   user crate** so the linker cannot drop them from the cdylib;
 //! - [`BuildError`] - the crate's domain error with the unified
 //!   `From<BuildError> for BffiError` conversion.
 //!
@@ -57,14 +56,17 @@
 //!
 //! The JS side reads the same buffer through the generated exports:
 //! `bffi_buffer(handle)` -> pointer, `bffi_buffer_length(handle)` ->
-//! length, `bffi_types_free(handle)` -> release. See
+//! length, `bffi_types_free(handle)` -> release. The opt-in
+//! `bffi_buffer_copy_release_v1` export consumes the handle and copies
+//! into caller-owned storage after the length query. See
 //! `CALLING-CONVENTION.md` for the full ABI contract.
 //!
 //! ## Safety model
 //!
-//! The crate contains **no** `extern "C"` functions and no `unsafe`:
-//! the generated exports are thin forwarders into this safe API, and
-//! the build-policy plumbing (debug bare / release
+//! The generated `extern "C"` exports are thin forwarders. The
+//! copy-and-release export relies on the caller to supply a live,
+//! writable, nonoverlapping destination. The build-policy plumbing
+//! (debug bare / release
 //! `run_extern_body`/`run_extern_body_or`) comes from `bffi-core` in
 //! the macro expansion. Pointers handed out by the runtime stay valid
 //! until the owning handle is released - the JS-side lifetime contract

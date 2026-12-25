@@ -8,12 +8,7 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import {
-  assertBunVersion,
-  bunVersionProblem,
-  bunVersionSatisfies,
-  MIN_BUN_VERSION,
-} from "#bffi";
+import { assertBunVersion, bunVersionProblem, bunVersionSatisfies, MIN_BUN_VERSION } from "#bffi";
 
 describe("bunVersionSatisfies", () => {
   test("the minimum itself satisfies", () => {
@@ -79,14 +74,10 @@ describe("bunVersionProblem / assertBunVersion", () => {
     expect(bunVersionProblem("1.3.2")).toBe(
       "requires Bun >= 1.4.2; found 1.3.2. Upgrade Bun: https://bun.sh",
     );
-    expect(() => assertBunVersion("1.3.2")).toThrow(
-      /@z2net\/bffi requires Bun >= 1\.4\.2; found 1\.3\.2/,
-    );
+    expect(() => assertBunVersion("1.3.2")).toThrow(/@z2net\/bffi requires Bun >= 1\.4\.2; found 1\.3\.2/);
   });
 
   test("a missing runtime produces the no-Bun message", () => {
-    expect(bunVersionProblem(undefined)).toBe(
-      "requires Bun >= 1.4.2; no Bun runtime detected",
-    );
+    expect(bunVersionProblem(undefined)).toBe("requires Bun >= 1.4.2; no Bun runtime detected");
   });
 });

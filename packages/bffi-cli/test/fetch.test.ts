@@ -22,9 +22,7 @@ const BAD = "0".repeat(64);
 
 type FetchLike = (input: string | URL | Request) => Promise<Response>;
 const realFetch = globalThis.fetch;
-const fetchMock = mock<FetchLike>(() =>
-  Promise.resolve(new Response(null, { status: 404 })),
-);
+const fetchMock = mock<FetchLike>(() => Promise.resolve(new Response(null, { status: 404 })));
 
 /** Serves the asset body unless the URL targets the `.sha256` sidecar. */
 function serve(asset: Response, sidecar: Response): void {
@@ -35,9 +33,7 @@ function serve(asset: Response, sidecar: Response): void {
 }
 
 /** Runs `fetchCmd` with captured stdout/stderr. */
-async function run(
-  argv: string[],
-): Promise<{ code: number; err: string; out: string }> {
+async function run(argv: string[]): Promise<{ code: number; err: string; out: string }> {
   const err: string[] = [];
   const out: string[] = [];
   const origErr = process.stderr.write;
@@ -115,11 +111,16 @@ describe("bffi fetch", () => {
     expect(fetchMock.mock.calls.length).toBe(0);
   });
 
+  test("invalid sidecar is diagnosed without echoing its content", async () => {
+    serve(new Response(BODY), new Response("private-fixture-value"));
+    const { code, err } = await run(baseArgs(`${ROOT}/dl-invalid`));
+    expect(code).toBe(2);
+    expect(err).toContain("64 hexadecimal");
+    expect(err).not.toContain("private-fixture-value");
+  });
+
   test("refuses to install when neither --sha256 nor a sidecar exists", async () => {
-    serve(
-      new Response(BODY, { status: 200 }),
-      new Response(null, { status: 404 }),
-    );
+    serve(new Response(BODY, { status: 200 }), new Response(null, { status: 404 }));
     const { code, err } = await run(baseArgs(`${ROOT}/dl-refuse`));
     expect(code).toBe(2);
     expect(err).toContain("--sha256");
@@ -127,26 +128,15 @@ describe("bffi fetch", () => {
   });
 
   test("--allow-unsigned downloads with a loud warning", async () => {
-    serve(
-      new Response(BODY, { status: 200 }),
-      new Response(null, { status: 404 }),
-    );
-    const { code, err } = await run([
-      ...baseArgs(`${ROOT}/dl-unsigned`),
-      "--allow-unsigned",
-    ]);
+    serve(new Response(BODY, { status: 200 }), new Response(null, { status: 404 }));
+    const { code, err } = await run([...baseArgs(`${ROOT}/dl-unsigned`), "--allow-unsigned"]);
     expect(code).toBe(0);
-    expect(err).toContain(
-      "fetch: downloading WITHOUT integrity verification (--allow-unsigned)",
-    );
+    expect(err).toContain("fetch: downloading WITHOUT integrity verification (--allow-unsigned)");
     expect(await Bun.file(`${ROOT}/dl-unsigned/${ASSET}`).exists()).toBeTrue();
   });
 
   test("a matching '<hex>  <filename>' sidecar installs", async () => {
-    serve(
-      new Response(BODY, { status: 200 }),
-      new Response(`${GOOD}  ${ASSET}\n`, { status: 200 }),
-    );
+    serve(new Response(BODY, { status: 200 }), new Response(`${GOOD}  ${ASSET}\n`, { status: 200 }));
     const { code, err } = await run(baseArgs(`${ROOT}/dl-sidecar`));
     expect(code).toBe(0);
     expect(err).not.toContain("WITHOUT integrity verification");
@@ -154,10 +144,7 @@ describe("bffi fetch", () => {
   });
 
   test("a sidecar mismatch fails with both digests", async () => {
-    serve(
-      new Response(BODY, { status: 200 }),
-      new Response(BAD, { status: 200 }),
-    );
+    serve(new Response(BODY, { status: 200 }), new Response(BAD, { status: 200 }));
     const { code, err } = await run(baseArgs(`${ROOT}/dl-sidecar-bad`));
     expect(code).toBe(2);
     expect(err).toContain(BAD);
@@ -166,46 +153,24 @@ describe("bffi fetch", () => {
   });
 
   test("--sha256 is honored when the sidecar is missing", async () => {
-    serve(
-      new Response(BODY, { status: 200 }),
-      new Response(null, { status: 404 }),
-    );
-    const { code, err } = await run([
-      ...baseArgs(`${ROOT}/dl-flag`),
-      "--sha256",
-      GOOD.toUpperCase(),
-    ]);
+    serve(new Response(BODY, { status: 200 }), new Response(null, { status: 404 }));
+    const { code, err } = await run([...baseArgs(`${ROOT}/dl-flag`), "--sha256", GOOD.toUpperCase()]);
     expect(code).toBe(0);
     expect(err).not.toContain("WITHOUT integrity verification");
     expect(await Bun.file(`${ROOT}/dl-flag/${ASSET}`).exists()).toBeTrue();
   });
 
   test("a --sha256 mismatch fails with both digests", async () => {
-    serve(
-      new Response(BODY, { status: 200 }),
-      new Response(null, { status: 404 }),
-    );
-    const { code, err } = await run([
-      ...baseArgs(`${ROOT}/dl-flag-bad`),
-      "--sha256",
-      BAD,
-    ]);
+    serve(new Response(BODY, { status: 200 }), new Response(null, { status: 404 }));
+    const { code, err } = await run([...baseArgs(`${ROOT}/dl-flag-bad`), "--sha256", BAD]);
     expect(code).toBe(2);
     expect(err).toContain(BAD);
     expect(err).toContain(GOOD);
   });
 
   test("--sha256 takes precedence over --allow-unsigned", async () => {
-    serve(
-      new Response(BODY, { status: 200 }),
-      new Response(null, { status: 404 }),
-    );
-    const { code, err } = await run([
-      ...baseArgs(`${ROOT}/dl-both`),
-      "--sha256",
-      BAD,
-      "--allow-unsigned",
-    ]);
+    serve(new Response(BODY, { status: 200 }), new Response(null, { status: 404 }));
+    const { code, err } = await run([...baseArgs(`${ROOT}/dl-both`), "--sha256", BAD, "--allow-unsigned"]);
     expect(code).toBe(2);
     expect(err).not.toContain("WITHOUT integrity verification");
     expect(err).toContain(BAD);

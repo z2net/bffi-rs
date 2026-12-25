@@ -19,7 +19,7 @@ import {
   type CanonModule,
 } from "#bffi/codegen/canonical.ts";
 import { isCompositeTs, tablesOf } from "#bffi/loader/composite.ts";
-import type { ModuleJson } from "#bffi/loader/loader.ts";
+import type { ModuleJson } from "#bffi/loader/schema-types.ts";
 
 /** The default module specifier the generated file imports the
  * runtime from: the package ITSELF (generation happens inside
@@ -36,10 +36,11 @@ type RuntimeName =
   | "FfiSymbol"
   | "ModuleJson"
   | "TsOf"
-  | "buildDeclarations"
+  | "initializeLib"
+  | "makeLibDisposer"
   | "decodeAt"
   | "decodeUtf8"
-  | "encodeValue"
+  | "encodeArgs"
   | "jsToWire"
   | "makeReadBuffer"
   | "makeRelease"
@@ -47,6 +48,7 @@ type RuntimeName =
   | "streamItemTs"
   | "tablesOf"
   | "wireToJs"
+  | "encodeNativeArgs"
   | "wrapStream"
   | "wrapTask";
 
@@ -77,7 +79,8 @@ function collectNeeds(m: CanonModule, tables: ReturnType<typeof tablesOf>): Need
       "FfiSymbol",
       "ModuleJson",
       "TsOf",
-      "buildDeclarations",
+      "initializeLib",
+      "makeLibDisposer",
       "makeTakeError",
     ]),
     needPtr: false,
@@ -96,16 +99,14 @@ function collectNeeds(m: CanonModule, tables: ReturnType<typeof tablesOf>): Need
   return needs;
 }
 
-function collectFnNeeds(
-  fn: CanonFn,
-  tables: ReturnType<typeof tablesOf>,
-  needs: Needs,
-): void {
+function collectFnNeeds(fn: CanonFn, tables: ReturnType<typeof tablesOf>, needs: Needs): void {
   for (const param of fn.params) {
-    if (param.abi === "ptr_len") {
+    if (sharedEncoding(param)) {
+      needs.runtimeImports.add("encodeNativeArgs");
+    } else if (param.abi === "ptr_len") {
       needs.needPtr = true;
       if (isCompositeTs(param.ts, tables)) {
-        needs.runtimeImports.add("encodeValue");
+        needs.runtimeImports.add("encodeArgs");
         needs.runtimeImports.add("jsToWire");
         needs.runtimeImports.add("tablesOf");
       }
@@ -125,9 +126,7 @@ function collectFnNeeds(
       if (fn.ret.ts === "string" || fn.ret.ts === "string | null") {
         needs.runtimeImports.add("decodeUtf8");
       }
-      const bare = fn.ret.ts.endsWith(" | null")
-        ? fn.ret.ts.slice(0, -" | null".length)
-        : fn.ret.ts;
+      const bare = fn.ret.ts.endsWith(" | null") ? fn.ret.ts.slice(0, -" | null".length) : fn.ret.ts;
       if (isCompositeTs(bare, tables)) {
         needs.runtimeImports.add("decodeAt");
         needs.runtimeImports.add("tablesOf");
@@ -139,7 +138,6 @@ function collectFnNeeds(
       break;
   }
 }
-
 
 /** The `bun:ffi` TypedArray constructor of one out-slot name. */
 function outArrayType(out: string): string {
@@ -200,11 +198,7 @@ function tsAnnotation(ts: string): string {
 
 /** Emits one hoisted out-slot + symbol pair into factory scope (the
  * out slot only when the descriptor declares one). */
-function emitHoist(
-  lines: string[],
-  fn: { export: string; out?: string },
-  id: string,
-): void {
+function emitHoist(lines: string[], fn: { export: string; out?: string }, id: string): void {
   if (fn.out !== undefined) {
     lines.push(`  const ${ident("out", id)} = new ${outArrayType(fn.out)}(1);`);
   }
@@ -224,6 +218,12 @@ function emitStreamHoist(lines: string[], fn: CanonFn, id: string): void {
   lines.push(`  }`);
 }
 
+// Option slots can expand into two or three ABI arguments. Share
+// their encoding and cstring validation with the dynamic loader.
+function sharedEncoding(param: CanonFn["params"][number]): boolean {
+  return param.abi.startsWith("opt_") || param.abi === "cstring" || param.ts.endsWith(" | null");
+}
+
 /** Emits the argument-preparation lines and the native call
  * arguments of one parameter list. */
 function emitArgs(
@@ -237,6 +237,12 @@ function emitArgs(
   for (const [index, param] of fn.params.entries()) {
     const value = `a${String(index)}`;
     const ctx = `${fn.name}(${param.name})`;
+    if (sharedEncoding(param)) {
+      callArgs.push(
+        `...encodeNativeArgs([${JSON.stringify(param)}], [${value}], ${JSON.stringify(fn.name)}, moduleJson)`,
+      );
+      continue;
+    }
     switch (param.abi) {
       case "bool":
         lines.push(`${indent}if (typeof ${value} !== "boolean") {`);
@@ -253,9 +259,7 @@ function emitArgs(
           callArgs.push(`${wire}.length > 0 ? ptr(${wire}) : null`, `${wire}.length`);
         } else {
           lines.push(`${indent}if (!(${value} instanceof Uint8Array)) {`);
-          lines.push(
-            `${indent}  throw new TypeError(${JSON.stringify(`${ctx}: expected ${param.ts}`)});`,
-          );
+          lines.push(`${indent}  throw new TypeError(${JSON.stringify(`${ctx}: expected ${param.ts}`)});`);
           lines.push(`${indent}}`);
           callArgs.push(`${value}.length > 0 ? ptr(${value}) : null`, `${value}.length`);
         }
@@ -284,14 +288,10 @@ function emitCallAndDecode(
   if (fn.out !== undefined) {
     callArgs.push(ident("out", id));
   }
-  lines.push(
-    `${indent}const status = Number(${ident("sym", id)}(${callArgs.join(", ")}));`,
-  );
+  lines.push(`${indent}const status = Number(${ident("sym", id)}(${callArgs.join(", ")}));`);
   lines.push(`${indent}if (status !== ErrorCode.Ok) {`);
   lines.push(`${deep}const error = takeError(status);`);
-  lines.push(
-    `${deep}throw error ?? new Error("${fn.export} failed: " + String(status));`,
-  );
+  lines.push(`${deep}throw error ?? new Error("${fn.export} failed: " + String(status));`);
   lines.push(`${indent}}`);
   const raw = fn.out !== undefined ? outRead(fn.out, ident("out", id)) : "undefined";
   switch (fn.ret.abi) {
@@ -333,12 +333,8 @@ function emitCallAndDecode(
             `${fn.name}()`,
           )}) as ${tsAnnotation(ts)};`,
         );
-      } else if (ts === "string") {
+      } else if (bare === "string") {
         lines.push(`${indent}return decodeUtf8(${bytesVar});`);
-      } else if (ts === "string | null") {
-        lines.push(`${indent}return ${bytesVar}.length === 0 ? null : decodeUtf8(${bytesVar});`);
-      } else if (ts === "Uint8Array | null") {
-        lines.push(`${indent}return ${bytesVar}.length === 0 ? null : ${bytesVar};`);
       } else {
         lines.push(`${indent}return ${bytesVar};`);
       }
@@ -360,12 +356,7 @@ function emitSignature(fn: CanonFn): string {
 
 /** Emits one top-level function wrapper (hoisted symbol and out
  * slot, fixed arity, inline encode/decode). */
-function emitFunction(
-  lines: string[],
-  fn: CanonFn,
-  tables: ReturnType<typeof tablesOf>,
-  needs: Needs,
-): void {
+function emitFunction(lines: string[], fn: CanonFn, tables: ReturnType<typeof tablesOf>, needs: Needs): void {
   emitHoist(lines, fn, fn.name);
   if (fn.ret.abi === "stream") {
     emitStreamHoist(lines, fn, fn.name);
@@ -417,7 +408,9 @@ function emitClass(
   // The constructor: parameters without a return annotation (TS
   // forbids one), the handle slot read into `this.handle` - the
   // ctor descriptor's `ret`/`out` pair never leaks as a `return`.
-  lines.push(`    constructor(${cls.constructor.params.map((param, index) => `a${String(index)}: ${tsAnnotation(param.ts)}`).join(", ")}) {`);
+  lines.push(
+    `    constructor(${cls.constructor.params.map((param, index) => `a${String(index)}: ${tsAnnotation(param.ts)}`).join(", ")}) {`,
+  );
   lines.push(
     `      if (arguments.length !== ${String(cls.constructor.params.length)}) {`,
     `        throw new Error(${JSON.stringify(
@@ -430,17 +423,13 @@ function emitClass(
   if (cls.constructor.out !== undefined) {
     ctorArgs.push(ident("out", ctorId));
   }
-  lines.push(
-    `      const status = Number(${ident("sym", ctorId)}(${ctorArgs.join(", ")}));`,
-  );
+  lines.push(`      const status = Number(${ident("sym", ctorId)}(${ctorArgs.join(", ")}));`);
   lines.push(`      if (status !== ErrorCode.Ok) {`);
   lines.push(`        const error = takeError(status);`);
-  lines.push(
-    `        throw error ?? new Error("${cls.constructor.export} failed: " + String(status));`,
-  );
+  lines.push(`        throw error ?? new Error("${cls.constructor.export} failed: " + String(status));`);
   lines.push(`      }`);
   lines.push(`      this.handle = ${outRead(cls.constructor.out ?? "handle", ident("out", ctorId))};`);
-  lines.push(`      ${finId}.register(this, this.handle);`);
+  lines.push(`      ${finId}.register(this, this.handle, this);`);
   lines.push(`    }`);
   // release()
   lines.push(`    release(): void {`);
@@ -456,9 +445,7 @@ function emitClass(
     );
     lines.push(`      if (status !== ErrorCode.Ok) {`);
     lines.push(`        const error = takeError(status);`);
-    lines.push(
-      `        throw error ?? new Error("${field.export} failed: " + String(status));`,
-    );
+    lines.push(`        throw error ?? new Error("${field.export} failed: " + String(status));`);
     lines.push(`      }`);
     lines.push(`      return ${outRead(field.out, ident("out", fieldId))};`);
     lines.push(`    }`);
@@ -487,7 +474,9 @@ function emitClass(
 function renderFactory(m: CanonModule, needs: Needs, tables: ReturnType<typeof tablesOf>): string {
   const lines: string[] = [];
   lines.push(
-    `  const lib: FfiLib = dlopen(libraryPath, buildDeclarations(moduleJson)).symbols as FfiLib;`,
+    `  const lib: FfiLib = options === undefined`,
+    `    ? initializeLib(moduleJson, libraryPath)`,
+    `    : initializeLib(moduleJson, libraryPath, options);`,
   );
   lines.push(`  const takeError = makeTakeError(lib);`);
   if (needs.needReadBuffer) {
@@ -506,9 +495,7 @@ function renderFactory(m: CanonModule, needs: Needs, tables: ReturnType<typeof t
   if (needs.runtimeImports.has("jsToWire")) {
     lines.push(`  const wireBytes = (ts: string, value: unknown, ctx: string): Uint8Array => {`);
     lines.push(`    const record = jsToWire(tables, ts, value, ctx);`);
-    lines.push(`    const bytes: number[] = [];`);
-    lines.push(`    encodeValue(bytes, record);`);
-    lines.push(`    return new Uint8Array(bytes);`);
+    lines.push(`    return encodeArgs([record]);`);
     lines.push(`  };`);
   }
   for (const fn of m.functions) {
@@ -518,6 +505,7 @@ function renderFactory(m: CanonModule, needs: Needs, tables: ReturnType<typeof t
     emitClass(lines, cls, tables, needs);
   }
   lines.push(`  return {`);
+  lines.push(`    ...makeLibDisposer(lib),`);
   for (const fn of m.functions) {
     lines.push(`    ${JSON.stringify(fn.name)}: ${ident("fn", fn.name)},`);
   }
@@ -581,12 +569,13 @@ export function renderModule(raw: unknown, runtime: string = DEFAULT_RUNTIME): s
     .toSorted()
     .map((name) => `  ${TYPE_ONLY_IMPORTS.has(name) ? "type " : ""}${name},`)
     .join("\n");
+  const ffiImports = needs.needPtr ? ["ptr"] : [];
   const header =
     `// @generated by bffi codegen - do not edit.\n` +
     `// Source module: ${m.module}\n` +
     `// Wrapper style: specialized (hoisted symbols and out slots,\n` +
     `// inline argument encoding and return decoding per ABI kind).\n\n` +
-    `import { dlopen${needs.needPtr ? ", ptr" : ""} } from "bun:ffi";\n` +
+    (ffiImports.length > 0 ? `import { ${ffiImports.join(", ")} } from "bun:ffi";\n` : "") +
     `import {\n${imports}\n} from ${JSON.stringify(runtime)};\n\n`;
   const body =
     `const moduleJson = ${pretty(module, 0)} as const satisfies ModuleJson;\n\n` +
@@ -594,12 +583,15 @@ export function renderModule(raw: unknown, runtime: string = DEFAULT_RUNTIME): s
     `/** The explicit low-level loader: opens the native library at\n` +
     ` * \`libraryPath\` and returns the typed API. Passing a raw binary\n` +
     ` * path is a trust decision - the pipeline resolves platform\n` +
-    ` * packages by default. */\n` +
-    `export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson> {\n` +
+    ` * packages by default. Enable bufferCopyRelease only with a\n` +
+    ` * binary exporting bffi_buffer_copy_release_v1. */\n` +
+    `export function createApiFromJson(\n` +
+    `  libraryPath: string,\n` +
+    `  options?: { bufferCopyRelease?: boolean },\n` +
+    `): ApiOf<typeof moduleJson> {\n` +
     renderFactory(m, needs, tables) +
     `}\n\n` +
     `export type Api = ReturnType<typeof createApiFromJson>;\n\n` +
     `export { moduleJson };\n`;
   return header + body;
 }
-

@@ -8,11 +8,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use bffi::types::wire::{
-    decode_bool, decode_bytes, decode_f64, decode_i32, decode_i64, decode_record_header,
-    decode_seq_header, decode_str, encode_bool, encode_bytes, encode_f64, encode_i32, encode_i64,
-    encode_record_header, encode_seq_header, encode_str,
+    TAG_BYTES, TAG_STR, decode_bool, decode_bytes, decode_f64, decode_i32, decode_i64,
+    decode_record_header, decode_seq_header, decode_str, encode_bool, encode_bytes, encode_f64,
+    encode_i32, encode_i64, encode_record_header, encode_seq_header, encode_str, push_u32_le,
 };
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
 /// The representative ~32-byte string.
@@ -124,5 +124,57 @@ fn bench_wire(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_wire);
+// Keep capacity observations outside timing. The W15 control can grow
+// at each write, while the reserved encoder has one growth site.
+fn probe_payload(tag: u8, value: &[u8], encode: impl FnOnce(&mut Vec<u8>)) {
+    let mut w15 = Vec::new();
+    let initial = w15.capacity();
+    w15.push(tag);
+    let after_tag = w15.capacity();
+    push_u32_le(&mut w15, value.len() as u32);
+    let after_header = w15.capacity();
+    w15.extend_from_slice(value);
+    let final_w15 = w15.capacity();
+    let w15_growths = (initial != after_tag) as usize
+        + (after_tag != after_header) as usize
+        + (after_header != final_w15) as usize;
+
+    let mut current = Vec::new();
+    let initial_current = current.capacity();
+    encode(&mut current);
+    assert_eq!(current, w15);
+    eprintln!(
+        "wire capacity: tag={tag} payload={} W15_growths={w15_growths} W15_capacity={final_w15} current_capacity_changed={} current_capacity={}",
+        value.len(),
+        current.capacity() != initial_current,
+        current.capacity(),
+    );
+}
+
+fn bench_payload(c: &mut Criterion) {
+    let mut group = c.benchmark_group("wire/encode_payload");
+    for size in [64, 4096, 1_048_576] {
+        let text = "a".repeat(size);
+        let bytes = text.as_bytes();
+        probe_payload(TAG_BYTES, bytes, |out| encode_bytes(out, bytes));
+        probe_payload(TAG_STR, bytes, |out| encode_str(out, &text));
+        group.bench_with_input(BenchmarkId::new("bytes", size), bytes, |b, bytes| {
+            b.iter(|| {
+                let mut out = Vec::new();
+                encode_bytes(&mut out, black_box(bytes));
+                black_box(out)
+            });
+        });
+        group.bench_with_input(BenchmarkId::new("str", size), text.as_str(), |b, text| {
+            b.iter(|| {
+                let mut out = Vec::new();
+                encode_str(&mut out, black_box(text));
+                black_box(out)
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_wire, bench_payload);
 criterion_main!(benches);

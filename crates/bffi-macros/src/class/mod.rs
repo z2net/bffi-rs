@@ -51,6 +51,7 @@ mod mapping;
 mod meta;
 mod model;
 mod shim;
+pub(crate) mod typed;
 
 use quote::quote;
 
@@ -75,7 +76,7 @@ pub(crate) fn bffi_class(
     match model::ClassModel::parse(&attrs, item) {
         Ok(model) => {
             let shims = shim::class_shims(&model);
-            let meta = meta::class_meta(&model);
+            let meta = meta::class_meta(&model, false);
             quote! { #item2 #shims #meta }
         }
         Err(err) => err.to_compile_error(),
@@ -100,7 +101,7 @@ pub(crate) fn bffi_impl(
     match model::ImplModel::parse(&attrs, item) {
         Ok(model) => {
             let shims = shim::impl_shims(&model);
-            let meta = meta::impl_meta(&model);
+            let meta = meta::impl_meta(&model, false, false);
             quote! { #item2 #shims #meta }
         }
         Err(err) => err.to_compile_error(),

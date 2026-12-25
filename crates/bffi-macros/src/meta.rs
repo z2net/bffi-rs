@@ -22,6 +22,7 @@ pub(crate) fn expand(model: &FnModel) -> TokenStream {
     let module_doc = format!(
         "Metadata for the `{js_name}` function descriptor (consumed by bffi-dts / bffi-build)."
     );
+    let evidence = &model.evidence;
     let const_doc = format!("The [`FunctionDef`] descriptor for `{js_name}`.");
 
     let docs = model.docs.iter().map(|doc| quote! { #doc });
@@ -41,6 +42,8 @@ pub(crate) fn expand(model: &FnModel) -> TokenStream {
     quote! {
         #[doc = #module_doc]
         pub mod #module {
+            /// Experimental static metadata.
+            pub const V2: #dts::v2::Function = (FUNCTION, #evidence);
             #[doc = #const_doc]
             pub const FUNCTION: #dts::FunctionDef = #dts::FunctionDef {
                 js_name: #js_name,

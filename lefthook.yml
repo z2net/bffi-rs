@@ -1,21 +1,24 @@
 # Lefthook config - https://lefthook.dev
-# Install/refresh hooks after edits: bunx lefthook install
+# Install/refresh hooks after edits: bun run lefthook install
 
 pre-commit:
   commands:
-    oxlint:
+    bun-lint:
       tags: js lint
-      glob: "*.{ts,tsx,js,mjs,cjs}"
+      glob: "*.{ts,tsx,js,mjs,cjs,mts,cts}"
       exclude:
         - "*.d.ts"
-      run: bunx oxlint {staged_files}
+      run: bun run lint
+    bun-fmt:
+      tags: js fmt
+      run: bun run fmt:js:check
     typecheck:
       tags: js types
       run: bun run typecheck
     cargo-fmt:
       tags: rust fmt
       glob: "*.rs"
-      run: bun run fmt:check
+      run: bun run fmt:rust:check
     clippy:
       tags: rust lint
       glob: "*.rs"
@@ -29,5 +32,5 @@ commit-msg:
 pre-push:
   commands:
     tests:
-      tags: rust test
+      tags: js rust test
       run: bun run test

@@ -7,11 +7,16 @@
  */
 import { JSCallback } from "bun:ffi";
 import type { FfiLib } from "#bffi/runtime/error.ts";
-import { ErrorCode, makeTakeError, sym } from "#bffi/runtime/error.ts";
+import { ErrorCode, makeTakeError, sym, symOptional } from "#bffi/runtime/error.ts";
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
 import { decodeValue, type WireValue } from "#bffi/runtime/wire.ts";
 import { isCompositeTs, tablesOf, wireToJs } from "#bffi/loader/composite.ts";
 import type { ModuleJson } from "#bffi/loader/loader.ts";
+import { registerDisposer } from "#bffi/runtime/dispose.ts";
+
+// Native retains only raw pointer values, not JS objects. Keep both
+// trampolines strongly rooted until the one-shot delivery has returned.
+const activeCallbacks = new Set<JSCallback>();
 
 /**
  * Wraps a bffi-async task handle into a JS `Promise`. The
@@ -33,66 +38,100 @@ export function wrapTask<T extends WireValue = WireValue>(
   const readBuffer = makeReadBuffer(lib);
   return new Promise<T>((resolve, reject) => {
     let settled = false;
-    const resolveCb = new JSCallback(
-      (valueHandle: bigint) => {
-        if (settled) {
-          return;
+    let requested = false;
+    let resolveCb: JSCallback | undefined;
+    let rejectCb: JSCallback | undefined;
+    let unregister: Set<() => void> | undefined;
+    const cleanup = (): void => {
+      for (const cb of [resolveCb, rejectCb]) {
+        if (cb !== undefined) {
+          activeCallbacks.delete(cb);
+          cb.close();
         }
-        settled = true;
-        try {
-          const decoded = decodeValue(readBuffer(valueHandle));
-          if (retTs !== undefined && json !== undefined) {
-            // The ret ts is the promised spelling (`Promise<Sample>` /
-            // `Promise<Sample | null>`): the wire payload is the
-            // inner value's encoding.
-            const inner = retTs.startsWith("Promise<") && retTs.endsWith(">")
-              ? retTs.slice("Promise<".length, -1)
-              : retTs;
-            // `Option::None` rides the unit record (undefined) and
-            // maps to `null` for the `| null` spellings.
-            if (inner.endsWith(" | null") && decoded === undefined) {
-              resolve(null as unknown as T);
-              return;
-            }
-            const tables = tablesOf(json);
-            if (isCompositeTs(inner, tables)) {
-              const bare = inner.endsWith(" | null")
-                ? inner.slice(0, -" | null".length)
-                : inner;
-              resolve(wireToJs(tables, bare, decoded, "task") as T);
-              return;
-            }
+      }
+      resolveCb = undefined;
+      rejectCb = undefined;
+      unregister?.delete(dispose);
+    };
+    const dispose = (): void => {
+      // Cancel queues a rejection; it does not retract a queued
+      // resolution. Keep callbacks alive until either delivery runs.
+      if (!settled && !requested) {
+        symOptional(lib, "bffi_async_cancel")?.(task);
+        requested = true;
+      }
+    };
+    try {
+      resolveCb = new JSCallback(
+        (valueHandle: bigint) => {
+          if (settled) {
+            return;
           }
-          resolve(decoded as T);
-        } catch (error) {
-          reject(error as Error);
-        }
-      },
-      { args: ["u64"], returns: "void" },
-    );
-    const rejectCb = new JSCallback(
-      (message: string) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        reject(new Error(message));
-      },
-      { args: ["cstring"], returns: "void" },
-    );
-    if (resolveCb.ptr === null || rejectCb.ptr === null) {
-      throw new Error("bun:ffi produced a null JSCallback pointer");
-    }
-    const out = new Uint32Array(1);
-    const status = sym(lib, "bffi_async_attach")(
-      task,
-      BigInt(resolveCb.ptr),
-      BigInt(rejectCb.ptr),
-      out,
-    );
-    if (status !== ErrorCode.Ok) {
-      const takeError = makeTakeError(lib);
-      reject(takeError() ?? new Error(`bffi_async_attach failed: ${String(status)}`));
+          settled = true;
+          // Never close the trampoline on its own native call stack.
+          setTimeout(cleanup, 0);
+          try {
+            const decoded = decodeValue(readBuffer(valueHandle));
+            if (retTs !== undefined && json !== undefined) {
+              // The ret ts is the promised spelling (`Promise<Sample>` /
+              // `Promise<Sample | null>`): the wire payload is the
+              // inner value's encoding.
+              const inner =
+                retTs.startsWith("Promise<") && retTs.endsWith(">")
+                  ? retTs.slice("Promise<".length, -1)
+                  : retTs;
+              // `Option::None` rides the unit record (undefined) and
+              // maps to `null` for the `| null` spellings.
+              if (inner.endsWith(" | null") && decoded === undefined) {
+                resolve(null as unknown as T);
+                return;
+              }
+              const tables = tablesOf(json);
+              if (isCompositeTs(inner, tables)) {
+                const bare = inner.endsWith(" | null") ? inner.slice(0, -" | null".length) : inner;
+                resolve(wireToJs(tables, bare, decoded, "task") as T);
+                return;
+              }
+            }
+            resolve(decoded as T);
+          } catch (error) {
+            reject(error as Error);
+          }
+        },
+        { args: ["u64"], returns: "void" },
+      );
+      rejectCb = new JSCallback(
+        (message: string) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          setTimeout(cleanup, 0);
+          reject(Object.assign(new Error(String(message)), { stage: "async.reject" }));
+        },
+        { args: ["cstring"], returns: "void" },
+      );
+      if (resolveCb.ptr === null || rejectCb.ptr === null) {
+        throw new Error("bun:ffi produced a null JSCallback pointer");
+      }
+      activeCallbacks.add(resolveCb);
+      activeCallbacks.add(rejectCb);
+      unregister = registerDisposer(lib, dispose, true);
+      const out = new Uint32Array(1);
+      const status = sym(lib, "bffi_async_attach")(task, BigInt(resolveCb.ptr), BigInt(rejectCb.ptr), out);
+      if (status !== ErrorCode.Ok) {
+        cleanup();
+        const takeError = makeTakeError(lib);
+        reject(
+          Object.assign(
+            takeError(Number(status)) ?? new Error(`bffi_async_attach failed: ${String(status)}`),
+            { stage: "async.attach", code: Number(status) },
+          ),
+        );
+      }
+    } catch (error) {
+      cleanup();
+      reject(error as Error);
     }
   });
 }
@@ -108,7 +147,10 @@ export function wrapTask<T extends WireValue = WireValue>(
  */
 export async function pumpUntil<T>(promise: Promise<T>, pump: () => unknown): Promise<T> {
   const settled = Promise.withResolvers<true>();
-  void promise.then(() => settled.resolve(true), () => settled.resolve(true));
+  void promise.then(
+    () => settled.resolve(true),
+    () => settled.resolve(true),
+  );
   for (;;) {
     // The loop condition is the race result itself: the settle signal
     // (fired from the promise callbacks above) versus a fresh tick,

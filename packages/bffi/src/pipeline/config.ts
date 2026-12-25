@@ -19,6 +19,9 @@ export interface CrateConfig {
   name: string;
   /** The cdylib base name (WITHOUT extension/lib prefix). */
   binary: string;
+  /** Optional cargo binary that writes loader JSON to its first argument.
+   * Omit for existing crates that emit JSON via build.rs or another workflow. */
+  emitJsonBin?: string;
   /** Relative path of the target directory (from the project root).
    * Default: `<dir>/target`. Set it when a cargo WORKSPACE relocates
    * `target/` (e.g. `"../../target"` in a monorepo). */
@@ -101,7 +104,7 @@ function validate(raw: unknown, issues: ConfigIssue[], path: string): void {
   if (raw.bffi !== CONFIG_VERSION) {
     issues.push({
       path: `${path}.bffi`,
-      message: `unsupported config version ${JSON.stringify(raw.bffi)} (expected ${CONFIG_VERSION})`,
+      message: `unsupported config version ${typeof raw.bffi === "number" ? raw.bffi : typeof raw.bffi} (expected ${CONFIG_VERSION})`,
     });
   }
   str(issues, `${path}.version`, raw.version);
@@ -137,6 +140,23 @@ function validate(raw: unknown, issues: ConfigIssue[], path: string): void {
     str(issues, `${path}.crate.dir`, raw.crate.dir);
     str(issues, `${path}.crate.name`, raw.crate.name);
     str(issues, `${path}.crate.binary`, raw.crate.binary);
+    if (raw.crate.emitJsonBin !== undefined) {
+      str(issues, `${path}.crate.emitJsonBin`, raw.crate.emitJsonBin);
+    }
+    if (raw.crate.targetDir !== undefined) {
+      str(issues, `${path}.crate.targetDir`, raw.crate.targetDir);
+    }
+  }
+  if (raw.features !== undefined) {
+    if (!isRecord(raw.features)) {
+      issues.push({ path: `${path}.features`, message: "expected an object of ABI flags" });
+    } else {
+      for (const key of ["runtime", "async", "callbacks", "stream"]) {
+        if (raw.features[key] !== undefined && typeof raw.features[key] !== "boolean") {
+          issues.push({ path: `${path}.features.${key}`, message: "expected a boolean" });
+        }
+      }
+    }
   }
   if (raw.cli !== undefined) {
     if (!isRecord(raw.cli)) {
@@ -216,7 +236,13 @@ export async function loadConfigFile(projectRoot: string): Promise<BffiConfig> {
     raw = JSON.parse(await file.text());
   } catch (error) {
     throw new ConfigValidationError([
-      { path, message: `cannot read or parse JSON: ${String(error)}` },
+      {
+        path,
+        message:
+          error instanceof SyntaxError
+            ? "invalid JSON. Check syntax and encoding"
+            : "cannot read JSON. Check permissions",
+      },
     ]);
   }
   return validateConfig(raw);
@@ -224,9 +250,7 @@ export async function loadConfigFile(projectRoot: string): Promise<BffiConfig> {
 
 /** Walks up from `startDir` looking for `.bffi/bffi.json`; returns
  * the PROJECT ROOT (the directory containing `.bffi`), or undefined. */
-export async function findProjectRoot(
-  startDir: string = process.cwd(),
-): Promise<string | undefined> {
+export async function findProjectRoot(startDir: string = process.cwd()): Promise<string | undefined> {
   let dir = startDir.replaceAll("\\", "/").replace(/\/+$/, "");
   while (true) {
     if (await Bun.file(`${dir}/${BFFI_DIR}/${CONFIG_FILE}`).exists()) {

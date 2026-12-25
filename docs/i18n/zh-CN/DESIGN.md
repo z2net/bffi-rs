@@ -39,7 +39,7 @@ flowchart LR
 
 **Rust 侧,自底向上。** 发布的 crate `bffi` 以 feature 门控的模块形式容纳整个技术栈,并保留合并前的名称(`bffi::bffi_core`、`bffi::bffi_types` 等):`bffi-core` 是地基(世代句柄、对象注册表、边界策略);其上是 `bffi-error`(`BffiError` -> JS Error 的映射)、`bffi-types`(类型转换、SIMD UTF-8、共享的 wire 编解码)、`bffi-object`(ObjectWrap)、`bffi-callback`(双向回调与泛型回调 ABI)、`bffi-event-loop`(队列与排空)、`bffi-async`(把 Rust future 变成 JS Promise)、`bffi-dts`(描述符 IR 与渲染器)、`bffi-build`(运行时 ABI 导出与 loader JSON)。独立的过程宏 crate `bffi-macros`(物理上不可避免:过程宏无法存在于普通 crate 内)提供 `#[bffi]`、`#[bffi_async]` 与类宏,内部实现在其 `support`/`class` 模块中共享。门面以扁平方式再导出一切,外加宏展开默认引用的 `core`/`types`/`dts`/`object`/`build`/`r#async` 命名空间。`bffi-native` 是参考 cdylib。
 
-**JS 侧。** `@z2net/bffi`(packages/bffi)是配置驱动的流水线 - cargo build、loader JSON、生成 TypeScript、dlopen - 外加类型化的运行时加载器。`@z2net/bffi-cli`(packages/bffi-cli)是 `bffi` CLI:init、build、check、doctor、codegen、pack、fetch。`@z2net/bffi-native`(packages/native)是已发布的参考原生模块家族。
+**JS 侧。** `@z2net/bffi`(packages/bffi)是配置驱动的流水线 - cargo build、loader JSON、生成 TypeScript、dlopen - 外加类型化的运行时加载器。`@z2net/bffi-cli`(packages/bffi-cli)是 `bffi` CLI:init、inspect、build、check、doctor、codegen、pack、fetch。`@z2net/bffi-native`(packages/native)是已发布的参考原生模块家族。
 
 **一个导出是如何流转的。** 每个被注解的条目在编译期产出两样东西:一个 ABI 形状统一(状态码 + out 参数)的薄 C 包装函数(shim),以及一个描述符。描述符按 crate 聚合成单一的模块定义;这份聚合就是关于导出的完整、机器可读的事实。正因为这份模式是完整的,JS 侧才能泛型地驱动一切 - 符号查找、参数编组、结果与错误解码 - 无需任何手写绑定。
 
@@ -54,7 +54,7 @@ flowchart LR
 | 世代句柄 + 类型标签。 | 过期或类型不符的句柄,永远触达不了被复用的槽位或错误的类型。 |
 | 每个 `extern "C"` 函数体都在边界策略下运行:debug 直接执行(便于调试),release 包上 `catch_unwind`。 | 构建产物是加载**进** Bun 进程的 cdylib - 一旦中止,宿主随之死亡。生产环境中 panic 转换为 JS 错误,绝不以未定义行为的形式跨界。 |
 | UTF-8 是规范的边界编码。 | 一份字符串契约;`bun:ffi` 的 cstring 语义始终良定义。 |
-| 公共 Rust API 100% 安全。 | `unsafe` 只存在于 crate 内部,藏在经过审查的门后。 |
+| 普通 Rust API 安全; 原始回调地址需要 `unsafe`。 | 调用者必须保证 ABI、所属线程及生命周期有效。 |
 | 错误即值:`BffiError` = 代码 + 消息 + 来源;领域错误可无损转换。 | JS 侧将其排空为带 `cause` 的 `Error` - 失败是结构化的,绝无静默。 |
 | 宏诊断使用稳定的 E 编码。 | 宏必须以可读、可 grep 的错误失败,而不是一锅 token 浆糊。 |
 
@@ -70,6 +70,8 @@ JavaScript 只运行在一个线程上。三个角色围绕它协作:
 
 排空是一份**显式契约**:嵌入方代码自行选择时机泵送(或运行循环)- 通常遵循文档写明的周期性模式。框架从不安装隐藏的定时器,也从不隐式泵送。取消是协作式的 - 被取消的任务在下一次 poll 时被 drop - 超时则是一等公民的组合器。Tokio 是可选的执行器选择,并非必需。
 
+升级加载器后请重新生成绑定。两种工厂都检查 ABI，并根据描述符启用 task 和 stream。请使用 `using` 释放类实例、流和 API。释放 API 会请求取消任务。请在所属线程继续调用 pump，直到所有 Promise 完成。`bffi_stream_set_wake_v2` 支持关闭时撤销排队的唤醒。旧库使用轮询。CLI 通过嵌套 crate 的 Cargo.toml 构建，check 会检查生成文件是否过期。
+
 ## 6. TypeScript 与代码生成模型
 
 **描述符是唯一事实来源。** 每个 crate 的聚合结果汇入一份规范、确定性的 loader JSON(schema v1),确定性渲染器再从中产出带精确类型的 TypeScript 模块。生成文件逐字节稳定:可放心提交,可放心 diff。
@@ -84,7 +86,7 @@ JavaScript 只运行在一个线程上。三个角色围绕它协作:
 - 所有产物遵循同一套命名约定,`resolvePlatformBinary` 完成平台 -> 包 -> 二进制路径的映射。`bffi pack` 从构建好的 cdylib 组装出平台包。
 - 平台包**先于**基础包发布(或与之同时);残缺的平台矩阵在安装时即可见,而不是到运行时才被发现。
 
-支持的目标是七个 64 位三元组:`win32-x64-msvc`、`linux-x64-gnu`、`linux-x64-musl`、`linux-arm64-gnu`、`linux-arm64-musl`、`darwin-x64`、`darwin-aarch64`。没有 32 位目标。
+支持的目标是八个 64 位三元组:`win32-x64-msvc`、`win32-arm64-msvc`、`linux-x64-gnu`、`linux-x64-musl`、`linux-arm64-gnu`、`linux-arm64-musl`、`darwin-x64`、`darwin-aarch64`。没有 32 位目标。
 
 ## 8. 作为可执行规范的示例
 
@@ -116,8 +118,8 @@ JavaScript 只运行在一个线程上。三个角色围绕它协作:
 | 事件循环 | 显式 pump/run 契约;投递在 JS 线程上执行。 |
 | TypeScript | 描述符是唯一事实来源;确定性生成;schema v1。 |
 | 分发 | 平台 npm 包,而非单体二进制;精确锁版本。 |
-| 工具链 | Bun >= 1.4.2(强制);Rust 1.98.0(锁定)。 |
-| 目标平台 | 仅 64 位(七个三元组);暂无 32 位。 |
+| 工具链 | Bun >= 1.4.2(运行时); Bun 1.5.0(开发和发布); Rust 1.98.0(锁定)。 |
+| 目标平台 | 仅 64 位(八个三元组);暂无 32 位。 |
 | 诊断 | 宏错误使用稳定的 E 编码。 |
 | 许可证 | MIT。 |
 

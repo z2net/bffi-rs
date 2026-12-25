@@ -6,7 +6,13 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { disposeLib, installMemoryPressureGC, makeLibDisposer, registerDisposer } from "#bffi/runtime/dispose.ts";
+import {
+  disposeLib,
+  installMemoryPressureGC,
+  makeLibDisposer,
+  manageSession,
+  registerDisposer,
+} from "#bffi/runtime/dispose.ts";
 import type { FfiLib } from "#bffi/runtime/error.ts";
 
 function fakeLib(): FfiLib {
@@ -48,6 +54,24 @@ describe("dispose registry", () => {
     expect(ran).toBe(0);
   });
 
+  test("a failed closer does not prevent the rest; failed closures can be retried", () => {
+    const lib = fakeLib();
+    let fail = true;
+    let closed = 0;
+    registerDisposer(lib, () => {
+      if (fail) throw new Error("temporary failure");
+    });
+    registerDisposer(lib, () => {
+      closed++;
+      disposeLib(lib);
+    });
+    expect(() => disposeLib(lib)).toThrow(AggregateError);
+    expect(closed).toBe(1);
+    fail = false;
+    expect(() => disposeLib(lib)).not.toThrow();
+    expect(closed).toBe(1);
+  });
+
   test("disposeLib on an unknown lib is a no-op", () => {
     expect(() => disposeLib(fakeLib())).not.toThrow();
   });
@@ -66,5 +90,51 @@ describe("installMemoryPressureGC", () => {
     const reinstall = installMemoryPressureGC();
     expect(typeof reinstall).toBe("function");
     reinstall();
+  });
+});
+
+describe("managed admission and completion", () => {
+  test("invalid budgets preserve admission, concurrent drains and aborted waits report pending", async () => {
+    const lib = fakeLib();
+    const session = manageSession(makeLibDisposer(lib));
+    const alias = manageSession(makeLibDisposer(lib));
+    await expect(session.close({ timeoutMs: Infinity })).rejects.toThrow(RangeError);
+    expect(session.state).toBe("open");
+    const closer = () => expect(session.state).toBe("closing");
+    const set = registerDisposer(lib, closer, true);
+    const controller = new AbortController();
+    const draining = session.close({
+      timeoutMs: 1000,
+      signal: controller.signal,
+      pump: () => controller.abort(),
+    });
+    expect(alias.state).toBe("closing");
+    expect(await alias.close({ timeoutMs: 0 })).toBe("pending");
+    expect(await draining).toBe("pending");
+    expect(() => alias.run(() => 1)).toThrow(/closing/);
+    await expect(
+      session.close({
+        timeoutMs: 1000,
+        pump: () => {
+          throw new Error("pump failed");
+        },
+      }),
+    ).rejects.toThrow("pump failed");
+    expect(await alias.close({ timeoutMs: 1000, pump: () => set.delete(closer) })).toBe("closed");
+    expect(session.state).toBe("closed");
+    expect(await session.close({ timeoutMs: 0 })).toBe("closed");
+  });
+
+  test("reentrant close includes registrations made before the export returns", async () => {
+    const lib = fakeLib();
+    const session = manageSession(makeLibDisposer(lib));
+    let released = 0;
+    const result = session.run(() => {
+      const close = session.close({ timeoutMs: 100 });
+      registerDisposer(lib, () => released++);
+      return close;
+    });
+    expect(await result).toBe("closed");
+    expect(released).toBe(1);
   });
 });

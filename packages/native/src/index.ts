@@ -17,8 +17,10 @@ export type { Api };
  * Async because the resolution verifies the platform package's
  * integrity digest (`Bun.file` readers are async). */
 export async function createNative(libraryPath?: string): Promise<Api> {
+  // The platform package is our optional dependency, even when the
+  // application starts outside the project that installed us.
   return createApiFromJson(
     libraryPath ??
-      (await resolvePlatformBinary("@z2net/bffi-native", { binary: "bffi_native" })),
+      (await resolvePlatformBinary("@z2net/bffi-native", { binary: "bffi_native", from: import.meta.dir })),
   );
 }

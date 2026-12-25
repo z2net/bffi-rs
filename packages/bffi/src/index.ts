@@ -3,15 +3,17 @@
  * builder, wire codec, and the runtime primitives the generated
  * modules (and hand-rolled loaders) compose.
  *
- * The surface is re-exported 1:1 from the domain barrels
+ * Domain APIs are re-exported from the domain barrels
  * (runtime / loader / pipeline / codegen); see package.json
  * `exports` for the subpath entries.
  */
+export { runtimeSnapshot, type RuntimeSnapshot, type SnapshotOptions } from "#bffi/diagnostics.ts";
 export {
   ErrorCode,
   makeTakeError,
   sym,
   type FfiLib,
+  type BffiNativeError,
   type FfiSymbol,
 } from "#bffi/runtime/index.ts";
 export { makeReadBuffer, decodeUtf8 } from "#bffi/runtime/index.ts";
@@ -49,15 +51,21 @@ export {
   type RetJson,
   type TsName,
 } from "#bffi/loader/index.ts";
-export { pumpUntil, wrapTask, wrapStream, streamItemTs } from "#bffi/runtime/index.ts";
+export { pumpUntil, wrapTask, wrapStream, streamItemTs, openStreamLib } from "#bffi/runtime/index.ts";
 export {
   disposeLib,
   installMemoryPressureGC,
   makeLibDisposer,
+  manageSession,
+  type SessionCloseOptions,
+  type SessionCloseResult,
 } from "#bffi/runtime/index.ts";
 export {
   createApi,
   createApiFromLib,
+  initializeLib,
+  resolveFeatures,
+  encodeNativeArgs,
   makeRelease,
   isCompositeTs,
   jsToWire,
@@ -92,12 +100,7 @@ export {
   tripleWithLibc,
   type ResolveOptions,
 } from "#bffi/loader/index.ts";
-export {
-  joinOut,
-  rootFromConfigPath,
-  BFFI_DIR,
-  CONFIG_FILE,
-} from "#bffi/pipeline/index.ts";
+export { joinOut, rootFromConfigPath, BFFI_DIR, CONFIG_FILE } from "#bffi/pipeline/index.ts";
 export { DEFAULT_RUNTIME, renderModule } from "#bffi/codegen/index.ts";
 export {
   validateModule,
@@ -116,11 +119,7 @@ export {
   type CrateConfig,
   type ConfigIssue,
 } from "#bffi/pipeline/index.ts";
-export {
-  applyDebug,
-  debugLog,
-  isDebug,
-} from "#bffi/pipeline/index.ts";
+export { applyDebug, debugLog, isDebug } from "#bffi/pipeline/index.ts";
 export { buildCrate, type BuildOptions } from "#bffi/pipeline/index.ts";
 export {
   bffi,
@@ -134,3 +133,24 @@ export {
 // Fail fast on unsupported runtimes: every public consumer (the
 // generated modules included) imports this entry.
 assertBunVersion();
+export { inspect, type Inspection, type InspectOptions } from "#bffi/inspect/index.ts";
+
+// The experimental profile remains static-only.
+export {
+  parseContractV2,
+  sealContractV2,
+  validateContractV2,
+  type ContractV2,
+  type WireV2,
+} from "#bffi/codegen/schema-v2.ts";
+export { inspectV2, type InspectV2Options } from "#bffi/inspect/v2.ts";
+
+export {
+  CompatibilityError,
+  renderRuntimeV2,
+  runtimeContract,
+  type RuntimeContract,
+} from "#bffi/codegen/runtime-v2.ts";
+export { loadRuntimeV2, type TaskV2 } from "#bffi/loader/runtime-v2.ts";
+export { NativeErrorV2 } from "#bffi/runtime/error-v2.ts";
+export { inspectRuntimeV2 } from "#bffi/inspect/runtime-v2.ts";

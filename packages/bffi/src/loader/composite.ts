@@ -37,25 +37,23 @@ export function tablesOf(json: ModuleJson): CompositeTables {
 export function isCompositeTs(ts: string, tables: CompositeTables): boolean {
   const stripped = ts.endsWith(" | null") ? ts.slice(0, -" | null".length) : ts;
   if (
-    stripped === "number[]" || stripped === "bigint[]" ||
-    stripped === "boolean[]" || stripped === "string[]" || stripped === "Uint8Array[]"
+    stripped === "number[]" ||
+    stripped === "bigint[]" ||
+    stripped === "boolean[]" ||
+    stripped === "string[]" ||
+    stripped === "Uint8Array[]"
   ) {
     return true;
   }
   const name = stripped.endsWith("[]") ? stripped.slice(0, -2) : stripped;
   return (
-    tables.records.some((record) => record.name === name)
-    || tables.enums.some((enumeration) => enumeration.name === name)
+    tables.records.some((record) => record.name === name) ||
+    tables.enums.some((enumeration) => enumeration.name === name)
   );
 }
 
 /** Converts one JS value into its wire form for `ts`. */
-export function jsToWire(
-  tables: CompositeTables,
-  ts: string,
-  value: unknown,
-  path: string,
-): WireValue {
+export function jsToWire(tables: CompositeTables, ts: string, value: unknown, path: string): WireValue {
   const fail = (expected: string): TypeError =>
     new TypeError(`${path}: expected ${expected}, got ${typeof value}`);
   // An optional (`X | null`) slot: `null`/`undefined` ride the bare
@@ -111,15 +109,13 @@ export function jsToWire(
     const source = value as Record<string, unknown>;
     return {
       fields: record.fields.map((field) =>
-        jsToWire(tables, field.ts, source[field.name], `${path}.${field.name}`)
+        jsToWire(tables, field.ts, source[field.name], `${path}.${field.name}`),
       ),
     };
   }
   const enumeration = tables.enums.find((entry) => entry.name === ts);
   if (enumeration) {
-    const hasPayload = enumeration.variants.some(
-      (variant) => (variant.fields?.length ?? 0) > 0,
-    );
+    const hasPayload = enumeration.variants.some((variant) => (variant.fields?.length ?? 0) > 0);
     // A unit-only enum rides the bare variant-name string.
     if (!hasPayload) {
       if (typeof value !== "string") {
@@ -153,9 +149,7 @@ export function jsToWire(
     return {
       fields: [
         kind,
-        ...fields.map((field) =>
-          jsToWire(tables, field.ts, source[field.name], `${path}.${field.name}`)
-        ),
+        ...fields.map((field) => jsToWire(tables, field.ts, source[field.name], `${path}.${field.name}`)),
       ],
     };
   }
@@ -163,12 +157,7 @@ export function jsToWire(
 }
 
 /** Converts one decoded wire value back into its JS form for `ts`. */
-export function wireToJs(
-  tables: CompositeTables,
-  ts: string,
-  value: WireValue,
-  path: string,
-): unknown {
+export function wireToJs(tables: CompositeTables, ts: string, value: WireValue, path: string): unknown {
   // An optional (`X | null`) slot: the `Unit` record (decoded as
   // `undefined`) maps to `null`, `Some` values as the inner type.
   if (ts.endsWith(" | null")) {

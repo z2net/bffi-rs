@@ -102,6 +102,35 @@ pub unsafe fn arg_slice<'a>(ptr: *const u8, len: u64) -> &'a [u8] {
     }
 }
 
+/// Validates the representable range of a raw input slice before borrowing.
+/// # Errors
+/// Returns NullPointer for nonempty null slices or InvalidArgument for oversized lengths.
+#[doc(hidden)]
+pub fn check_input(ptr: *const u8, len: u64) -> Result<(), ErrorCode> {
+    if len != 0 && ptr.is_null() {
+        return Err(store(BffiError::new(
+            ErrorCode::NullPointer,
+            "input pointer is null",
+        )));
+    }
+    if len > isize::MAX as u64 {
+        return Err(store(BffiError::new(
+            ErrorCode::InvalidArgument,
+            "input length exceeds isize::MAX",
+        )));
+    }
+    if len > u64::from(wire::MAX_WIRE_PAYLOAD) {
+        return Err(store(limit("bytes", 0)));
+    }
+    Ok(())
+}
+fn limit(reason: &str, offset: usize) -> BffiError {
+    BffiError::new(
+        ErrorCode::InvalidArgument,
+        format!("callback {reason} at byte {offset}"),
+    )
+}
+
 /// Decodes the concatenated `[tag][payload]` argument records into
 /// values. An unknown tag or a truncated payload is `InvalidArgument`
 /// with the exact byte position.
@@ -111,10 +140,22 @@ pub unsafe fn arg_slice<'a>(ptr: *const u8, len: u64) -> &'a [u8] {
 /// [`CallbackError::SignatureMismatch`] is never produced here; only
 /// the malformed-shape [`BffiError`] (returned, not stored).
 pub fn decode_args(bytes: &[u8]) -> Result<Vec<Value>, BffiError> {
+    if bytes.len() > wire::MAX_WIRE_PAYLOAD as usize {
+        return Err(limit("bytes", 0));
+    }
+    let mut remaining = wire::BOUNDED_NODES;
     let mut values = Vec::new();
     let mut offset = 0_usize;
     while offset < bytes.len() {
+        if values.len() == wire::BOUNDED_CHILDREN {
+            return Err(limit("arguments", offset));
+        }
         let tag = bytes[offset];
+        if !matches!(tag, wire::TAG_RECORD | wire::TAG_SEQ) {
+            remaining = remaining
+                .checked_sub(1)
+                .ok_or_else(|| limit("nodes", offset))?;
+        }
         let malformed = || {
             BffiError::new(
                 ErrorCode::InvalidArgument,
@@ -151,8 +192,10 @@ pub fn decode_args(bytes: &[u8]) -> Result<Vec<Value>, BffiError> {
                 .map(|(payload, next)| (Value::Bytes(CopiedBuf::from_slice(payload)), next)),
             // Composite records ride as pre-encoded `Wire` payloads:
             // the whole span (header + children) re-emits verbatim.
-            wire::TAG_RECORD | wire::TAG_SEQ => record_end(bytes, offset, 0)
-                .map(|end| (Value::Wire(bytes[offset..end].to_vec()), end)),
+            wire::TAG_RECORD | wire::TAG_SEQ => {
+                let end = record_end(bytes, offset, 0, &mut remaining)?;
+                Some((Value::Wire(bytes[offset..end].to_vec()), end))
+            }
             _ => None,
         };
         let (value, next) = decoded.ok_or_else(malformed)?;
@@ -162,45 +205,87 @@ pub fn decode_args(bytes: &[u8]) -> Result<Vec<Value>, BffiError> {
     Ok(values)
 }
 
-/// The offset just past the value record starting at `offset`
-/// (fixed-width payloads, length-prefixed payloads, and recursively
-/// the children of a composite header). `None` when the record is
-/// truncated, its declared length/count exceeds the wire limits, or
-/// the nesting runs deeper than the wire depth limit.
-fn record_end(bytes: &[u8], offset: usize, depth: u32) -> Option<usize> {
-    if depth > wire::max_wire_depth() {
-        return None;
-    }
-    let tag = *bytes.get(offset)?;
-    let len_at = |at: usize| -> Option<(usize, usize)> {
-        let len = wire::read_u32_le(bytes, at)?;
-        if len > wire::max_wire_payload() {
-            return None;
-        }
-        Some((len as usize, at + 4))
+/// Validate every child before copying a pre-encoded composite. The
+/// remaining node count spans all top-level arguments in this call.
+fn record_end(
+    bytes: &[u8],
+    offset: usize,
+    depth: u32,
+    remaining: &mut usize,
+) -> Result<usize, BffiError> {
+    *remaining = remaining
+        .checked_sub(1)
+        .ok_or_else(|| limit("nodes", offset))?;
+    let malformed = || limit("malformed record", offset);
+    let tag = *bytes.get(offset).ok_or_else(malformed)?;
+    let length = || {
+        wire::read_u32_le(bytes, offset + 1)
+            .filter(|n| *n <= wire::max_wire_payload())
+            .ok_or_else(malformed)
     };
     let end = match tag {
         wire::TAG_UNIT => offset + 1,
-        wire::TAG_I32 => offset + 1 + 4,
-        wire::TAG_I64 | wire::TAG_U64 | wire::TAG_F64 => offset + 1 + 8,
-        wire::TAG_BOOL => offset + 1 + 1,
+        wire::TAG_BOOL => offset + 2,
+        wire::TAG_I32 => offset + 5,
+        wire::TAG_I64 | wire::TAG_U64 | wire::TAG_F64 => offset + 9,
         wire::TAG_STR | wire::TAG_BYTES | wire::TAG_ERROR => {
-            let (len, start) = len_at(offset + 1)?;
-            start + len
+            let start = offset + 5;
+            let end = start + length()? as usize;
+            let data = bytes.get(start..end).ok_or_else(malformed)?;
+            if tag != wire::TAG_BYTES {
+                std::str::from_utf8(data).map_err(|_| malformed())?;
+            }
+            end
         }
         wire::TAG_RECORD | wire::TAG_SEQ => {
-            let (count, mut at) = len_at(offset + 1)?;
-            for _ in 0..count {
-                at = record_end(bytes, at, depth + 1)?;
+            if depth >= wire::MAX_WIRE_DEPTH.min(wire::max_wire_depth()) {
+                return Err(limit("depth", offset));
             }
-            at
+            let count = length()? as usize;
+            if count > wire::BOUNDED_CHILDREN {
+                return Err(limit("children", offset));
+            }
+            if count > *remaining {
+                return Err(limit("nodes", offset));
+            }
+            let mut next = offset + 5;
+            for _ in 0..count {
+                next = record_end(bytes, next, depth + 1, remaining)?;
+            }
+            next
         }
-        _ => return None,
+        _ => return Err(malformed()),
     };
     if end > bytes.len() {
-        return None;
+        return Err(malformed());
     }
-    Some(end)
+    Ok(end)
+}
+fn checked_result(value: Value) -> Result<Vec<u8>, BffiError> {
+    let max = wire::MAX_WIRE_PAYLOAD as usize;
+    let len = match value {
+        Value::Str(ref s) => s.len(),
+        Value::Bytes(ref b) => b.as_slice().len(),
+        Value::Wire(bytes) => {
+            if bytes.len() > max {
+                return Err(limit("bytes", 0));
+            }
+            if !matches!(bytes.first(), Some(&wire::TAG_RECORD | &wire::TAG_SEQ)) {
+                return Err(limit("expected composite", 0));
+            }
+            let mut remaining = wire::BOUNDED_NODES;
+            let end = record_end(&bytes, 0, 0, &mut remaining)?;
+            if end != bytes.len() {
+                return Err(limit("trailing data", end));
+            }
+            return Ok(bytes);
+        }
+        _ => 0,
+    };
+    if len > max - 5 {
+        return Err(limit("bytes", 0));
+    }
+    Ok(encode_result(value))
 }
 
 /// Encodes the callback result into the wire record stored in the
@@ -229,14 +314,13 @@ pub fn unset_thread_body() -> ErrorCode {
 }
 
 /// The body behind `bffi_callback_bind`: decodes the signature bytes,
-/// stores the opaque JS pointer, writes the fresh handle.
-/// The body behind `bffi_callback_bind`: decodes the signature bytes,
 /// stores the opaque JS pointer, writes the fresh handle. The raw-
 /// pointer write is guarded by `out_ok` (a null `__ret` reports
-/// `NullPointer`, never UB); the lint allowance mirrors the generated
-/// shims.
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -> ErrorCode {
+/// `NullPointer`, never dereferenced).
+/// # Safety
+/// A non-null output pointer must be writable and aligned for one u64.
+/// The trampoline must satisfy the lifetime and ABI contract of bind_js_callback.
+pub unsafe fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -> ErrorCode {
     if !out_ok(__ret) {
         return ErrorCode::NullPointer;
     }
@@ -249,6 +333,9 @@ pub fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -
             ));
         }
     };
+    if sig_params.len() > wire::BOUNDED_CHILDREN {
+        return store(limit("arguments", 0));
+    }
     let mut params = Vec::with_capacity(sig_params.len());
     for (index, tag) in sig_params.iter().enumerate() {
         match ValueType::from_wire_tag(*tag) {
@@ -261,7 +348,17 @@ pub fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -
             }
         }
     }
-    match bind_js_callback(CallbackSig::new(ret, &params), js_ptr as usize) {
+    if js_ptr != 0 && !super::thread::is_js_thread(super::thread::current_thread_id()) {
+        return store_callback(CallbackError::WrongThread);
+    }
+    let Ok(js_ptr) = usize::try_from(js_ptr) else {
+        return store(BffiError::new(
+            ErrorCode::InvalidArgument,
+            "callback pointer does not fit usize",
+        ));
+    };
+    // SAFETY: caller provides a trampoline with the declared ABI and lifetime.
+    match unsafe { bind_js_callback(CallbackSig::new(ret, &params), js_ptr) } {
         Ok(handle) => {
             // SAFETY: `__ret` is non-null (checked above) and valid for
             // one `u64` write per the bun:ffi out-parameter contract.
@@ -275,12 +372,9 @@ pub fn bind_body(sig_ret: u8, sig_params: &[u8], js_ptr: u64, __ret: *mut u64) -
 /// The body behind `bffi_callback_invoke`: decodes the arguments,
 /// invokes the native body, stores the encoded result in the
 /// transient-buffer table and writes its handle.
-/// The body behind `bffi_callback_invoke`: decodes the arguments,
-/// invokes the native body, stores the encoded result in the
-/// transient-buffer table and writes its handle. Same `out_ok` guard
-/// and lint allowance as [`bind_body`].
-#[allow(clippy::not_unsafe_ptr_arg_deref)]
-pub fn invoke_body(handle: u64, args: &[u8], __ret: *mut u64) -> ErrorCode {
+/// # Safety
+/// A non-null output pointer must be writable and aligned for one u64.
+pub unsafe fn invoke_body(handle: u64, args: &[u8], __ret: *mut u64) -> ErrorCode {
     if !out_ok(__ret) {
         return ErrorCode::NullPointer;
     }
@@ -290,7 +384,10 @@ pub fn invoke_body(handle: u64, args: &[u8], __ret: *mut u64) -> ErrorCode {
     };
     match invoke(Handle::from_raw(handle), &values) {
         Ok(value) => {
-            let bytes = encode_result(value);
+            let bytes = match checked_result(value) {
+                Ok(bytes) => bytes,
+                Err(e) => return store(e),
+            };
             match bffi_build::runtime::store_bytes(CopiedBuf::from_vec(bytes)) {
                 Ok(buffer) => {
                     // SAFETY: `__ret` is non-null (checked above) and
@@ -385,9 +482,11 @@ macro_rules! bffi_callback_abi {
         /// `sig_params` is the parameter tag bytes, `js_ptr` is the
         /// opaque JSCallback pointer token; `__ret` receives the fresh
         /// callback handle.
+        /// # Safety
+        /// Non-null buffers must satisfy the pointer/length and alignment
+        /// contracts; js_ptr must satisfy bind_js_callback's lifetime/ABI contract.
         #[unsafe(no_mangle)]
-        #[allow(clippy::not_unsafe_ptr_arg_deref)]
-        pub extern "C" fn bffi_callback_bind(
+        pub unsafe extern "C" fn bffi_callback_bind(
             sig_ret: u8,
             sig_params_ptr: *const u8,
             sig_params_len: u64,
@@ -396,23 +495,37 @@ macro_rules! bffi_callback_abi {
         ) -> $crate::bffi_core::ErrorCode {
             #[cfg(debug_assertions)]
             {
+                if let Err(code) =
+                    $crate::bffi_callback::abi::check_input(sig_params_ptr, sig_params_len)
+                {
+                    return code;
+                }
                 // SAFETY: bun:ffi keeps the TypedArray pointer valid for
                 // the duration of the call; `len == 0` takes the empty
                 // slice branch (CALLING-CONVENTION.md §3).
                 let params = unsafe {
                     $crate::bffi_callback::abi::arg_slice(sig_params_ptr, sig_params_len)
                 };
-                $crate::bffi_callback::abi::bind_body(sig_ret, params, js_ptr, __ret)
+                // SAFETY: caller provides valid output and callback contracts.
+                unsafe { $crate::bffi_callback::abi::bind_body(sig_ret, params, js_ptr, __ret) }
             }
             #[cfg(not(debug_assertions))]
             {
                 $crate::bffi_core::boundary::run_extern_body_or(
                     || {
+                        if let Err(code) =
+                            $crate::bffi_callback::abi::check_input(sig_params_ptr, sig_params_len)
+                        {
+                            return code;
+                        }
                         // SAFETY: see the debug branch.
                         let params = unsafe {
                             $crate::bffi_callback::abi::arg_slice(sig_params_ptr, sig_params_len)
                         };
-                        $crate::bffi_callback::abi::bind_body(sig_ret, params, js_ptr, __ret)
+                        // SAFETY: caller provides valid output and callback contracts.
+                        unsafe {
+                            $crate::bffi_callback::abi::bind_body(sig_ret, params, js_ptr, __ret)
+                        }
                     },
                     $crate::bffi_core::ErrorCode::Panic,
                 )
@@ -423,9 +536,10 @@ macro_rules! bffi_callback_abi {
         /// JS -> Rust invocation. `args` are the concatenated wire
         /// records; on success `__ret` receives the transient-buffer
         /// handle of the encoded result.
+        /// # Safety
+        /// Non-null buffers must satisfy their pointer/length and alignment contracts.
         #[unsafe(no_mangle)]
-        #[allow(clippy::not_unsafe_ptr_arg_deref)]
-        pub extern "C" fn bffi_callback_invoke(
+        pub unsafe extern "C" fn bffi_callback_invoke(
             handle: u64,
             args_ptr: *const u8,
             args_len: u64,
@@ -433,20 +547,30 @@ macro_rules! bffi_callback_abi {
         ) -> $crate::bffi_core::ErrorCode {
             #[cfg(debug_assertions)]
             {
+                if let Err(code) = $crate::bffi_callback::abi::check_input(args_ptr, args_len) {
+                    return code;
+                }
                 // SAFETY: bun:ffi keeps the TypedArray pointer valid for
                 // the duration of the call; `len == 0` takes the empty
                 // slice branch (CALLING-CONVENTION.md §3).
                 let args = unsafe { $crate::bffi_callback::abi::arg_slice(args_ptr, args_len) };
-                $crate::bffi_callback::abi::invoke_body(handle, args, __ret)
+                // SAFETY: caller provides valid output and callback contracts.
+                unsafe { $crate::bffi_callback::abi::invoke_body(handle, args, __ret) }
             }
             #[cfg(not(debug_assertions))]
             {
                 $crate::bffi_core::boundary::run_extern_body_or(
                     || {
+                        if let Err(code) =
+                            $crate::bffi_callback::abi::check_input(args_ptr, args_len)
+                        {
+                            return code;
+                        }
                         // SAFETY: see the debug branch.
                         let args =
                             unsafe { $crate::bffi_callback::abi::arg_slice(args_ptr, args_len) };
-                        $crate::bffi_callback::abi::invoke_body(handle, args, __ret)
+                        // SAFETY: caller provides a valid output slot.
+                        unsafe { $crate::bffi_callback::abi::invoke_body(handle, args, __ret) }
                     },
                     $crate::bffi_core::ErrorCode::Panic,
                 )

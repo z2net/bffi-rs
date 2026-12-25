@@ -2,8 +2,8 @@
   // --- Build --------------------------------------------------
   {
     "label": "cargo: build (debug)",
-    "command": "cargo",
-    "args": ["build", "--workspace"],
+    "command": "bun",
+    "args": ["run", "build:workspace"],
     "env": {
       "CARGO_TERM_COLOR": "always",
     },
@@ -16,8 +16,8 @@
   },
   {
     "label": "cargo: build (release)",
-    "command": "cargo",
-    "args": ["build", "--release", "--workspace"],
+    "command": "bun",
+    "args": ["run", "build:workspace", "--release"],
     "env": {
       "CARGO_TERM_COLOR": "always",
     },
@@ -28,8 +28,8 @@
   // --- Test ---------------------------------------------------
   {
     "label": "cargo: test (all)",
-    "command": "cargo",
-    "args": ["test", "--workspace"],
+    "command": "bun",
+    "args": ["run", "test:rust"],
     "env": {
       "RUST_BACKTRACE": "full",
       "RUST_TEST_THREADS": "1",
@@ -37,9 +37,9 @@
     "tags": ["cargo-test"],
   },
   {
-    "label": "cargo: test current crate",
+    "label": "cargo: test bffi",
     "command": "cargo",
-    "args": ["test", "-p", "$ZED_CUSTOM_RUST_PACKAGE"],
+    "args": ["test", "--locked", "-p", "bffi"],
     "env": {
       "RUST_BACKTRACE": "1",
     },
@@ -47,17 +47,17 @@
   },
   {
     "label": "cargo: test function under cursor",
-    "command": "cargo",
-    "args": ["test", "$ZED_SYMBOL"],
+    "command": "bun",
+    "args": ["run", "test:rust", "$ZED_SYMBOL"],
     "env": {
       "RUST_BACKTRACE": "1",
     },
     "tags": ["cargo-test"],
   },
   {
-    "label": "bun: test (all)",
+    "label": "bun: JS tests",
     "command": "bun",
-    "args": ["test"],
+    "args": ["run", "test:js"],
     "cwd": "$ZED_WORKTREE_ROOT",
     "tags": ["bun-test"],
   },
@@ -72,30 +72,30 @@
   // --- Quality ------------------------------------------------
   {
     "label": "cargo: clippy (strict)",
-    "command": "cargo",
-    "args": ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+    "command": "bun",
+    "args": ["run", "clippy"],
     "tags": ["lint"],
   },
   {
-    "label": "cargo: fmt check",
-    "command": "cargo",
-    "args": ["fmt", "--check"],
+    "label": "bun: fmt check",
+    "command": "bun",
+    "args": ["run", "fmt:check"],
     "tags": ["lint"],
   },
   {
-    "label": "cargo: fmt (write)",
-    "command": "cargo",
-    "args": ["fmt"],
+    "label": "bun: fmt (write)",
+    "command": "bun",
+    "args": ["run", "fmt"],
     "tags": ["format"],
   },
   {
-    "label": "bun: lint (oxlint)",
+    "label": "bun: lint",
     "command": "bun",
     "args": ["run", "lint"],
     "tags": ["lint"],
   },
   {
-    "label": "bun: typecheck (tsc)",
+    "label": "bun: typecheck",
     "command": "bun",
     "args": ["run", "typecheck"],
     "tags": ["lint"],
@@ -103,9 +103,9 @@
 
   // --- Compound -----------------------------------------------
   {
-    "label": "full check (CI parity)",
+    "label": "bun: local CI",
     "command": "bun",
-    "args": ["run", "check"],
+    "args": ["run", "ci"],
     "tags": ["ci"],
   },
 
@@ -113,7 +113,7 @@
   {
     "label": "bun: run entry",
     "command": "bun",
-    "args": ["run", "packages/bffi-cli/bin/bffi.ts"],
+    "args": ["run", "bffi", "--help"],
     "cwd": "$ZED_WORKTREE_ROOT",
     "tags": ["run"],
   },

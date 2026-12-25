@@ -13,12 +13,17 @@
 name: release-crates
 
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
+  workflow_call:
+    secrets:
+      CRATES_TOKEN:
+        required: true
 
 permissions:
   contents: read
+
+concurrency:
+  group: publish-crates-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   publish-crates:
@@ -26,9 +31,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Set up the pinned Rust toolchain
-        run: rustup toolchain install
+        run: rustup toolchain install 1.98.0 --profile minimal
 
       - name: Publish bffi-macros (already-published counts as skip)
         env:
@@ -39,7 +46,7 @@ jobs:
             exit 1
           fi
           set +e
-          out=$(cargo publish -p bffi-macros --token "$CARGO_REGISTRY_TOKEN" 2>&1)
+          out=$(cargo publish --locked -p bffi-macros 2>&1)
           code=$?
           set -e
           echo "$out"
@@ -58,7 +65,7 @@ jobs:
             exit 1
           fi
           set +e
-          out=$(cargo publish -p bffi --token "$CARGO_REGISTRY_TOKEN" 2>&1)
+          out=$(cargo publish --locked -p bffi 2>&1)
           code=$?
           set -e
           echo "$out"

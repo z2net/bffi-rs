@@ -8,12 +8,98 @@
  * with an adaptive chunk budget and a GC finalizer for the drop.
  */
 import type { FfiLib } from "#bffi/runtime/error.ts";
-import { ErrorCode, sym, symOptional } from "#bffi/runtime/error.ts";
+import { ErrorCode, makeTakeError, sym, symOptional } from "#bffi/runtime/error.ts";
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";
 import { decodeAt } from "#bffi/runtime/wire.ts";
 import { tablesOf, wireToJs, type CompositeTables } from "#bffi/loader/composite.ts";
 import type { ModuleJson } from "#bffi/loader/loader.ts";
-import { JSCallback } from "bun:ffi";
+import { dlopen, JSCallback, type FFITypeOrString } from "bun:ffi";
+import { registerDisposer } from "#bffi/runtime/dispose.ts";
+
+type Declaration = { args: FFITypeOrString[]; returns: FFITypeOrString };
+
+/** Probe the additive v2 symbol alongside the required declarations:
+ * no second successful library load and no use of unsafe legacy wakes. */
+export function openStreamLib(path: string, declarations: Record<string, Declaration>): FfiLib {
+  try {
+    return dlopen(path, {
+      ...declarations,
+      bffi_stream_set_wake_v2: { args: ["u64", "u64"], returns: "u32" },
+    }).symbols as unknown as FfiLib;
+  } catch {
+    // Older native builds lack v2. The normal required-symbol load
+    // still reports any actual missing symbol or invalid binary.
+    return dlopen(path, declarations).symbols as unknown as FfiLib;
+  }
+}
+
+interface StreamResource {
+  done: boolean;
+  queue: unknown[];
+  wakeCb: JSCallback | null;
+  wakeNotify: (() => void) | null;
+  dispose: () => void;
+}
+
+/** The registry lives beyond any individual iterator. Its held value
+ * and the API disposer never capture the iterator or its GC token. */
+const streamFinalizers = new FinalizationRegistry<StreamResource>((resource) => {
+  try {
+    resource.dispose();
+  } catch {
+    // Native release could not be established. Do not close a
+    // potentially still registered trampoline.
+  }
+});
+
+function createResource(lib: FfiLib, handle: bigint): StreamResource {
+  const dropSym = sym(lib, "bffi_stream_drop");
+  const resource: StreamResource = {
+    done: false,
+    queue: [],
+    wakeCb: null,
+    wakeNotify: null,
+    dispose: () => {},
+  };
+  const dispose = (): void => {
+    if (resource.done) return;
+    const status = Number(dropSym(handle));
+    if (status !== ErrorCode.Ok && status !== ErrorCode.InvalidHandle) {
+      // Only a successful release or stale handle proves revocation.
+      throw new Error(`bffi_stream_drop failed: ${String(status)}`);
+    }
+    resource.done = true;
+    resource.queue = [];
+    resource.wakeNotify?.();
+    resource.wakeNotify = null;
+    resource.wakeCb?.close();
+    resource.wakeCb = null;
+    closers.delete(dispose);
+    streamFinalizers.unregister(resource);
+  };
+  resource.dispose = dispose;
+  const closers = registerDisposer(lib, dispose);
+  // Only the capability-versioned symbol promises queued revocation.
+  // Never register a callback against an old native binary.
+  const setWake = symOptional(lib, "bffi_stream_set_wake_v2");
+  if (setWake) {
+    const cb = new JSCallback(() => resource.wakeNotify?.(), {
+      args: ["u64"],
+      returns: "void",
+    });
+    if (cb.ptr !== null) {
+      resource.wakeCb = cb;
+      const status = Number(setWake(handle, BigInt(cb.ptr)));
+      if (status !== ErrorCode.Ok) {
+        resource.wakeCb = null;
+        cb.close();
+      }
+    } else {
+      cb.close();
+    }
+  }
+  return resource;
+}
 
 /** The initial chunk budget; doubled on full chunks, capped here. */
 const INITIAL_MAX = 32;
@@ -31,7 +117,7 @@ const PENDING_FALLBACK_MS = 4;
  * `AsyncIterableIterator<T>` return).
  *
  * A push producer's wake trampoline (best-effort, older builds
- * without `bffi_stream_set_wake` keep the poll-retry contract)
+ * without `bffi_stream_set_wake_v2` keep the poll-retry contract)
  * resolves the Pending wait instantly through the event loop; the
  * bounded timer stays as the lost-wake-up fallback.
  */
@@ -40,75 +126,28 @@ export function wrapStream<T = unknown>(
   handle: bigint,
   itemTs: string,
   json: ModuleJson,
-): AsyncIterableIterator<T> {
+): AsyncIterableIterator<T> & Disposable {
+  const takeError = symOptional(lib, "bffi_error_take_last") ? makeTakeError(lib) : undefined;
   const readBuffer = makeReadBuffer(lib);
   const tables: CompositeTables = tablesOf(json);
   const nextSym = sym(lib, "bffi_stream_next");
-  const dropSym = sym(lib, "bffi_stream_drop");
-  let queue: unknown[] = [];
-  let done = false;
+  const resource = createResource(lib, handle);
   let max = INITIAL_MAX;
 
-  // The wake trampoline: resolved whenever the native side signals
-  // that a waiting pull can resume (an item landed in an empty
-  // buffer, or the producer completed/failed). The callback is
-  // never closed while the stream can still fire - a queued wake
-  // job after a close would call a dangling trampoline.
-  const setWake = symOptional(lib, "bffi_stream_set_wake");
-  let wakeNotify: (() => void) | null = null;
-  let wakeCb: JSCallback | null = null;
-  if (setWake) {
-    const cb = new JSCallback(
-      () => {
-        wakeNotify?.();
-      },
-      { args: ["u64"], returns: "void" },
-    );
-    if (cb.ptr !== null) {
-      wakeCb = cb;
-      setWake(handle, BigInt(cb.ptr));
-    }
-  }
-
   const waitForWake = async (): Promise<void> => {
-    if (wakeCb === null) {
+    if (resource.wakeCb === null) {
       await new Promise((resolve) => setTimeout(resolve, 1));
       return;
     }
     await new Promise<void>((resolve) => {
-      wakeNotify = resolve;
-      setTimeout(() => {
-        wakeNotify = null;
+      const notify = (): void => {
+        clearTimeout(timer);
+        if (resource.wakeNotify === notify) resource.wakeNotify = null;
         resolve();
-      }, PENDING_FALLBACK_MS);
+      };
+      const timer = setTimeout(notify, PENDING_FALLBACK_MS);
+      resource.wakeNotify = notify;
     });
-  };
-
-  const registry = new FinalizationRegistry((finalizeHandle: bigint) => {
-    try {
-      sym(lib, "bffi_stream_drop")(finalizeHandle);
-    } catch {
-      // The library may already be closed; the GC drop is best
-      // effort by contract.
-    }
-  });
-  const token = {};
-  registry.register(token, handle);
-
-  /** Drops the native stream and closes the wake trampoline. After
-   * this call no further wake can fire (the drop is sticky), so
-   * closing the trampoline is safe - it retires the JSCallback. */
-  const dispose = (): void => {
-    if (!done) {
-      dropSym(handle);
-      done = true;
-      queue = [];
-    }
-    if (wakeCb !== null) {
-      wakeCb.close();
-      wakeCb = null;
-    }
-    registry.unregister(token);
   };
 
   const iterator: AsyncIterableIterator<T> & { [Symbol.dispose](): void } = {
@@ -121,7 +160,7 @@ export function wrapStream<T = unknown>(
         // wake trampoline (when registered) resumes the wait the
         // moment the producer delivers; the bounded timer covers a
         // lost wake-up.
-        while (queue.length === 0 && !done) {
+        while (resource.queue.length === 0 && !resource.done) {
           const out = new BigUint64Array(1);
           const status = nextSym(handle, max, out);
           if (status === ErrorCode.Pending) {
@@ -129,17 +168,13 @@ export function wrapStream<T = unknown>(
             continue;
           }
           if (status !== ErrorCode.Ok) {
-            throw new Error(`bffi_stream_next failed: ${String(status)}`);
+            const error =
+              takeError?.(Number(status)) ?? new Error(`bffi_stream_next failed: ${String(status)}`);
+            throw Object.assign(error, { stage: "stream.next", code: Number(status) });
           }
           const chunkHandle = out[0] ?? 0n;
           if (chunkHandle === 0n) {
-            done = true;
-            // Natural exhaustion: no further wakes can arrive, the
-            // trampoline retires.
-            if (wakeCb !== null) {
-              wakeCb.close();
-              wakeCb = null;
-            }
+            resource.dispose();
             break;
           }
           const bytes = readBuffer(chunkHandle);
@@ -149,35 +184,36 @@ export function wrapStream<T = unknown>(
           }
           for (const [index, raw] of decoded.entries()) {
             // Error items arrive as Error instances - yielded as-is.
-            queue.push(
-              raw instanceof Error
-                ? raw
-                : wireToJs(tables, itemTs, raw, `stream[${String(index)}]`),
+            resource.queue.push(
+              raw instanceof Error ? raw : wireToJs(tables, itemTs, raw, `stream[${String(index)}]`),
             );
           }
           if (decoded.length === max && max < MAX_BUDGET) {
             max = Math.min(max * 2, MAX_BUDGET);
           }
         }
-        if (queue.length > 0) {
-          const value = queue.shift() as T;
+        if (resource.queue.length > 0) {
+          const value = resource.queue.shift() as T;
           return { value, done: false };
         }
         return { value: undefined as T, done: true };
       };
-      return pull();
+      return pull().catch((error: unknown) => {
+        resource.dispose();
+        throw error;
+      });
     },
-    return(value?: T): Promise<IteratorResult<T>> {
+    async return(value?: T): Promise<IteratorResult<T>> {
       // Early exit: release the native stream; further next() calls
       // report done (the handle drop is sticky by contract).
-      dispose();
-      return Promise.resolve({ value: value as T, done: true });
+      resource.dispose();
+      return { value: value as T, done: true };
     },
     [Symbol.dispose](): void {
-      void dispose();
+      resource.dispose();
     },
   };
-  void token;
+  streamFinalizers.register(iterator, resource, resource);
   return iterator;
 }
 

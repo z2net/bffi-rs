@@ -76,16 +76,18 @@ pub extern "C" fn probe_reading(value: i32) -> i32 {
     let handle = Handle::from_raw(raw);
     let ptr = bffi::build::runtime::buffer_ptr(handle);
     let len = bffi::build::runtime::buffer_len(handle) as usize;
-    if ptr.is_null() {
-        bffi::build::runtime::free_buffer(handle);
-        return -1;
+    let decoded = if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: the successful shim returned a live buffer owned by this call.
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+        Reading::bffi_wire_decode(bytes, 0).ok()
+    };
+    if !bffi::build::runtime::free_buffer(handle) {
+        return -2;
     }
-    // SAFETY: the successful shim returned a live buffer owned by this call.
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-    let decoded = Reading::bffi_wire_decode(bytes, 0);
-    let freed = bffi::build::runtime::free_buffer(handle);
     match decoded {
-        Ok((reading, end)) if freed && end == len && reading.axis == Axis::Vertical => reading.value,
+        Some((reading, end)) if end == len && reading.axis == Axis::Vertical => reading.value,
         _ => -1,
     }
 }

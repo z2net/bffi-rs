@@ -28,6 +28,7 @@ const native = dlopen(library, {
 });
 const lib = native.symbols;
 const ok = (status) => assert.equal(status, 0);
+const invalidHandle = 4;
 const out = new BigUint64Array(1);
 const bytes = (handle) => {
   assert.notEqual(handle, 0n);
@@ -38,11 +39,29 @@ const bytes = (handle) => {
   }
 };
 
+assert.equal(schema.bffi, 1);
+assert.equal(schema.abiVersion, 1);
 assert.equal(lib.bffi_runtime_abi_version(), schema.abiVersion);
 assert.equal(lib.bffi_module_exports_hash().toString(), schema.exportsHash);
-assert.equal(schema.classes[0].name, "Counter");
-assert.equal(schema.records[0].name, "Reading");
-assert.equal(schema.enums[0].name, "Axis");
+assert.equal(schema.classes.length, 1);
+const [counterClass] = schema.classes;
+assert.equal(counterClass.name, "counter");
+assert.equal(counterClass.constructor.export, "bffi_counter_new");
+assert.deepEqual(counterClass.methods.map(({ name, export: symbol }) => [name, symbol]), [
+  ["doubled", "bffi_counter_doubled"],
+]);
+assert.equal(counterClass.release, "bffi_counter_release");
+assert.equal(schema.records.length, 1);
+const [reading] = schema.records;
+assert.equal(reading.name, "Reading");
+assert.deepEqual(reading.fields.map(({ name, ts }) => [name, ts]), [
+  ["axis", "Axis"],
+  ["value", "number"],
+]);
+assert.equal(schema.enums.length, 1);
+const [axis] = schema.enums;
+assert.equal(axis.name, "Axis");
+assert.deepEqual(axis.variants.map(({ name }) => name), ["Horizontal", "Vertical"]);
 assert.equal(lib.probe_reading(42), 42);
 ok(lib.bffi_counter_new(21, out));
 const counter = out[0];
@@ -50,6 +69,7 @@ const result = new Uint32Array(1);
 ok(lib.bffi_counter_doubled(counter, result));
 assert.equal(result[0], 42);
 ok(lib.bffi_counter_release(counter));
+assert.equal(lib.bffi_counter_release(counter), invalidHandle);
 
 ok(lib.bffi_callback_set_thread());
 const callback = new JSCallback((value) => value * 2, { args: ["i32"], returns: "i32" });
@@ -85,6 +105,7 @@ ok(lib.bffi_stream_next(stream, 3, out));
 assert.deepEqual(bytes(out[0]), [8, 3, 0, 0, 0, 1, 20, 0, 0, 0, 1, 21, 0, 0, 0, 1, 22, 0, 0, 0]);
 ok(lib.bffi_stream_next(stream, 3, out));
 assert.equal(out[0], 0n);
+assert.equal(lib.bffi_stream_next(stream, 3, out), invalidHandle);
 ok(lib.bffi_callback_unset_thread());
 // bffi's background executors live until process exit. Keep the cdylib loaded.
 console.log(`PASS ${profile} cdylib, emitter, derives, class, callback, task and stream`);

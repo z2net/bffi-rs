@@ -38,7 +38,7 @@ export async function packNpm(source: string, name: string, output: string): Pro
     });
     assert.equal(await child.exited, 0, "npm pack failed for " + name);
     const [file, ...extra] = await readdir(work);
-    assert(file?.endsWith(".tgz") && extra.length === 0, "Expected one packed tarball");
+    assert(file !== undefined && file.endsWith(".tgz") && extra.length === 0, "Expected one packed tarball");
     const bytes = await Bun.file(join(work, file)).bytes();
     await Bun.write(join(output, file), bytes);
     return { name, file, sha256: sha(bytes) };

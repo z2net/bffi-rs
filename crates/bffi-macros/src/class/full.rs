@@ -138,7 +138,7 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
         let js_name = member_name.unwrap_or_else(|| if is_constructor { "constructor".into() } else { fn_name.to_string() });
         let member_id = member_id.unwrap_or_else(|| js_name.clone());
         let unit_ty = syn::parse_quote!(());
-        let declared = match &signature.output { ReturnType::Default => &unit_ty, ReturnType::Type(_, ty) => ty };
+        let declared: &syn::Type = match &signature.output { ReturnType::Default => &unit_ty, ReturnType::Type(_, ty) => ty.as_ref() };
         let (result, failure) = crate::typed::split(declared).map_or((declared, None), |(ok, err)| (ok, Some(err)));
         if is_constructor && (source::name(result).as_deref() != Some("Self") || failure.is_some()) {
             return Err(err("constructor must return Self"));

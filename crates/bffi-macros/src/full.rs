@@ -93,7 +93,7 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
     let direct_macro = format_ident!("__bffi_full_direct_{}", name);
     let batch_macro = format_ident!("__bffi_full_batch_{}", name);
     let unit = syn::parse_quote!(());
-    let declared = match &signature.output { ReturnType::Default => &unit, ReturnType::Type(_, ty) => ty };
+    let declared: &syn::Type = match &signature.output { ReturnType::Default => &unit, ReturnType::Type(_, ty) => ty.as_ref() };
     let result = crate::typed::split(declared).ok();
     let ret = result.map_or(declared, |(ok, _)| ok);
     let result_desc = source::descriptor(ret, 0)?;
@@ -353,7 +353,7 @@ fn delivery_export(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     let batch = format_ident!("__bffi_full_batch_{name}");
     let selectors = select_delivery(name, mode == "task", options.stream);
     let unit = syn::parse_quote!(());
-    let declared = match &sig.output { ReturnType::Default => &unit, ReturnType::Type(_, ty) => ty };
+    let declared: &syn::Type = match &sig.output { ReturnType::Default => &unit, ReturnType::Type(_, ty) => ty.as_ref() };
     let (returned, failure) = crate::typed::split(declared).map_or((declared, None), |(value, error)| (value, Some(error)));
     let mut arguments = sig.inputs.iter();
     let item_ty = match mode.as_str() {

@@ -57,9 +57,12 @@ type DeclarationValue<D, C extends FullContract> =
 type Fixed<I, N, C extends FullContract> =
   (I extends { kind: "scalar"; repr: infer R extends keyof FixedArrays }
     ? FixedArrays[R] : readonly Value<I, C>[]) & { readonly length: N };
-type Tuple<P extends readonly unknown[], C extends FullContract> = {
-  readonly [K in keyof P]: Value<P[K], C>;
-};
+// Keep open descriptor arrays lazy when checking a generic rest parameter.
+// Sealed tuples retain each literal position, including nested tuples.
+interface TupleArray<I, C extends FullContract> extends ReadonlyArray<Value<I, C>> {}
+type Tuple<P extends readonly unknown[], C extends FullContract> =
+  number extends P["length"] ? TupleArray<P[number], C> :
+  { readonly [K in keyof P]: Value<P[K], C> };
 type Ticket<R extends Callback> = R extends Callback ? FullCallbackTicket<R["id"], R["callKind"]> : never;
 type Value<D, C extends FullContract> =
   D extends { kind: "scalar"; repr: infer R extends keyof Scalars } ? Scalars[R] :

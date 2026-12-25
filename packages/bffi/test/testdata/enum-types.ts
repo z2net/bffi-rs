@@ -76,6 +76,7 @@ const box = {
   getters: [], methods: [], release: "release", ownership: "local", clone: false, pool: null,
   flavor: "instance",
 } as const;
+const pair = { kind: "tuple", items: [scalar, { kind: "tuple", items: [{ kind: "utf8" }] }] } as const;
 const descriptor = {
   bffi: 3, abiVersion: 2, wireVersion: 3, errorVersion: 2, profile: "full-1",
   module: "test", moduleId: "test", contractHash: "type-only", required: [], controls: [],
@@ -106,6 +107,7 @@ const descriptor = {
     } },
     { ...box, id: "Shared", name: "Shared", ownership: "shared", clone: true, constructor: {
       ...base, id: "constructor", name: "constructor", resource: "instance",
+      params: [{ id: "pair", name: "pair", type: pair, access: "value" }],
       result: { kind: "handle", resource: "instance", targetId: "Shared" },
     } },
   ],
@@ -136,7 +138,14 @@ export function negativeFullCases(api: Full) {
   api.callbacks.revoke(event);
   api.batch.checked([[2], [1]]);
   api.Draft().finish();
-  api.Shared().clone().retain();
+  api.Shared([1, ["ok"]]).clone().retain();
+  new api.Shared([1, ["ok"]]);
+  // @ts-expect-error The nested tuple contains a string.
+  new api.Shared([1, [2]]);
+  // @ts-expect-error The callable constructor also requires the pair.
+  api.Shared();
+  // @ts-expect-error The native callback requires exactly one argument.
+  api.callbacks.invoke(native, 1, 2);
   api.pools.Decoder.acquire().release();
   // @ts-expect-error A pooled class has no public constructor.
   new api.Decoder();

@@ -133,13 +133,7 @@ export async function inspectCmd(argv: string[]): Promise<number> {
     if (arg === "--library" || arg === "--compare" || (v2 && arg === "--compare-v1")) {
       const value = argv[++i];
       if (!value || value.startsWith("-")) return fail(EXIT.usage, usage);
-      if (arg === "--abi" || arg.startsWith("--abi=")) {
-      if (v2 || requestedAbi !== undefined) return fail(EXIT.usage, usage);
-      requestedAbi = arg === "--abi" ? argv[++i] : arg.slice(6);
-      if (requestedAbi !== "1" && requestedAbi !== "2") return fail(EXIT.usage, usage);
-      continue;
-    }
-    if (arg === "--library" && !library) library = value;
+      if (arg === "--library" && !library) library = value;
       else if (arg === "--compare" && !compare && !compareV1) compare = value;
       else if (arg === "--compare-v1" && !compare && !compareV1) compareV1 = value;
       else return fail(EXIT.usage, usage);

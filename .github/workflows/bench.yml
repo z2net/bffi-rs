@@ -142,9 +142,11 @@ jobs:
       W16_RUN_ID: ${{ vars.W17_W16_EVIDENCE_RUN_ID }}
       W16_ATTEMPT: ${{ vars.W17_W16_EVIDENCE_RUN_ATTEMPT }}
       W16_SHA256: ${{ vars.W17_W16_COMPARISONS_SHA256 }}
-      W17_EVIDENCE: ${{ runner.temp }}/w17-evidence
-      W17_WORK: ${{ runner.temp }}/w17-work
     steps:
+      - name: Initialize W17 paths
+        run: |
+          printf 'W17_EVIDENCE=%s/w17-evidence\nW17_WORK=%s/w17-work\n' "${RUNNER_TEMP:?}" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       - name: Require archived W16 evidence
         run: |
           mkdir -p "$W17_EVIDENCE"

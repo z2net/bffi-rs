@@ -146,6 +146,29 @@ pub struct HandleTable<T: Send + Sync + 'static> {
     retired: Mutex<Vec<usize>>,
 }
 
+pub(crate) struct ReservedSlot<'a, T: Send + Sync + 'static> {
+    table: &'a HandleTable<T>,
+    cell: &'a SlotCell<T>,
+    index: u32,
+    published: bool,
+}
+
+impl<T: Send + Sync + 'static> ReservedSlot<'_, T> {
+    pub(crate) fn publish(mut self, value: Arc<T>) -> Handle {
+        self.published = true;
+        self.table.publish(self.cell, self.index, value)
+    }
+}
+
+impl<T: Send + Sync + 'static> Drop for ReservedSlot<'_, T> {
+    fn drop(&mut self) {
+        if !self.published {
+            // No handle escaped, so cancellation can reuse this generation.
+            self.table.push_free(self.cell, self.index);
+        }
+    }
+}
+
 impl<T: Send + Sync + 'static> HandleTable<T> {
     /// Creates a table with the maximum capacity of 2^24 slots.
     #[must_use]
@@ -223,6 +246,11 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
     ///
     /// Returns [`TableError::Full`] when no slot is free.
     pub fn insert(&self, value: Arc<T>) -> Result<Handle, TableError> {
+        Ok(self.reserve()?.publish(value))
+    }
+
+    /// Claim a physical slot and its page without publishing a generation.
+    pub(crate) fn reserve(&self) -> Result<ReservedSlot<'_, T>, TableError> {
         let index = match self.pop_free() {
             Some(index) => index,
             None => {
@@ -236,6 +264,10 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
             }
         };
         let cell = self.cell_create(index);
+        Ok(ReservedSlot { table: self, cell, index, published: false })
+    }
+
+    fn publish(&self, cell: &SlotCell<T>, index: u32, value: Arc<T>) -> Handle {
         debug_assert!(
             cell.value.load(Ordering::Relaxed).is_null(),
             "a freelist or fresh slot must not hold a value"
@@ -251,7 +283,7 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
         // our generation locally: even a concurrent removal of a guessed
         // handle cannot make this insert return a different generation.
         cell.generation.store(generation | LIVE, Ordering::SeqCst);
-        Ok(Handle::new(self.tag, generation, index))
+        Handle::new(self.tag, generation, index)
     }
 
     /// Clones the `Arc<T>` behind `handle`, if it is live and belongs to
@@ -529,6 +561,22 @@ mod tests {
         assert_eq!(next_generation(1), Some(2));
         assert_eq!(next_generation(MAX_GENERATION - 1), Some(MAX_GENERATION));
         assert_eq!(next_generation(MAX_GENERATION), None);
+    }
+
+    #[test]
+    fn unpublished_reservation_excludes_inserts_and_cancels_without_a_ticket() {
+        let table = HandleTable::with_capacity(TypeTag(0x822a), 1);
+        let slot = table.reserve().expect("only slot available");
+        assert!(table.is_empty());
+        assert_eq!(table.insert(Arc::new(1)), Err(TableError::Full));
+        assert!(!table.contains(Handle::new(table.tag(), 0, 0)));
+        drop(slot);
+        let slot = table.reserve().expect("cancellation returns the slot");
+        let handle = slot.publish(Arc::new(2));
+        assert_eq!(handle.generation(), 0);
+        assert_eq!(*table.remove(handle).unwrap(), 2);
+        let handle = table.insert(Arc::new(3)).unwrap();
+        assert_eq!(handle.generation(), 1);
     }
 
     #[test]

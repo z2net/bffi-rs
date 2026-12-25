@@ -745,3 +745,36 @@ describe("createApiFromLib ABI handshake", () => {
     ).not.toThrow();
   });
 });
+
+test("full-1 source and prepared bindings select the same direct entry before any application call", async () => {
+  const { load, parseFullContract, prepareFullBinding, manageSession } = await import("#bffi");
+  const { fullSource, mockFullImage } = await import("./testdata/full-open.mock.ts");
+  const { spyOn } = await import("bun:test");
+  const ffi = await import("bun:ffi");
+  const library = import.meta.path; // A local regular file; all FFI is intercepted.
+  for (const mode of ["valid", "mismatch", "missing-direct"] as const) {
+    for (const kind of ["generic", "typed"] as const) {
+      const mock = mockFullImage(mode);
+      const open = spyOn(ffi, "dlopen").mockImplementation(mock.dlopen as never);
+      try {
+        expect(() => load('{"bffi":1}', library)).toThrow();
+        expect(() => load(fullSource, library, { features: { stream: false } })).toThrow();
+        expect(mock.counters.dlopen).toBe(0);
+        const openApi = () => kind === "generic" ? load(fullSource, library) :
+          prepareFullBinding(parseFullContract(fullSource).contract).load(library);
+        if (mode !== "valid") {
+          expect(openApi).toThrow(mode === "mismatch" ? "PROBE_VERSION" : "MISSING_SYMBOL");
+          expect(mock.counters).toMatchObject({ dlopen: 1, open: 0, direct: 0, frame: 0, imageClose: 1 });
+        } else {
+          const api = openApi();
+          expect((api.add as (a: number, b: number) => number)(20, 22)).toBe(42);
+          expect(api.batch).not.toHaveProperty("add");
+          expect(mock.counters).toMatchObject({ dlopen: 1, probe: 1, open: 1, direct: 1, frame: 0 });
+          expect(await manageSession(api).close({ timeoutMs: 0 })).toBe("closed");
+        }
+      } finally {
+        open.mockRestore();
+      }
+    }
+  }
+});

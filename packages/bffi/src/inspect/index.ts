@@ -146,3 +146,5 @@ export async function inspect(path: string, options: InspectOptions = {}): Promi
     comparison,
   };
 }
+
+export { inspectContract, type FullInspection, type InspectContractOptions } from "./full.ts";

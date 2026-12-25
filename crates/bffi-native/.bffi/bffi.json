@@ -1,26 +1,28 @@
 {
   "bffi": 1,
-  "version": "0.1.3",
+  "abi": 2,
+  "version": "0.3.0-rc.1",
   "module": "native",
   "debug": false,
   "crate": {
     "dir": ".",
     "targetDir": "../../target",
     "name": "bffi-native",
-    "binary": "bffi_native"
+    "binary": "bffi_native",
+    "emitJsonBin": "emit-json"
   },
   "features": {
     "runtime": true,
     "async": false,
-    "callbacks": false
+    "callbacks": true
   },
   "generate": {
     "apiGen": true,
-    "outFile": "api.gen.ts"
+    "outFile": "full.gen.ts"
   },
   "files": [
-    "bffi.api.json",
-    "api.gen.ts"
+    "full.api.json",
+    "full.gen.ts"
   ],
   "libraryPath": null
 }

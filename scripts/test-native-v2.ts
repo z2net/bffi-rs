@@ -7,6 +7,8 @@ import { artifactManifest, cleanCheckout, verifyArtifacts, type ArtifactBuild } 
 
 const fixture = "packages/bffi/test/testdata/runtime-v2";
 export const v2FixtureManifest = fixture + "/Cargo.toml";
+const full = "target/full-resources";
+const fullSuite = "packages/bffi/test/full-resources.test.ts";
 const old = "target/runtime-v2-before-registry";
 const profiles = ["runtime-v2", "typed", "mixed", "push", "classes", "extended"];
 export const v2ArtifactRecord = "target/v2-artifacts.json";
@@ -25,6 +27,16 @@ export async function checkV2Artifacts(target: string) {
   return artifacts;
 }
 
+function fullFixture() {
+  const dir = join(full, "release/examples");
+  const windows = suffix === "dll";
+  return {
+    emitter: join(dir, "full_resources_metadata" + (windows ? ".exe" : "")),
+    library: join(dir, (windows ? "" : "lib") + "full_resources." + suffix),
+    descriptor: join(dir, "full-resources.json"),
+  };
+}
+
 export type FilteredNativeTests = { selected: readonly string[]; excluded: readonly string[] };
 
 export function validateNativeJUnit(
@@ -33,6 +45,7 @@ export function validateNativeJUnit(
   minimum: number,
   filter?: FilteredNativeTests,
 ) {
+  assert(Number.isSafeInteger(minimum) && minimum > 0, "A native suite must expect executed cases");
   const summary = xml.match(/<testsuites\b[^>]*>/)?.[0] ?? "";
   const count = Number(summary.match(/\btests="(\d+)"/)?.[1]);
   const skipped = Number(summary.match(/\bskipped="(\d+)"/)?.[1]);
@@ -44,16 +57,9 @@ export function validateNativeJUnit(
       (errors === undefined || errors === "0"),
     `Expected at least ${minimum} executed tests and only planned filters in ${suite}: ${summary}`,
   );
+  const { executed: selected, skipped: excluded } = nativeJUnitCases(xml, suite);
+  assert.equal(selected.length, count - skipped, "Missing executed case rows in " + suite);
   if (filter) {
-    const selected: string[] = [];
-    const excluded: string[] = [];
-    for (const match of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
-      const name = match[1]?.match(/(?:^|\s)name="([^"]*)"/)?.[1] ?? "";
-      const body = match[2] ?? "";
-      assert(!/<(?:failure|error)\b/.test(body), `Failed test ${name} in ${suite}`);
-      if (/<skipped\b/.test(body)) excluded.push(name);
-      else selected.push(name);
-    }
     assert.deepEqual(selected.toSorted(), filter.selected.toSorted(), `Wrong executed tests in ${suite}`);
     assert.equal(count, filter.selected.length + filter.excluded.length, `Wrong test count in ${suite}`);
     // Bun can account for filtered cases in the summary without writing a row.
@@ -62,8 +68,24 @@ export function validateNativeJUnit(
       excluded.every((name) => filter.excluded.includes(name)),
       `Unexpected skipped tests in ${suite}`,
     );
+  } else {
+    assert.equal(excluded.length, 0, "Unexpected skipped case in " + suite);
   }
   return count - skipped;
+}
+
+export function nativeJUnitCases(xml: string, suite: string) {
+  const executed: string[] = [];
+  const skipped: string[] = [];
+  for (const match of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
+    const name = match[1]?.match(/(?:^|\s)name="([^"]*)"/)?.[1];
+    assert(name, "Missing testcase name in " + suite);
+    const body = match[2] ?? "";
+    assert(!/<(?:failure|error)\b/.test(body), `Failed test ${name} in ${suite}`);
+    if (/<skipped\b/.test(body)) skipped.push(name);
+    else executed.push(name);
+  }
+  return { executed, skipped };
 }
 
 export async function checkNativeJUnit(
@@ -81,7 +103,9 @@ async function buildPreviousFixture(dir: string) {
   // Retain the original five-level relative path to crates/bffi.
   const source = dir + "/testdata/runtime-v2";
   await mkdir(source + "/src", { recursive: true });
-  for (const file of ["Cargo.toml", "Cargo.lock"]) await copyFile(fixture + "/" + file, source + "/" + file);
+  await copyFile(fixture + "/Cargo.lock", source + "/Cargo.lock");
+  const manifest = await Bun.file(v2FixtureManifest).text();
+  await Bun.write(source + "/Cargo.toml", manifest.replace(/\n\[\[example\]\][\s\S]*$/, "\n"));
   for (const [file, hash] of [
     ["lib.rs", "5a9d433371b6b86e4f8396349084c545eddb513ffa05f63e0aa70d352ad2e149"],
     ["main.rs", "09ebcf8833fd4c241787f206a60d34fd0f2e95022ffaedbebfc9316271c3fa45"],
@@ -100,6 +124,7 @@ async function build() {
     const flags = profile === "runtime-v2" ? [] : ["--features", profile];
     await Bun.$`cargo build --locked --release --manifest-path ${v2FixtureManifest} --target-dir target/${profile} ${flags}`;
   }
+  await Bun.$`cargo build --locked --release --manifest-path ${v2FixtureManifest} --target-dir ${full} --example full_resources --example full_resources_metadata`;
   await mkdir(old, { recursive: true });
   const dir = await mkdtemp(old + "/input-");
   try {
@@ -154,6 +179,21 @@ export async function v2ArtifactBuilds(emitMetadata = false): Promise<ArtifactBu
       ],
     });
   }
+  const { emitter, library, descriptor } = fullFixture();
+  if (emitMetadata) await Bun.$`${emitter} ${descriptor}`;
+  builds.push({
+    profile: "release",
+    features: [],
+    source: v2FixtureManifest,
+    flags: ["--locked", "--release", "--target-dir", full,
+      "--example", "full_resources", "--example", "full_resources_metadata"],
+    lockfiles: [fixture + "/Cargo.lock", "Cargo.lock", "bun.lock"],
+    outputs: [
+      { kind: "emitter", path: emitter },
+      { kind: "library", path: library },
+      { kind: "metadata", path: descriptor },
+    ],
+  });
   return builds;
 }
 
@@ -169,6 +209,11 @@ export async function testNativeV2(reuse: boolean) {
   } else if (process.env.GITHUB_ACTIONS === "true" || (await cleanCheckout())) {
     await Bun.write(v2ArtifactRecord, JSON.stringify(await artifactManifest(builds), null, 2));
   }
+  const { descriptor, library } = fullFixture();
+  for (const path of [descriptor, library]) {
+    const file = Bun.file(path);
+    assert(await file.exists() && file.size > 0, "Missing or empty full-1 fixture: " + path);
+  }
   const env = {
     ...process.env,
     BFFI_V2_E2E: "1",
@@ -177,17 +222,26 @@ export async function testNativeV2(reuse: boolean) {
     BFFI_PUSH_E2E: "1",
     BFFI_CLASSES_E2E: "1",
     BFFI_EXTENDED_E2E: "1",
+    BFFI_FULL_RESOURCE_LIBRARY: resolve(library),
+    BFFI_FULL_RESOURCE_DESCRIPTOR: resolve(descriptor),
     BFFI_OLD_FIXTURE: resolve(old, "release"),
   };
   const reports = await mkdtemp("target/v2-junit-");
+  const cases: Record<string, ReturnType<typeof nativeJUnitCases>> = {};
   try {
     for (const [suite, minimum] of suites) {
       const file = "packages/" + suite + ".test.ts";
       const report = reports + "/" + suite.split("/").pop() + ".xml";
       await Bun.$`${process.execPath} test ${file} --reporter=junit --reporter-outfile=${report}`.env(env);
       await checkNativeJUnit(report, file, minimum);
+      cases[file] = nativeJUnitCases(await Bun.file(report).text(), file);
     }
+    const report = join(reports, "full-resources.xml");
+    await Bun.$`${process.execPath} test ${fullSuite} --reporter=junit --reporter-outfile=${report}`.env(env);
+    await checkNativeJUnit(report, fullSuite, 1);
+    cases[fullSuite] = nativeJUnitCases(await Bun.file(report).text(), fullSuite);
   } finally {
-    await rm(reports, { recursive: true, force: true });
+    await Bun.write(join(reports, "cases.json"), JSON.stringify(cases, null, 2));
+    console.log("Native v2 evidence: " + reports);
   }
 }

@@ -9,7 +9,7 @@
 //! Tables themselves live in [`super::table`].
 
 use super::handle::{Handle, TypeTag};
-use super::table::{HandleTable, recover};
+use super::table::{HandleTable, ReservedSlot, recover};
 use std::any::Any;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -144,6 +144,17 @@ impl Registry {
             Some(result) => result.map_err(|_| RegistryError::TableFull(tag)),
             None => Err(RegistryError::NotRegistered(tag)),
         }
+    }
+
+    /// Claim an unpublished slot in the same hot buffer arena used by v1.
+    #[cfg(feature = "build")]
+    pub(crate) fn reserve_transient<T: Send + Sync + 'static>(
+        &self,
+    ) -> Result<ReservedSlot<'_, T>, RegistryError> {
+        let table = self.transient_buffers.get()
+            .and_then(|table| table.as_any().downcast_ref::<HandleTable<T>>())
+            .ok_or(RegistryError::NotRegistered(TRANSIENT_BUFFER_TAG))?;
+        table.reserve().map_err(|_| RegistryError::TableFull(TRANSIENT_BUFFER_TAG))
     }
 
     /// Clones the `Arc<T>` behind `handle`, verifying both the tag and the

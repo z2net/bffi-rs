@@ -1,0 +1,38 @@
+{
+  "body": {
+    "bffi": 3,
+    "abiVersion": 2,
+    "wireVersion": 3,
+    "errorVersion": 2,
+    "profile": "full-1",
+    "module": "empty",
+    "moduleId": "fixtures.empty",
+    "required": [
+      "bounded",
+      "copy-release",
+      "error-frame",
+      "owner",
+      "typed-wire"
+    ],
+    "controls": [
+      "buffer_copy_release",
+      "buffer_free",
+      "buffer_length",
+      "call",
+      "close",
+      "lost",
+      "open",
+      "pump",
+      "snapshot"
+    ],
+    "types": [],
+    "functions": [],
+    "classes": [],
+    "callbacks": []
+  },
+  "source": "{\"abiVersion\":2,\"bffi\":3,\"callbacks\":[],\"classes\":[],\"contractHash\":\"sha256:221038505ffb4715a119a093881531906d3b3fcb97ee33120311c680cf61f57c\",\"controls\":[\"buffer_copy_release\",\"buffer_free\",\"buffer_length\",\"call\",\"close\",\"lost\",\"open\",\"pump\",\"snapshot\"],\"errorVersion\":2,\"functions\":[],\"module\":\"empty\",\"moduleId\":\"fixtures.empty\",\"profile\":\"full-1\",\"required\":[\"bounded\",\"copy-release\",\"error-frame\",\"owner\",\"typed-wire\"],\"types\":[],\"wireVersion\":3}",
+  "mask": 647,
+  "probe": "4246463202000000030000000300000002000000020000008702000000000000221038505ffb4715a119a093881531906d3b3fcb97ee33120311c680cf61f57c",
+  "rows": [],
+  "direct": {}
+}

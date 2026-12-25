@@ -20,6 +20,9 @@
  * path is handed out, and Bun's native file readers are async).
  */
 
+import { stat } from "node:fs/promises";
+import type { Abi } from "./full-options.ts";
+
 /** The napi-rs style triple of the RUNNING platform. Throws for
  * platforms bffi does not ship. */
 export function platformTriple(platform: string = process.platform, arch: string = process.arch): string {
@@ -59,6 +62,8 @@ function artifactExt(triple: string): { ext: string; prefix: string } {
 
 /** Options of [`resolvePlatformBinary`]. */
 export interface ResolveOptions {
+  /** ABI 2 requires platform integrity and detects Linux libc in auto mode. */
+  abi?: Abi;
   /** Override the detected platform triple. */
   triple?: string;
   /** Linux libc override: `"musl"` turns the default `linux-*-gnu`
@@ -80,6 +85,31 @@ export function tripleWithLibc(triple: string, libc: "auto" | "glibc" | "musl"):
   return libc === "musl" && triple.startsWith("linux-") ? triple.replace("-gnu", "-musl") : triple;
 }
 
+/** Identify the libc mapped into this Linux process. */
+export function linuxLibcFromMaps(maps: string): "glibc" | "musl" {
+  let glibc = false;
+  let musl = false;
+  for (const line of maps.split("\n")) {
+    const path = /^[\da-f]+-[\da-f]+\s+\S+\s+\S+\s+\S+\s+\d+\s+(\/.*)$/i.exec(line)?.[1];
+    if (!path) continue;
+    const name = path.slice(path.lastIndexOf("/") + 1).replace(/ \(deleted\)$/, "");
+    if (/^ld-musl-[\w-]+\.so\.1$/.test(name)) musl = true;
+    if (/^libc(?:\.so\.6|-\d+\.\d+(?:\.\d+)?\.so)$/.test(name)) glibc = true;
+  }
+  if (glibc === musl) throw new Error("cannot identify Linux libc; specify libc: glibc or musl");
+  return musl ? "musl" : "glibc";
+}
+
+async function runtimeLinuxLibc() {
+  let maps: string;
+  try {
+    maps = await Bun.file("/proc/self/maps").text();
+  } catch (cause) {
+    throw new Error("cannot read Linux process maps; specify libc: glibc or musl", { cause });
+  }
+  return linuxLibcFromMaps(maps);
+}
+
 /** The directory part of a resolved module path: everything before
  * the last separator (both `/` and `\` are accepted; the result uses
  * `/`, which every Bun file API accepts on all platforms). */
@@ -99,19 +129,29 @@ function dirnameOf(path: string): string {
  * without a readable manifest) skips the check - legacy packages
  * stay loadable.
  */
-async function assertIntegrity(pkgName: string, pkgDir: string, binaryPath: string): Promise<void> {
+async function assertIntegrity(
+  pkgName: string,
+  pkgDir: string,
+  binaryPath: string,
+  required: boolean,
+): Promise<void> {
   let expected: unknown;
   try {
     const manifest = (await Bun.file(`${pkgDir}/package.json`).json()) as {
       integrity?: unknown;
     };
     expected = manifest.integrity;
-  } catch {
-    return; // no readable manifest: nothing to verify
-  }
-  if (typeof expected !== "string" || !expected.startsWith("sha256-")) {
+  } catch (cause) {
+    if (required) throw new Error(`cannot read integrity manifest for ${pkgName}`, { cause });
     return;
   }
+  if (required) {
+    if (typeof expected !== "string" || !/^sha256-[0-9a-f]{64}$/.test(expected))
+      throw new Error(`missing or invalid sha256 integrity for ${pkgName}`);
+    if (!(await stat(binaryPath)).isFile())
+      throw new Error(`expected a regular binary for ${pkgName}`);
+  }
+  if (typeof expected !== "string" || !expected.startsWith("sha256-")) return;
   const hasher = new Bun.CryptoHasher("sha256");
   hasher.update(await Bun.file(binaryPath).bytes());
   const got = `sha256-${hasher.digest("hex")}`;
@@ -133,13 +173,18 @@ async function assertIntegrity(pkgName: string, pkgDir: string, binaryPath: stri
  * (optional dependencies can be skipped by package managers).
  */
 export async function resolvePlatformBinary(base: string, options: ResolveOptions): Promise<string> {
-  const triple = options.triple ?? tripleWithLibc(platformTriple(), options.libc ?? "auto");
   if (options.binary === undefined || options.binary.length === 0) {
     throw new Error(
       `resolvePlatformBinary(${base}): options.binary is required ` +
         `(the cdylib base name, e.g. "bffi_mylib")`,
     );
   }
+  const full = options.abi === 2;
+  const baseTriple = options.triple ?? platformTriple();
+  let libc = options.libc ?? "auto";
+  if (full && options.triple === undefined && baseTriple.startsWith("linux-") && libc === "auto")
+    libc = await runtimeLinuxLibc();
+  const triple = options.triple ?? tripleWithLibc(baseTriple, libc);
   const packageName = `${base}-${triple}`;
   const from = options.from ?? process.cwd();
   const resolveSync =
@@ -159,6 +204,6 @@ export async function resolvePlatformBinary(base: string, options: ResolveOption
   const { ext, prefix } = artifactExt(triple);
   const pkgDir = dirnameOf(entry);
   const binaryPath = `${pkgDir}/${prefix}${options.binary}.${ext}`;
-  await assertIntegrity(packageName, pkgDir, binaryPath);
+  await assertIntegrity(packageName, pkgDir, binaryPath, full);
   return binaryPath;
 }

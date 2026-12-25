@@ -275,7 +275,7 @@ fn parse_push(func: &syn::ItemFn, paths: PathCtx) -> syn::Result<StreamModel> {
 /// The `T` of a `Ctx<T>` parameter type, when the type is a path
 /// whose last segment is named `Ctx` with exactly one generic
 /// argument.
-fn ctx_item_type(ty: &syn::Type) -> Option<&syn::Type> {
+pub(crate) fn ctx_item_type(ty: &syn::Type) -> Option<&syn::Type> {
     let syn::Type::Path(syn::TypePath { qself: None, path }) = ty else {
         return None;
     };

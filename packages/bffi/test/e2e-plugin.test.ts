@@ -22,6 +22,7 @@ test("require explicit trust and concrete local Cargo targets", () => {
     { ...options, name: "*" },
     { ...options, binary: "../other" },
     { ...options, emitJsonBin: "" },
+    { ...options, abi: 3 },
   ]) {
     expect(() => bffiPlugin(bad as BffiPluginOptions)).toThrow("bffi plugin");
   }
@@ -257,7 +258,7 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       await Bun.write(
         emitter,
         original.replace(
-          "bffi::build::loader_json::write_to_file(&arithmetic::MODULE, &path)",
+          "arithmetic::module_def::emit(&path)",
           'std::fs::write(&path, "{}")',
         ),
       );
@@ -271,6 +272,57 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       expect((await readdir(join(crateDir, ".bffi"))).filter((name) => name.endsWith(".json"))).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);
+
+test.skipIf(
+  process.env.BFFI_E2E !== "1" ||
+  process.platform !== "linux" ||
+  process.arch !== "x64" ||
+  !Bun.version.startsWith("1.5."),
+)(
+  "open full-1 from an offline embedded installation",
+  async () => {
+    const parent = join(import.meta.dir, "../tmp");
+    await mkdir(parent, { recursive: true });
+    const root = await mkdtemp(join(parent, "plugin-embedded-"));
+    const crateDir = join(root, "fixture");
+    const privateDir = join(root, "private");
+    try {
+      for (const file of ["Cargo.toml", "Cargo.lock", "src"])
+        await cp(join(options.crateDir, file), join(crateDir, file), { recursive: true });
+      await mkdir(privateDir, { mode: 0o700 });
+      const entry = join(root, "app.ts");
+      const bundle = join(root, "bundle");
+      await Bun.write(
+        entry,
+        `import { installEmbedded, open } from "bffi:local";
+if (process.argv.includes("--install")) installEmbedded({ offline: true });
+else {
+  using api = open();
+  console.log(api.contract.profile, api.increment(41));
+}
+`,
+      );
+      const build = await Bun.build({
+        entrypoints: [entry],
+        target: "bun",
+        outdir: bundle,
+        plugins: [bffiPlugin({ ...options, crateDir, assetBase: "embedded" })],
+      });
+      expect(build.outputs.filter((file) => file.kind === "asset")).toHaveLength(0);
+      const app = join(privateDir, "app");
+      await Bun.$`${process.execPath} build --compile ${join(bundle, "app.js")} --outfile ${app}`.quiet();
+      const run = (...args: string[]) => Bun.spawnSync([app, ...args], { cwd: root, timeout: 15000 });
+      expect(run().exitCode).not.toBe(0);
+      expect(run("--install").exitCode).toBe(0);
+      const result = run();
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      expect(result.stdout.toString().trim()).toBe("full-1 42");
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   },
   180_000,

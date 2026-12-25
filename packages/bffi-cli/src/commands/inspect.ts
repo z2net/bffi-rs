@@ -1,10 +1,12 @@
-import { inspect, type Inspection, type FunctionJson } from "@z2net/bffi";
+import { inspectContract, type Inspection, type FullInspection, type FunctionJson } from "@z2net/bffi";
 import { EXIT, describeError, writeErr, writeOut } from "#cli/output.ts";
+
+import { parseAbi, projectAbi } from "./abi.ts";
 
 import { failV2, inspectV2Cmd } from "./inspect-v2.ts";
 
 export const usage =
-  "bffi inspect <manifest.json> [--compare <other.json>] [--library <trusted-cdylib>] [--json]";
+  "bffi inspect <manifest.json> [--compare <other.json>] [--library <trusted-cdylib>] [--json] [--abi 1|2]";
 
 const fields = (items: { name: string; ts: string }[]) => items.map((f) => `${f.name}: ${f.ts}`).join(", ");
 
@@ -66,13 +68,33 @@ function render(report: Inspection): string {
     : output;
 }
 
+function renderFull({ manifest: m, rows, callbacks, operations, limits, verification, comparison }: FullInspection) {
+  const lines = [
+    `${m.module} | ${m.profile} | ABI ${m.abiVersion} | schema ${m.bffi} | Wire ${m.wireVersion} | E${m.errorVersion}`,
+    `Contract ${m.contractHash} | verification ${verification}`,
+    `Capabilities: ${m.required.join(", ")}`,
+    `Limits: ${JSON.stringify(limits)}`,
+    ...m.types.map(type => `${type.kind} ${type.id} ${JSON.stringify(type)}`),
+    ...m.classes.map(klass => `class ${klass.id} ${klass.ownership}/${klass.flavor} clone=${klass.clone} pool=${JSON.stringify(klass.pool)}`),
+    ...rows.map(({ index, classIndex, row, entry }) =>
+      `[${index}] ${classIndex === null ? "" : m.classes[classIndex]!.id + "."}${row.id} ${row.mode}/${row.receiver}/${row.resource} ${row.route} via ${entry} batch=${row.batch} ${JSON.stringify(row.params)} -> ${JSON.stringify(row.result)}`),
+    ...callbacks.map(({ callback }) => `callback ${callback.id} ${callback.direction}/${callback.callKind} ${JSON.stringify(callback.params)} -> ${JSON.stringify(callback.result)}`),
+    ...operations.map(op => `${op.symbol} ${JSON.stringify(op.bun)}`),
+    ...(comparison?.changes.map(change => `${change.classification} ${change.kind} ${change.path}`) ?? []),
+  ];
+  const output = Bun.stripANSI(lines.join("\n"));
+  const limit = 64 * 1024;
+  return output.length <= limit ? output
+    : output.slice(0, limit) + "\nWarning: display truncated at 64 Ki characters. Use --json for full metadata.";
+}
+
 // Parse strictly: a misspelled or repeated flag must never opt into dlopen.
 export async function inspectCmd(argv: string[]): Promise<number> {
   const json = argv.includes("--json");
   const v2 = argv.includes("--v2");
   const fail = (code: number, error: string, stage = "usage") => {
     if (v2) return failV2(json);
-    const verification = stage === "mismatch" ? "mismatch" : stage === "library" ? "error" : "unchecked";
+    const verification = stage === "mismatch" || stage === "negotiate" ? "mismatch" : ["library", "load", "probe"].includes(stage) ? "error" : "unchecked";
     if (json)
       writeOut(JSON.stringify({ version: 1, command: "inspect", ok: false, error, stage, verification }));
     else writeErr(error);
@@ -80,6 +102,7 @@ export async function inspectCmd(argv: string[]): Promise<number> {
   };
   let sawV2 = false,
     typed = false;
+  let requestedAbi: string | undefined;
   let compareV1: string | undefined;
   let sawJson = false;
   let path: string | undefined;
@@ -101,10 +124,22 @@ export async function inspectCmd(argv: string[]): Promise<number> {
       sawJson = true;
       continue;
     }
+    if (arg === "--abi" || arg.startsWith("--abi=")) {
+      if (v2 || requestedAbi !== undefined) return fail(EXIT.usage, usage);
+      requestedAbi = arg === "--abi" ? argv[++i] : arg.slice(6);
+      if (requestedAbi !== "1" && requestedAbi !== "2") return fail(EXIT.usage, usage);
+      continue;
+    }
     if (arg === "--library" || arg === "--compare" || (v2 && arg === "--compare-v1")) {
       const value = argv[++i];
       if (!value || value.startsWith("-")) return fail(EXIT.usage, usage);
-      if (arg === "--library" && !library) library = value;
+      if (arg === "--abi" || arg.startsWith("--abi=")) {
+      if (v2 || requestedAbi !== undefined) return fail(EXIT.usage, usage);
+      requestedAbi = arg === "--abi" ? argv[++i] : arg.slice(6);
+      if (requestedAbi !== "1" && requestedAbi !== "2") return fail(EXIT.usage, usage);
+      continue;
+    }
+    if (arg === "--library" && !library) library = value;
       else if (arg === "--compare" && !compare && !compareV1) compare = value;
       else if (arg === "--compare-v1" && !compare && !compareV1) compareV1 = value;
       else return fail(EXIT.usage, usage);
@@ -114,12 +149,14 @@ export async function inspectCmd(argv: string[]): Promise<number> {
   if (!path) return fail(EXIT.usage, usage);
   if (v2) return inspectV2Cmd(path, { typed, compare, compareV1, ...(library ? { library } : {}) }, json);
   try {
-    const report = await inspect(path, { compare, library });
+    const { abi } = await projectAbi(path, parseAbi(requestedAbi));
+    const report = await inspectContract(path, { abi, compare, library });
     const ok = report.comparison?.equal ?? true;
+    const verification = report.version === 1 ? report.libraryCheck : report.verification;
     writeOut(
       json
-        ? JSON.stringify({ command: "inspect", ok, ...report, verification: report.libraryCheck })
-        : render(report),
+        ? JSON.stringify({ command: "inspect", ok, ...report, verification })
+        : report.version === 1 ? render(report) : renderFull(report),
     );
     return ok ? EXIT.ok : EXIT.fail;
   } catch (error) {

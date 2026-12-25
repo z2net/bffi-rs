@@ -1,6 +1,6 @@
 {
   "name": "bffi-rs",
-  "version": "0.2.3",
+  "version": "0.3.0-rc.1",
   "private": true,
   "description": "Bun-only native binding framework (Rust)",
   "license": "MIT",
@@ -44,8 +44,8 @@
     "fmt:rust:check": "cargo fmt --all --check",
     "test:rust": "cargo test --locked --workspace",
     "build:native": "cargo build --locked --release -p bffi-native",
-    "build:api": "bun run emit:json && bun run codegen crates/bffi-native/.bffi/bffi.api.json -o target/reference.gen.ts",
-    "check:generated": "git diff --exit-code -- crates/bffi-native/.bffi/bffi.api.json && git diff --no-index -b target/reference.gen.ts packages/native/src/api.gen.ts && git diff --no-index -b target/reference.gen.ts crates/bffi-native/.bffi/api.gen.ts",
+    "build:api": "bun run emit:json && bun --no-install crates/bffi-native/.bffi/reference.ts check && bun run codegen crates/bffi-native/.bffi/bffi.api.json --abi 1 -o target/reference.gen.ts",
+    "check:generated": "bun --no-install crates/bffi-native/.bffi/reference.ts check && git diff --exit-code HEAD -- packages/native/src/bffi.api.json packages/native/src/api.gen.ts crates/bffi-native/.bffi/bffi.api.json && git ls-files --error-unmatch packages/native/src/bffi.api.json packages/native/src/api.gen.ts && git diff --no-index -b target/reference.gen.ts crates/bffi-native/.bffi/api.gen.ts",
     "test:release": "bun run test:rust --release",
     "test:tokio": "cargo clippy --locked -p bffi --features tokio --all-targets -- -D warnings && cargo test --locked -p bffi --features tokio",
     "check:features": "bun scripts/check-features.ts",

@@ -5,11 +5,12 @@ import { registry, resolveModule } from "./config.ts";
 import { busy, directory, guarded, recover, regular } from "./guard.ts";
 import { failure, type BffiPluginOptions, type BffiRegistryOptions, type Resolved } from "./types.ts";
 
-export const format = "bffi-snapshot/1";
+export const format = "bffi-snapshot/2";
+const legacyFormat = "bffi-snapshot/1";
 export const inventory = "snapshot.json";
 
 export function pointerPath(item: Resolved) {
-  return join(item.target, "..", item.legacy ? "api.d.ts" : "alias-" + item.alias.slice(5) + ".d.ts");
+  return join(item.target, "..", item.local ? "api.d.ts" : "alias-" + item.alias.slice(5) + ".d.ts");
 }
 
 export function current(item: Resolved) {
@@ -36,7 +37,7 @@ export function filesFor(asset: string, dts: boolean) {
   ];
 }
 
-export function describe(item: Resolved, dir: string, id: string, asset: string, dts: boolean) {
+export function describe(item: Resolved, dir: string, id: string, asset: string, dts: boolean, schema = format) {
   const files = filesFor(asset, dts).map((name) => {
     const path = join(dir, name);
     regular(path);
@@ -45,12 +46,13 @@ export function describe(item: Resolved, dir: string, id: string, asset: string,
   return (
     JSON.stringify(
       {
-        format,
+        format: schema,
         id,
         alias: item.alias,
         package: item.package,
         emitter: item.emitter,
-        legacy: item.legacy,
+        legacy: item.local,
+        ...(schema === format ? { abi: item.abi, profile: item.abi === 2 ? "full-1" : "v1" } : {}),
         host: basename(item.target),
         assetBase: item.assetBase,
         dts,
@@ -67,19 +69,23 @@ function validatedFiles(item: Resolved, dir: string, id: string, declaration?: s
   const info = join(dir, inventory);
   if (regular(info).size > 8192) throw new Error("invalid snapshot inventory");
   const contents = readFileSync(info, "utf8");
-  const metadata = JSON.parse(contents) as { dts?: unknown; assetBase?: unknown } | null;
+  const metadata = JSON.parse(contents) as { dts?: unknown; assetBase?: unknown; format?: unknown; abi?: unknown } | null;
+  const schema = metadata?.format;
+  const abi = schema === legacyFormat ? 1 : metadata?.abi;
+  if ((schema !== format && schema !== legacyFormat) || (abi !== 1 && abi !== 2))
+    throw new Error("invalid snapshot profile");
   const dts = metadata?.dts === true;
   const assetBase = metadata?.assetBase;
   if (assetBase !== "module" && assetBase !== "executable" && assetBase !== "embedded")
     throw new Error("invalid snapshot asset base");
   // A successor can use another supported packaging mode. Derive all
   // paths from the trusted configuration and validate its complete inventory.
-  const expected: Resolved = declaration ? { ...item, assetBase } : item;
+  const expected: Resolved = { ...item, abi, assetBase: declaration ? assetBase : item.assetBase };
   if (declaration && declaration !== (dts ? "surface" : "index.ts"))
     throw new Error("successor declaration does not match its inventory");
   const asset = id.slice(0, 24) + "-" + basename(item.artifact);
   const names = [...filesFor(asset, dts), inventory];
-  if (readdirSync(dir).length !== names.length || describe(expected, dir, id, asset, dts) !== contents) {
+  if (readdirSync(dir).length !== names.length || describe(expected, dir, id, asset, dts, schema) !== contents) {
     throw new Error("unowned or changed snapshot");
   }
   return names;

@@ -2,6 +2,7 @@
 import { realpathSync, readFileSync } from "node:fs";
 import { isAbsolute, relative as relativePath, resolve } from "node:path";
 import { version } from "../../package.json";
+import { selectAbi, type Abi } from "#bffi/loader/full-options.ts";
 import { validateConfig } from "#bffi/pipeline/config.ts";
 import { localArtifactPath } from "#bffi/pipeline/pipeline.ts";
 import {
@@ -38,6 +39,14 @@ function directory(alias: string, field: string, path: unknown, relative = false
   return path;
 }
 
+function abiOption(alias: string, abi: Abi | undefined): Abi {
+  try {
+    return selectAbi(abi);
+  } catch (cause) {
+    throw failure(alias, "configuration", "abi", cause);
+  }
+}
+
 export function registry(options: BffiPluginOptions | BffiRegistryOptions): Registration[] {
   if (options?.trust !== "explicit")
     throw failure("registry", "configuration", "trust", 'requires trust: "explicit"');
@@ -50,16 +59,18 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
     (process.platform !== "linux" || process.arch !== "x64" || !Bun.version.startsWith("1.5."))
   )
     throw failure("registry", "configuration", "assetBase", "embedded requires Linux x64 Bun 1.5.x");
-  const legacy = !("modules" in options);
+  const local = !("modules" in options);
   fields("registry", options, [
     "trust",
+    "abi",
     "assetBase",
-    ...(legacy ? ["crateDir", "name", "binary", "emitJsonBin"] : ["root", "modules"]),
+    ...(local ? ["crateDir", "name", "binary", "emitJsonBin"] : ["root", "modules"]),
   ]);
-  const root = legacy
+  const defaultAbi = abiOption("registry", options.abi);
+  const root = local
     ? directory("bffi:local", "crateDir", options.crateDir)
     : directory("registry", "root", options.root);
-  const modules = legacy
+  const modules: BffiRegistryOptions["modules"] = local
     ? {
         "bffi:local": {
           crateDir: ".",
@@ -88,7 +99,7 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
     seen.add(alias.toLowerCase());
     if (!item || typeof item !== "object")
       throw failure(alias, "configuration", "modules", "missing definition");
-    fields(alias, item, ["crateDir", "package", "binary", "emitter"]);
+    fields(alias, item, ["crateDir", "package", "binary", "emitter", "abi"]);
     for (const key of ["package", "binary", "emitter"] as const) {
       if (typeof item[key] !== "string" || !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(item[key])) {
         throw failure(alias, "configuration", key, "expected an explicit Cargo identifier");
@@ -101,9 +112,10 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
       package: item.package,
       binary: item.binary,
       emitter: item.emitter,
+      abi: abiOption(alias, item.abi === undefined ? defaultAbi : item.abi),
       assetBase,
       ...(assetBase === "embedded" ? { embeddedRoot: root } : {}),
-      legacy,
+      local,
     });
   }
   return result;
@@ -111,9 +123,9 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
 
 // The single-crate JS path predates Bun DTS. Preserve the typed source
 // facade for consumers without ambient Bun types. Never mask compiler errors.
-function emitDeclarations(legacy: boolean, crateDir: string): boolean {
+function emitDeclarations(local: boolean, crateDir: string): boolean {
   if (!Bun.semver.satisfies(Bun.version, ">=1.5.0")) return false;
-  if (!legacy) return true;
+  if (!local) return true;
   try {
     Bun.resolveSync("@types/bun/package.json", crateDir);
     return true;
@@ -150,6 +162,7 @@ export function resolveModule(item: Registration): Resolved {
     const targetDir = `target/bffi-plugin/${process.platform}-${process.arch}`;
     const config = validateConfig({
       bffi: 1,
+      abi: item.abi,
       module: binary,
       version,
       crate: { dir: ".", name, binary, emitJsonBin: emitter, targetDir },
@@ -159,7 +172,7 @@ export function resolveModule(item: Registration): Resolved {
       ...item,
       crateDir,
       manifest,
-      emitDts: item.assetBase === "embedded" || emitDeclarations(item.legacy, crateDir),
+      emitDts: item.assetBase === "embedded" || emitDeclarations(item.local, crateDir),
       config,
       target: resolve(crateDir, targetDir),
       artifact: localArtifactPath(config, crateDir),

@@ -1,5 +1,7 @@
 # 从 Bun 绑定 GUI 与事件驱动库
 
+0.3.0-rc.1 的 [G5 验证](../../../scripts/w17-gui/README.md)需要实际 Windows WebView2 窗口、DOM 响应、回调撤销和重新打开。两种模式均未运行。AppKit 需要主线程，目前只有设计。
+
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/BINDING-GUI.md) | **简体中文**
 
 bffi 是一个绑定层(Bun 生态中的 napi-rs 等价物):原生 Rust 库编译为 cdylib,Bun 通过类型化加载器加载并调用它。本指南涵盖普通 napi-rs 做不好的那一个场景:**GUI / 事件驱动库**(wry、winit、tao、SDL 等),它们的处理器运行在操作系统线程上,需要与 JavaScript 进行同步往返。

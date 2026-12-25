@@ -163,8 +163,8 @@ pub(crate) fn live_tasks() -> u64 {
 }
 
 /// Registers and schedules a task; returns its handle.
-pub(crate) fn launch(future: BoxFuture) -> Result<Handle, bffi_core::RegistryError> {
-    let handle = task::register()?;
+pub(crate) fn launch(future: BoxFuture, detached: bool) -> Result<Handle, bffi_core::RegistryError> {
+    let handle = task::register_mode(detached)?;
     let executor = executor();
     executor.live_tasks.fetch_add(1, Ordering::AcqRel);
     {
@@ -345,6 +345,10 @@ pub(crate) fn task_started() {
 /// Pairs attached while the process was unbound keep the legacy
 /// untargeted delivery.
 pub(crate) fn try_deliver(handle: Handle, record: &TaskRecord) {
+    if record.detached {
+        task::release(handle);
+        return;
+    }
     // Order matters: the delivery slot is taken ONLY when there is a
     // terminal outcome - an attach-time attempt on a running task
     // must not consume it.

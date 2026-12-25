@@ -1,5 +1,67 @@
 # Closing a Bun session
 
+## Full-1 owners
+
+Each load creates one owner. Keep every Worker alive on its own JS thread
+and pump explicitly. The default limit is 64. An admitted task has one
+terminal result and a cooperative `cancel()`. A sync `iter` returns an
+IterableIterator with one step per next, no Pending or wake. Pull and
+backpressured push return AsyncIterableIterator with wake/recheck. End
+early with `return()`. An item error is a value when declared. A terminal
+failure throws or rejects once. Never hold a borrowed view across await.
+
+In the following sketch, both Workers use the same image and contract.
+Exchange destination and handoff records via Worker messages, never a raw
+handle. The sender owns a declared cloneable shared instance `a`.
+
+```ts
+// Receiver sends receiverApi.destination() to the sender as dest.
+// Sender
+const alias = a;
+using copy = a.clone();
+using other = a.retain();
+using weak = a.downgrade();
+using held = weak.upgrade(); // independent strong ticket or null
+const offered = a.shareTo(dest);
+const moved = a.transferTo(dest); // also closes alias on successful export
+// Send moved to the receiver. Withdraw the unclaimed offer.
+senderApi.revokeExport(offered);
+// Receiver, after message delivery
+// using received = receiverApi.claim(moved);
+```
+
+Assignment shares a wrapper. Explicit clone invokes Rust Clone and owns a
+separate ticket with type-defined copy depth. Retain shares the same Arc.
+Share keeps the source live. Transfer closes it at export, before claim.
+A confirmed export refusal preserves it. Claim is destination-bound and
+single-use. Revoking an unclaimed export or closing either side releases
+the reservation. A claimed ticket belongs to the receiver until release or
+its own close. A live weak ticket upgrades to null after the last strong
+reference expires. A stale or foreign native ticket fails with status 4.
+Release the weak ticket separately.
+
+A local write such as `draft.append(bytes)` takes exclusive access for
+the call. Conflict returns 16 without waiting. A take or box method such
+as `draft.finish()` consumes the object and all aliases upon admission,
+even on body error. It sends nothing to another owner. A confirmed
+pre-admission failure leaves the object live. Quarantine uncertain outcomes.
+
+Bind JS callbacks by declared name. Revoke in finally, as in the
+[reference example](../README.md#generated-typescript-api). Once spends
+its right at start even on throw, mut serializes calls and rejects reentry,
+and fn permits repeated calls. Other threads enqueue owned data for the
+owner. Never block on reentrant wait.
+
+Transfer API control to `const session = manageSession(api)`. Start work in
+`session.run`. Disposal requests shutdown. Await
+`session.close({ pump: api.pump, timeoutMs: 500 })` on that owner. A pending
+or timeout result requires another drain with admission sealed. Only
+closed confirms native retirement and deferred JS cleanup. This includes
+loans, instances, weak tickets, pending transfers, batches and pools.
+Do not unload the image or terminate the Worker while draining.
+
+## Legacy sessions
+
 The package root and `@z2net/bffi/runtime` export the same `manageSession`
 function and the types `SessionCloseOptions` and `SessionCloseResult`.
 The example assumes a synchronous API factory and a pump supplied by the host.

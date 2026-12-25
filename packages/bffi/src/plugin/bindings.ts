@@ -2,29 +2,41 @@
 import { writeFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { embedded } from "./embedded.ts";
+import { parseFullContract } from "#bffi/codegen/full.ts";
+import { renderFullModule } from "#bffi/codegen/render-full.ts";
 import { renderModule } from "#bffi/codegen/generate.ts";
 import { validateModule } from "#bffi/codegen/schema.ts";
+import { readFullSource } from "#bffi/inspect/full.ts";
 import { BFFI_ABI_VERSION } from "#bffi/loader/loader.ts";
 import { failure, type Resolved } from "./types.ts";
 
 export async function generate(item: Resolved, file: string) {
   let metadata: string;
   try {
-    metadata = await Bun.file(file).text();
+    metadata = item.abi === 2 ? await readFullSource(file) : await Bun.file(file).text();
   } catch (cause) {
     throw failure(item.alias, "emit JSON", file, cause);
   }
-  let json: unknown;
+  let contractHash: string;
+  let render: () => string;
   try {
-    json = JSON.parse(metadata);
-    const schema = validateModule(json);
-    if (
-      !("abiVersion" in schema) ||
-      schema.abiVersion !== BFFI_ABI_VERSION ||
-      !("exportsHash" in schema) ||
-      typeof schema.exportsHash !== "string"
-    ) {
-      throw new Error(`expected abiVersion ${BFFI_ABI_VERSION} and exportsHash`);
+    if (item.abi === 2) {
+      const projection = parseFullContract(metadata);
+      contractHash = projection.contract.contractHash;
+      render = () => renderFullModule(projection, "./runtime.ts");
+    } else {
+      const json: unknown = JSON.parse(metadata);
+      const schema = validateModule(json);
+      if (
+        !("abiVersion" in schema) ||
+        schema.abiVersion !== BFFI_ABI_VERSION ||
+        !("exportsHash" in schema) ||
+        typeof schema.exportsHash !== "string"
+      ) {
+        throw new Error(`expected abiVersion ${BFFI_ABI_VERSION} and exportsHash`);
+      }
+      contractHash = schema.exportsHash;
+      render = () => renderModule(json);
     }
   } catch (cause) {
     throw failure(
@@ -35,44 +47,61 @@ export async function generate(item: Resolved, file: string) {
     );
   }
   try {
-    return { metadata, bindings: renderModule(json) };
+    return { metadata, contractHash, bindings: render() };
   } catch (cause) {
     throw failure(item.alias, "generate bindings", file, cause);
   }
 }
 
-// The callback ABI is opt-in. Open it only when requested and leave thread
-// registration and disposal to the same loader used by the generated API.
-export function facade(item: Resolved, asset: string, id = "", digest = "", size = 0) {
-  const base = item.assetBase === "executable" ? "Bun.pathToFileURL(process.execPath)" : "import.meta.url";
-  const install = item.assetBase === "embedded";
-  const source = install
-    ? embedded(asset, id, digest, size)
-    : `import nativeFile from "./${asset}" with { type: "file" };`;
-  const file = install ? "installedPath()" : `Bun.fileURLToPath(new URL(nativeFile, ${base}))`;
-  return `${source}
-import { createApiFromJson, moduleJson, type Api } from "./bindings.ts";
+const fullSurface = `import { load, type Api } from "./bindings.ts";
+export { contract, type Api, type Types } from "./bindings.ts";
+export function open(): Api {
+  return openAsset(load);
+}
+`;
+
+const legacySurface = `import { createApiFromJson, moduleJson, type Api } from "./bindings.ts";
 import { initializeLib, makeLibDisposer, bindJsCallback } from "./runtime.ts";
 export type { Api } from "./bindings.ts";
 type Callbacks = ReturnType<typeof makeLibDisposer> & {
   bind(sig: Parameters<typeof bindJsCallback>[1], fn: Parameters<typeof bindJsCallback>[2]): ReturnType<typeof bindJsCallback>;
 };
-function load<T>(create: (path: string) => T): T {
-  const path = ${file};
+export function open(): Api {
+  return openAsset(createApiFromJson);
+}
+export function openCallbacks(): Callbacks {
+  const lib = openAsset(path => initializeLib(moduleJson, path, { callbacks: true }));
+  return { ...makeLibDisposer(lib), bind: (sig, fn) => bindJsCallback(lib, sig, fn) };
+}
+`;
+
+export function facade(item: Resolved, asset: string, id = "", digest = "", size = 0) {
+  const base = item.assetBase === "executable" ? "Bun.pathToFileURL(process.execPath)" : "import.meta.url";
+  const install = item.assetBase === "embedded";
+  const source = install
+    ? embedded(asset, id, digest, size)
+    : `import nativeFile from "./${asset}" with { type: "file" };
+import { lstatSync, readFileSync } from "node:fs";
+function verifiedSidecar(path: string) {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.size !== ${size} ||
+      new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex") !== "${digest}")
+    throw new Error("sidecar integrity mismatch");
+  return path;
+}`;
+  const path = install ? "installedPath()" : `Bun.fileURLToPath(new URL(nativeFile, ${base}))`;
+  const verified = install ? "path" : "verifiedSidecar(path)";
+  return `${source}
+function openAsset<T>(create: (path: string) => T): T {
+  let path = ${JSON.stringify(asset)};
   try {
-    return create(path);
+    path = ${path};
+    return create(${verified});
   } catch (cause) {
     throw Object.assign(new Error("bffi plugin ${item.alias} [load library] " + path + ": " + String(cause), { cause }), { stage: "load library" });
   }
 }
-export function open(): Api {
-  return load(createApiFromJson);
-}
-export function openCallbacks(): Callbacks {
-  const lib = load(path => initializeLib(moduleJson, path, { callbacks: true }));
-  return { ...makeLibDisposer(lib), bind: (sig, fn) => bindJsCallback(lib, sig, fn) };
-}
-`;
+${item.abi === 2 ? fullSurface : legacySurface}`;
 }
 
 export async function declarations(item: Resolved, entry: string, asset: string) {

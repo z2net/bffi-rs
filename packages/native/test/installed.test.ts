@@ -5,7 +5,7 @@ import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Run after bun run build:native. A separate process keeps the test runner's
+// Run after building and generating the full-1 reference artifacts. A separate process keeps the test runner's
 // cwd unchanged and closes the library before the fixture is removed.
 test.skipIf(process.env.BFFI_E2E !== "1")(
   "createNative finds its own installed dependency outside cwd",
@@ -32,9 +32,30 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       await Bun.write(
         entry,
         `
+      import { strict as assert } from "node:assert";
       import { createNative } from "@z2net/bffi-native";
       using api = await createNative();
-      console.log(api.add(20, 22));
+      assert.equal(api.contract.profile, "full-1");
+      assert.deepEqual(api.contract.functions.map(({ name, route }) => [name, route]), [
+        ["add", "direct"], ["roundtrip", "frame"], ["shout", "frame"], ["version", "frame"],
+      ]);
+      assert.deepEqual(api.contract.controls, [
+        "buffer_copy_release", "buffer_free", "buffer_length", "call", "callback_bind",
+        "callback_fail", "callback_invoke", "callback_revoke", "close", "direct_0",
+        "lost", "open", "pump", "snapshot",
+      ]);
+      assert.equal(api.add(20, 22), 42);
+      assert.equal(api.add(0xffffffff, 1), 0);
+      assert.equal(api.shout("Bun"), "HELLO Bun!");
+      const handler = api.callbacks.bind("handler", (input) => {
+        assert.equal(input, "ping");
+        return "pong";
+      });
+      assert.equal(api.roundtrip(handler), "pong");
+      assert.equal(api.roundtrip(handler), "pong");
+      api.callbacks.revoke(handler);
+      assert.throws(() => api.roundtrip(handler));
+      console.log("42");
     `,
       );
       const output = await Bun.$`${process.execPath} --no-install ${entry}`.cwd(dir).text();

@@ -1,7 +1,4 @@
-//! THE single descriptor aggregation of the reference library: one
-//! explicit `ModuleDef` consumed by the `emit-json` binary (which
-//! materializes `.bffi/bffi.api.json` for the `@z2net/bffi`
-//! pipeline and for the `packages/native` main package).
+//! Legacy descriptor aggregation for the frozen v1 reference exports.
 
 use bffi::{FunctionDef, ModuleDef};
 

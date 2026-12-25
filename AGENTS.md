@@ -1,5 +1,23 @@
 # Working on bffi-rs
 
+**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
+Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
+need no Rust toolchain.
+
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
+
+Follow the [W17 contract](docs/adr/ADR-W17-r2.md) and [owner rules](docs/SESSION-LIFECYCLE.md).
+Preserve W16 provenance and legacy goldens. Require actual W16 paired data
+before GP and separate approval for any RC run. No prerelease tag or publication.
+
 [Русский](docs/i18n/ru/AGENTS.md) · [简体中文](docs/i18n/zh-CN/AGENTS.md)
 
 bffi is an experimental Bun-only Rust binding framework. Keep Node-API,
@@ -55,9 +73,10 @@ Follow the [calling convention](crates/bffi/CALLING-CONVENTION.md).
 
 - For Rust, run `bun run clippy` and `bun run test:rust`. Exercise feature
   gates with `bun run check:features` and async changes with `bun run test:tokio`.
-- For ABI or generator changes, use `bun run build`. Compare the rendered
-  target/reference.gen.ts with both tracked copies. Regenerate deliberately,
-  review the manifest and run native tests. Never hand-format generated files.
+- For ABI or generator changes follow [reference generation](docs/CONTRIBUTING.md#reference-generation).
+  Review both shipping files. Compare target/reference.gen.ts only with the crate's v1 golden.
+  Never hand-format generated files.
+
 - Cover JS changes with relevant Bun tests. Run `bun run check:library` for
   package exports and `bun run compile:cli` for CLI packaging.
 - Check dependency changes with `bun run deny`. Use the isolated

@@ -1,5 +1,9 @@
 # bffi-rs - 设计文档
 
+[V11–V15](../../TYPE-SUPPORT.md#full-1-availability) 列出精确类型和类能力。clone 按 Rust 语义复制，retain 共享状态。transferTo 导出成功后关闭源票据，take/box 在准入时消耗票据。弱引用过期返回 null，失效票据报错。iter 同步，push/pull 异步。在原线程持续 pump 并重复 close 直至 closed。W16 与 GP 均未测量。下文保留 v1 示例。
+
+0.3.0-rc.1 尚未发布。默认选择 full-1（ABI 2、模式 3、wire 3、E2）。旧项目保留 `bffi: 1`，添加 `abi: 1`，读取旧 JSON 时显式使用 `--abi 1`。没有自动回退。只加载可信库。Rust 1.88.0 仅在 0.2.3 基线上通过，full-1 仍待验证。开发固定 Rust 1.98.0 和 Bun 1.5.0。预编译包无需 Rust。Bun 1.4.x 从 1.4.2 起尽力支持。
+
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/DESIGN.md) | **简体中文**
 
 **状态:** 已接受  
@@ -70,7 +74,6 @@ JavaScript 只运行在一个线程上。三个角色围绕它协作:
 
 排空是一份**显式契约**:嵌入方代码自行选择时机泵送(或运行循环)- 通常遵循文档写明的周期性模式。框架从不安装隐藏的定时器,也从不隐式泵送。取消是协作式的 - 被取消的任务在下一次 poll 时被 drop - 超时则是一等公民的组合器。Tokio 是可选的执行器选择,并非必需。
 
-升级加载器后请重新生成绑定。两种工厂都检查 ABI，并根据描述符启用 task 和 stream。请使用 `using` 释放类实例、流和 API。释放 API 会请求取消任务。请在所属线程继续调用 pump，直到所有 Promise 完成。`bffi_stream_set_wake_v2` 支持关闭时撤销排队的唤醒。旧库使用轮询。CLI 通过嵌套 crate 的 Cargo.toml 构建，check 会检查生成文件是否过期。
 
 ## 6. TypeScript 与代码生成模型
 

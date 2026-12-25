@@ -11,11 +11,10 @@ import { failure, type Resolved, type Snapshot } from "./types.ts";
 export async function nativeBytes(item: Resolved) {
   try {
     const file = Bun.file(item.artifact);
-    if (item.assetBase === "embedded") {
-      const stat = lstatSync(item.artifact);
-      if (!stat.isFile() || !stat.size || stat.size > 16 * 1024 * 1024)
-        throw new Error("expected a regular embedded asset of 1 byte to 16 MiB");
-    }
+    const stat = lstatSync(item.artifact);
+    if (!stat.isFile() || !stat.size) throw new Error("expected a nonempty regular host cdylib");
+    if (item.assetBase === "embedded" && stat.size > 16 * 1024 * 1024)
+      throw new Error("expected an embedded asset of 1 byte to 16 MiB");
     return await file.bytes();
   } catch (cause) {
     throw failure(
@@ -29,7 +28,27 @@ export async function nativeBytes(item: Resolved) {
 
 // Keep the generated declaration imports local even when Bun DTS resolves
 // the runtime to workspace source files outside the snapshot.
-const runtime = 'export { initializeLib, makeLibDisposer, bindJsCallback } from "@z2net/bffi";\n';
+function runtime(item: Resolved) {
+  return item.abi === 2
+    ? 'export { prepareFullBinding, type FullApi, type FullTypes } from "@z2net/bffi";\n'
+    : 'export { initializeLib, makeLibDisposer, bindJsCallback } from "@z2net/bffi";\n';
+}
+
+export function buildIdentity(item: Resolved) {
+  return [
+    item.abi,
+    item.abi === 2 ? "full-1" : "v1",
+    item.package,
+    item.binary,
+    item.emitter,
+    basename(item.target),
+    item.config.rust,
+    item.config.debug,
+    "--release",
+    process.env.RUSTFLAGS,
+    process.env.CARGO_ENCODED_RUSTFLAGS,
+  ];
+}
 
 export function snapshotId(item: Resolved, snapshot: Snapshot) {
   return new Bun.CryptoHasher("sha256")
@@ -41,13 +60,12 @@ export function snapshotId(item: Resolved, snapshot: Snapshot) {
         process.platform,
         process.arch,
         item.alias,
-        item.legacy,
+        item.local,
         item.emitDts,
-        item.package,
-        item.binary,
-        item.emitter,
+        ...buildIdentity(item),
         item.assetBase,
-        runtime,
+        runtime(item),
+        snapshot.contractHash,
         snapshot.metadata,
         snapshot.bindings,
         facade(item, basename(item.artifact)),
@@ -74,11 +92,8 @@ async function commit(item: Resolved, snapshot: Snapshot, id: string) {
   let moved = false;
   try {
     directory(scratch, true);
-    await writeFile(join(scratch, "runtime.ts"), runtime);
-    const digest =
-      item.assetBase === "embedded"
-        ? new Bun.CryptoHasher("sha256").update(snapshot.bytes).digest("hex")
-        : "";
+    await writeFile(join(scratch, "runtime.ts"), runtime(item));
+    const digest = new Bun.CryptoHasher("sha256").update(snapshot.bytes).digest("hex");
     const source = facade(item, asset, id, digest, snapshot.bytes.length);
     const staged = join(scratch, "index.ts");
     await writeFile(staged, source);

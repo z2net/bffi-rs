@@ -21,8 +21,9 @@
 //! in [`module_def`]: they stay out of the public demo API and do not
 //! change `exportsHash`.
 //!
-//! Aggregation lives in [`module_def`] (single source); the
-//! `emit-json` binary materializes `.bffi/bffi.api.json` from it.
+//! The legacy aggregation lives in [`module_def`]. The full-1
+//! aggregation in [`full_module_def`] also exposes the owner-bound
+//! `roundtrip` operation and supplies the `emit-json` binary.
 
 // Tests unwrap/expect freely; the lib itself keeps the workspace
 // restriction.
@@ -38,7 +39,9 @@ bffi::bffi_runtime_abi!(module = crate::module_def::MODULE);
 // the e2e suite drives through [`bffi_test_roundtrip_string`].
 bffi::bffi_callback_abi!();
 
+mod full_reference;
 pub mod module_def;
+pub use full_reference::module_def as full_module_def;
 
 // The crate-root import the `#[bffi]` expansions resolve through.
 use bffi::bffi;

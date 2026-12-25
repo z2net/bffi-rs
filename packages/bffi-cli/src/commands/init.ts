@@ -1,21 +1,23 @@
 /** `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>]
- * [--crate-name <n>] [--binary <b>]`: scaffolds `.bffi/bffi.json`
+ * [--crate-name <n>] [--binary <b>] [--abi 1|2]`: scaffolds `.bffi/bffi.json`
  * plus a minimal Rust crate (cdylib + emit-json). Refuses to
  * overwrite existing configuration or Rust sources. */
 import { mkdir, lstat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import packageJson from "../../package.json";
-import { CONFIG_VERSION, defineConfig, joinOut } from "@z2net/bffi";
+import { CONFIG_VERSION, defineConfig, joinOut, selectAbi, validateFullModuleName, type Abi } from "@z2net/bffi";
 import { flagString, parseArgs } from "#cli/args.ts";
+import { abiFlag, MIN_RUST_VERSION } from "./abi.ts";
 import { EXIT, writeErr, writeOut } from "#cli/output.ts";
 
 // CLI and runtime can be released independently; scaffold the pinned stack.
 const STACK_VERSION = packageJson.dependencies["@z2net/bffi"];
 
-export const usage = `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]`;
+export const usage = `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>] [--abi 1|2]`;
 
 export async function init(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
+  const abi = selectAbi(abiFlag(args));
   const root = joinOut(process.cwd(), flagString(args, "root") ?? ".");
   const module = flagString(args, "module") ?? "native";
   const crateDir = flagString(args, "crate-dir") ?? module;
@@ -37,6 +39,13 @@ export async function init(argv: string[]): Promise<number> {
     );
     return EXIT.fail;
   }
+  if (abi === 2) {
+    try { validateFullModuleName(module); }
+    catch {
+      writeErr("init: full-1 module must be a safe JavaScript identifier (up to 128 ASCII characters)");
+      return EXIT.fail;
+    }
+  }
   const emitJsonName = `${binary}_emit_json`;
   const bffiDir = joinOut(root, ".bffi");
   const configPath = joinOut(bffiDir, "bffi.json");
@@ -49,6 +58,7 @@ export async function init(argv: string[]): Promise<number> {
 
   const config = defineConfig({
     bffi: CONFIG_VERSION,
+    abi,
     version: STACK_VERSION,
     module,
     os: "auto",
@@ -60,7 +70,7 @@ export async function init(argv: string[]): Promise<number> {
     files: ["bffi.api.json", "api.gen.ts"],
     libraryPath: null,
   });
-  const files = scaffoldFiles(root, crateDir, crateName, binary, module);
+  const files = scaffoldFiles(root, crateDir, crateName, binary, module, abi);
   // Preflight all sources before writing anything. Existing .gitignore
   // files are left untouched, including a project's own ignore policy.
   for (const [path] of files) {
@@ -96,6 +106,7 @@ function scaffoldFiles(
   crateName: string,
   binary: string,
   module: string,
+  abi: Abi,
 ): [string, string][] {
   const crateRoot = joinOut(root, crateDir);
   const emitJsonName = `${binary}_emit_json`;
@@ -105,6 +116,7 @@ function scaffoldFiles(
 name = "${crateName}"
 version = "0.1.0"
 edition = "2024"
+rust-version = "${MIN_RUST_VERSION}"
 license = "MIT"
 
 [lib]
@@ -117,7 +129,7 @@ path = "src/bin/emit_json.rs"
 
 [dependencies]
 bffi = "=${STACK_VERSION}"
-
+${abi === 2 ? 'sha2 = "0.10"\n' : ""}
 # REQUIRED by the bffi boundary policy: release shims wrap every
 # export in catch_unwind, which only works with unwinding panics.
 # panic = "abort" here would abort the whole Bun host process on
@@ -126,7 +138,25 @@ bffi = "=${STACK_VERSION}"
 panic = "unwind"
 `;
 
-  const libRs = `//! Sample crate scaffolded by \`bffi init\`. Replace the sample
+  const libRs = abi === 2 ? `//! Sample full-1 crate scaffolded by bffi init.
+pub mod exports {
+    #[bffi::bffi_export]
+    pub fn hello() -> String {
+        "hello from bffi".to_owned()
+    }
+}
+
+use sha2::{Digest, Sha256};
+
+fn sha256(source: &[u8]) -> [u8; 32] {
+    Sha256::digest(source).into()
+}
+
+bffi::bffi_module!(
+    module = "${module}", id = "${module}", sha256 = sha256,
+    functions = [exports::hello], types = [], classes = [], callbacks = []
+);
+` : `//! Sample crate scaffolded by \`bffi init\`. Replace the sample
 //! function with your real surface, aggregate it in \`module_def\`,
 //! and keep the emit-json bin (it writes .bffi/bffi.api.json).
 
@@ -160,8 +190,9 @@ pub const MODULE: ModuleDef = ModuleDef {
         eprintln!("usage: emit-json <output-path>");
         std::process::exit(2);
     };
-    if let Err(error) =
-        bffi::build::loader_json::write_to_file(&${libIdent}::module_def::MODULE, &path)
+    if let Err(error) = ${abi === 2
+      ? `${libIdent}::module_def::emit(&path)`
+      : `bffi::build::loader_json::write_to_file(&${libIdent}::module_def::MODULE, &path)`}
     {
         eprintln!("emit-json: {error}");
         std::process::exit(1);
@@ -172,7 +203,7 @@ pub const MODULE: ModuleDef = ModuleDef {
   return [
     [joinOut(crateRoot, "Cargo.toml"), cargoToml],
     [joinOut(crateRoot, "src", "lib.rs"), libRs],
-    [joinOut(crateRoot, "src", "module_def.rs"), moduleDef],
+    ...(abi === 1 ? [[joinOut(crateRoot, "src", "module_def.rs"), moduleDef] satisfies [string, string]] : []),
     [joinOut(crateRoot, "src", "bin", "emit_json.rs"), emitJson],
   ];
 }

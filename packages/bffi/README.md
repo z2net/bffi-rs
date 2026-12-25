@@ -1,9 +1,51 @@
 # @z2net/bffi
 
-ABI and schema v1 are the default stability candidate in the 0.x series.
-For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
+Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
+need no Rust toolchain.
 
-**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Regenerate wrappers with the matching CLI and loader. Generated and generic APIs check the ABI before use. Release classes, iterators and APIs with `using`. API disposal requests cancellation. Continue pumping the owning event loop until outstanding promises settle. Libraries without `bffi_stream_set_wake_v2` use polling.
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
+
+## Full-1 loader
+
+Read the canonical file as text. Use `generate(source)` for a typed module
+exporting `Api`, `Types`, `contract` and `load(path)`. The generic interface
+uses dynamic members. For example, given trusted reference paths:
+
+```ts
+import { load, manageSession } from "@z2net/bffi";
+const source = await Bun.file(descriptorPath).text();
+const api = load(source, libraryPath);
+const session = manageSession(api);
+try {
+  session.run(a => {
+    if (typeof a.add !== "function") throw new Error("missing add");
+    console.log(a.add(20, 22));
+  });
+} finally {
+  while (await session.close({ pump: api.pump, timeoutMs: 500 }) !== "closed") {
+    await Bun.sleep(10);
+  }
+}
+```
+
+Drain on the original owner. Disposal alone requests close. Keep Worker
+handoffs destination-bound. An expired Weak upgrades to null and a stale
+ticket fails. Use sync iteration only for iter, async iteration for
+pull/push. Require explicit trust for plugin builds.
+
+## Legacy API and earlier experimental profiles
+
+Use `@z2net/bffi/legacy` for createApi, renderModule and inspect.
+The following v1 examples assume config `abi: 1` and CLI `--abi 1`.
 
 Bun-only typed loader and build pipeline for
 [bffi-rs](https://github.com/z2net/bffi-rs) native modules. You write
@@ -499,7 +541,7 @@ Read `comparison?.structuredChanges` for classified differences. See the
 
 For the separate [experimental static contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/SCHEMA-V2.md),
 seal the Rust body with `sealContractV2` and read it with `inspectV2`.
-This API rejects a library argument. CLI inspection defaults to v1.
+This API rejects a library argument. Use --abi 1 for legacy CLI inspection.
 Use `bffi inspect --v2 module.json --json` for a bounded-1 manifest.
 Only pass `--library` for a trusted local binary. The optional
 [registry-v1 snapshots](https://github.com/z2net/bffi-rs/blob/dev/main/docs/RUNTIME-DIAGNOSTICS.md)

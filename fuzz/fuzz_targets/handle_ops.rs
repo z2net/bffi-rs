@@ -15,6 +15,7 @@ use libfuzzer_sys::fuzz_target;
 use std::sync::{Arc, OnceLock};
 
 use bffi::core::{Handle, HandleTable, TypeTag};
+use bffi::full::value::{HANDLE, Reader, Writer};
 use bffi::ObjectWrap;
 
 /// Fixed tag for the `ObjectWrap` under test (the bffi-object range
@@ -64,6 +65,17 @@ fn take_chunk(bytes: &[u8]) -> (Vec<u8>, &[u8]) {
 }
 
 fuzz_target!(|data: &[u8]| {
+    const CAP: usize = 1 << 20;
+    if let Ok(mut reader) = Reader::new(data, CAP, "$") {
+        let _ = reader.callback_ticket("$");
+    }
+    let (ticket, _) = take_u64(data);
+    let mut frame = Writer::new(9);
+    frame.tag(HANDLE, "$").unwrap();
+    frame.put(&ticket.to_le_bytes(), "$").unwrap();
+    let frame = frame.finish();
+    let mut reader = Reader::new(&frame, 9, "$").unwrap();
+    assert_eq!(reader.callback_ticket("$").ok().map(|raw| raw.get()), (ticket != 0).then_some(ticket));
     // A fresh standalone table per input keeps the op program
     // deterministic; the ObjectWrap persists (global Registry).
     let table = HandleTable::<Vec<u8>>::with_capacity(TABLE_TAG, 4096);

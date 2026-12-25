@@ -17,10 +17,17 @@ import { buildCrate } from "#bffi/pipeline/build.ts";
 import { DEFAULT_RUNTIME, renderModule } from "#bffi/codegen/generate.ts";
 import { BFFI_DIR, joinOut, rootFromConfigPath } from "#bffi/pipeline/paths.ts";
 import { validateModule } from "#bffi/codegen/schema.ts";
+import { parseFullContract } from "#bffi/codegen/full.ts";
+import { renderFullModule } from "#bffi/codegen/render-full.ts";
 import { createApi } from "#bffi/loader/api.ts";
+import { openProjectedFullBinding } from "#bffi/loader/full.ts";
+import { checkFullFeatures, selectAbi, type Abi } from "#bffi/loader/full-options.ts";
+import { readFullSource } from "#bffi/inspect/full.ts";
+import type { ModuleJson } from "#bffi/loader/loader.ts";
 
 /** Options of [`bffi`] (the full pipeline). */
 export interface BffiOptions {
+  abi?: Abi;
   /** Explicit path of `.bffi/bffi.json`; default: discovered from
    * the working directory upward. */
   config?: string;
@@ -54,21 +61,6 @@ async function locateRoot(options: BffiOptions): Promise<string> {
   return found;
 }
 
-/** Reads and validates the loader JSON working file
- * (`.bffi/<files[0]>`). */
-async function readLoaderJson(root: string, config: BffiConfig): Promise<unknown> {
-  const inputName = config.files[0] ?? "bffi.api.json";
-  const path = joinOut(root, BFFI_DIR, inputName);
-  const file = Bun.file(path);
-  if (!(await file.exists())) {
-    throw new Error(
-      `loader JSON not found: ${path}. Run the crate build first ` +
-        "(its build step emits the file) or pass libraryPath.",
-    );
-  }
-  return validateModule(JSON.parse(await file.text()));
-}
-
 /**
  * The FULL pipeline: cargo build -> loader JSON -> api.gen generation
  * -> binary resolution -> dlopen. Returns the typed API (annotate the
@@ -94,18 +86,16 @@ export async function bffi<T = unknown>(options: BffiOptions = {}): Promise<T> {
   const config = await loadConfigFile(root);
   applyDebug(options.debug ?? config.debug);
 
-  await buildCrate({ ...config, debug: options.debug ?? config.debug }, { root, skip: options.skipBuild });
-
-  debugLog("generate bindings");
-  await bffiGenerate({ root, config });
-
-  const libraryPath = options.libraryPath ?? config.libraryPath ?? localArtifactPath(config, root);
-
+  const abi = selectAbi(options.abi, config.abi);
+  const installed = options.libraryPath ?? config.libraryPath;
+  await buildCrate({ ...config, debug: options.debug ?? config.debug }, {
+    root, skip: options.skipBuild ?? installed !== null,
+  });
+  const libraryPath = installed === null ? localArtifactPath(config, root) : joinOut(root, installed);
+  const binding = await projectBinding(root, config, abi);
+  if (config.generate.apiGen) await writeBinding(config, root, binding.render());
   debugLog("load native ABI", process.platform, process.arch);
-  // validateModule (in readLoaderJson) has checked the shape; the
-  // generic call site is typed through the consumer's `T`.
-  const rawModule = await readLoaderJson(root, config);
-  return createApi(rawModule as never, libraryPath, config.features ?? {}) as T;
+  return binding.load(libraryPath) as T;
 }
 
 /** The LOCAL artifact of the configured crate:
@@ -125,6 +115,7 @@ export function localArtifactPath(config: BffiConfig, root: string): string {
 
 /** Options of [`bffiGenerate`]. */
 export interface GenerateOptions {
+  abi?: Abi;
   /** Project root (default: discovered). */
   root?: string;
   /** Config override (default: `.bffi/bffi.json` under root). */
@@ -136,12 +127,16 @@ export interface GenerateOptions {
 export async function bffiGenerate(options: GenerateOptions = {}): Promise<string> {
   const root = options.root ?? (await locateRoot({}));
   const config = options.config ?? (await loadConfigFile(root));
-  return generateApiGen(config, root);
+  const abi = selectAbi(options.abi, config.abi);
+  const binding = await projectBinding(root, config, abi);
+  if (!config.generate.apiGen) return bindingPath(config, root);
+  return writeBinding(config, root, binding.render());
 }
 
 /** Only the cargo build step (uses `rust` from the config). */
 export async function bffiBuild(
   options: {
+    abi?: Abi;
     root?: string;
     cargo?: string;
     skip?: boolean;
@@ -150,38 +145,40 @@ export async function bffiBuild(
   const root = options.root ?? (await locateRoot({}));
   const config = await loadConfigFile(root);
   applyDebug(config.debug);
-  await buildCrate(config, { root, cargo: options.cargo, skip: options.skip });
+  selectAbi(options.abi, config.abi);
+  await buildCrate(config, { root, cargo: options.cargo, skip: options.skip ?? config.libraryPath !== null });
 }
 
-/**
- * The generation step of the pipeline: reads the loader JSON working
- * file (`.bffi/<files[0]>`, default `bffi.api.json`) and writes the
- * generated module (`.bffi/<generate.outFile>`, default
- * `api.gen.ts`) under `projectRoot`.
- *
- * The write is skipped when the content is byte-identical, so a
- * re-run does not invalidate module caches.
- *
- * Returns the absolute path of the generated file.
- */
-async function generateApiGen(config: BffiConfig, projectRoot: string): Promise<string> {
-  const dir = `${projectRoot.replace(/\/+$/, "")}/${BFFI_DIR}`;
-  const inputName = config.files[0] ?? "bffi.api.json";
-  const outName = config.generate?.outFile ?? "api.gen.ts";
-
-  const input = joinOut(dir, inputName);
-  let rendered: string;
+async function projectBinding(root: string, config: BffiConfig, abi: Abi) {
+  const input = joinOut(root, BFFI_DIR, config.files[0] ?? "bffi.api.json");
+  const runtime = config.generate.runtime ?? DEFAULT_RUNTIME;
   try {
-    rendered = renderModule(await Bun.file(input).json(), DEFAULT_RUNTIME);
+    if (abi === 1) {
+      const raw = validateModule(JSON.parse(await Bun.file(input).text()));
+      return {
+        render: () => renderModule(raw, runtime),
+        load: (library: string) => createApi(raw as unknown as ModuleJson, library, config.features),
+      };
+    }
+    const projection = parseFullContract(await readFullSource(input));
+    checkFullFeatures(projection, config.features);
+    return {
+      render: () => renderFullModule(projection, runtime),
+      load: (library: string) => openProjectedFullBinding(projection, library, { features: config.features }),
+    };
   } catch (cause) {
     const reason = cause instanceof SyntaxError ? "invalid JSON" : String(cause);
     throw new Error(`codegen ${input}: ${reason}. Check crate.emitJsonBin or build.rs`, { cause });
   }
+}
 
-  const outPath = `${dir}/${outName}`;
-  const existing = (await Bun.file(outPath).exists()) ? await Bun.file(outPath).text() : undefined;
-  if (existing !== rendered) {
-    await Bun.write(outPath, rendered);
-  }
-  return outPath;
+function bindingPath(config: BffiConfig, root: string): string {
+  return joinOut(root, BFFI_DIR, config.generate.outFile);
+}
+
+async function writeBinding(config: BffiConfig, root: string, rendered: string): Promise<string> {
+  const path = bindingPath(config, root);
+  const file = Bun.file(path);
+  if (!(await file.exists()) || await file.text() !== rendered) await Bun.write(path, rendered);
+  return path;
 }

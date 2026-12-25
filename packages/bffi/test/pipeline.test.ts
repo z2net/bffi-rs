@@ -9,7 +9,7 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { bffi } from "#bffi";
+import { bffi, type DynamicFullApi } from "#bffi";
 
 const MISSING = "Z:/bffi-pipeline-test-missing/.bffi/bffi.json";
 
@@ -38,4 +38,41 @@ describe("bffi() trust gate", () => {
   test("no libraryPath: the gate does not apply", async () => {
     await expect(bffi({ config: MISSING })).rejects.toThrow(/bffi config not found/);
   });
+});
+
+test("installed full-1 artifact uses the configured output without Cargo", async () => {
+  const { expect, spyOn } = await import("bun:test");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { manageSession } = await import("#bffi");
+  const ffi = await import("bun:ffi");
+  const { fullSource, mockFullImage } = await import("./testdata/full-open.mock.ts");
+  const root = await mkdtemp(join(tmpdir(), "bffi-installed-"));
+  const config = join(root, ".bffi", "bffi.json");
+  const mock = mockFullImage();
+  const open = spyOn(ffi, "dlopen").mockImplementation(mock.dlopen as never);
+  const spawn = spyOn(Bun, "spawn");
+  try {
+    await Bun.write(config, JSON.stringify({
+      bffi: 1, version: "test", module: "mixed",
+      rust: "must-not-be-spawned",
+      crate: { dir: "nested", name: "mixed", binary: "mixed", emitJsonBin: "generate" },
+      libraryPath: "installed.so",
+      files: ["contract.json"],
+      generate: { outFile: "bindings/api.ts", runtime: "installed-runtime" },
+    }));
+    await Bun.write(join(root, "installed.so"), "");
+    await Bun.write(join(root, ".bffi", "contract.json"), fullSource);
+    const api = await bffi<DynamicFullApi>({ config });
+    expect((api.add as (a: number, b: number) => number)(3, 4)).toBe(7);
+    expect(await Bun.file(join(root, ".bffi", "bindings", "api.ts")).text()).toContain('from "installed-runtime"');
+    expect(spawn).not.toHaveBeenCalled();
+    expect(mock.counters.dlopen).toBe(1);
+    await manageSession(api).close({ timeoutMs: 0 });
+  } finally {
+    open.mockRestore();
+    spawn.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,8 @@
 # bffi-rs
 
-ABI 和 schema v1 是 0.x 系列的稳定候选接口。v2 配置仍为实验功能，需要显式启用。 [CI](../../CI-CD.md) · [ABI](../../TYPE-SUPPORT.md)
+[V11–V15](../../TYPE-SUPPORT.md#full-1-availability) 列出精确类型和类能力。clone 按 Rust 语义复制，retain 共享状态。transferTo 导出成功后关闭源票据，take/box 在准入时消耗票据。弱引用过期返回 null，失效票据报错。iter 同步，push/pull 异步。在原线程持续 pump 并重复 close 直至 closed。W16 与 GP 均未测量。旧绑定继续使用 createApiFromJson。
+
+0.3.0-rc.1 尚未发布。默认选择 full-1（ABI 2、模式 3、wire 3、E2）。旧项目保留 `bffi: 1`，添加 `abi: 1`，读取旧 JSON 时显式使用 `--abi 1`。没有自动回退。只加载可信库。Rust 1.88.0 仅在 0.2.3 基线上通过，full-1 仍待验证。开发固定 Rust 1.98.0 和 Bun 1.5.0。预编译包无需 Rust。Bun 1.4.x 从 1.4.2 起尽力支持。
 
 <div align="center">
 
@@ -17,9 +19,7 @@ ABI 和 schema v1 是 0.x 系列的稳定候选接口。v2 配置仍为实验功
 bffi 将 Bun 1.5.x 作为项目的 LTS 系列，开发、必需的 CI 和发布固定使用 1.5.0。
 Bun 1.4.x 从 1.4.2 起仅尽力兼容 (BE)，不维护独立实现。这是 bffi 自身的支持策略。
 
-**实验性 0.x 开发者预览版。** Bun 最低版本表示兼容性目标。仅加载可信代码。参见[路线图](../../../ROADMAP.md)和 [CI/CD](../../CI-CD.md)。
 
-升级加载器后请重新生成绑定。两种工厂都检查 ABI，并根据描述符启用 task 和 stream。请使用 `using` 释放类实例、流和 API。释放 API 会请求取消任务。请在所属线程继续调用 pump，直到所有 Promise 完成。`bffi_stream_set_wake_v2` 支持关闭时撤销排队的唤醒。旧库使用轮询。CLI 通过嵌套 crate 的 Cargo.toml 构建，check 会检查生成文件是否过期。
 
 Bun 的绑定框架 - [Bun](https://bun.sh) 的 napi-rs 等价物,构建于 `bun:ffi` 与一层薄 C ABI 之上。用 Rust 编写,自底向上,由多个小而专一的 crate 组成。
 
@@ -56,45 +56,11 @@ Bun 的绑定框架 - [Bun](https://bun.sh) 的 napi-rs 等价物,构建于 `bun
 
 ## 快速开始
 
-在 Bun 项目中运行 `bun add @z2net/bffi` 和 `bun add -d @z2net/bffi-cli`，
-然后用 `bun bffi --help` 验证安装。Rust 端使用 `bffi` 并启用所需特性。
-
-在仓库根目录开发时请参阅[命令表](../../CONTRIBUTING.md#useful-commands)。
-构建会生成 cdylib、元数据和 target/reference.gen.ts。
-
-```sh
-bun install --frozen-lockfile
-bun run build
-bun run ci
-bun run test:native
-```
+使用匹配的本地 RC 包执行 `bun bffi init`、`bun bffi build` 和 `bun bffi check`。参见[生成步骤](../../CONTRIBUTING.md#reference-generation)。
 
 ## 生成的 TypeScript API
 
-`#[bffi]` 描述符是唯一事实来源:crate 的 `emit-json` 二进制从聚合的
-`ModuleDef` 写出 `.bffi/bffi.api.json`(schema v1),其余步骤由
-`@z2net/bffi` 流水线完成 - 校验、生成 `.bffi/api.gen.ts`、解析并
-`dlopen` 动态库。逐字节确定,可放心提交与 diff。
-
-此示例假定模块还导出了调用 `bffi::pump()` 的 pump 函数。
-
-```ts
-import { bffi, pumpUntil } from "@z2net/bffi";
-import type { Api } from "./.bffi/api.gen.ts";
-
-using api: Api = await bffi();       // one call: build -> json -> gen -> dlopen
-api.add(1, 2);                       // number, typed; errors throw JS Errors
-using counter = new api.counter(10); // classes: FinalizationRegistry + release()
-await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_async]` -> Promise
-```
-
-流水线、它的配置(`.bffi/bffi.json`)以及每一处细节都记录在
-[`packages/bffi`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi);
-完整的实战示例位于独立仓库
-[bffi-examples](https://github.com/z2net/bffi-examples) - 每个示例
-在那里都是独立的 crate,同时也是一个针对已发布包的 e2e 测试套件
-(入门示例是 [sqlite](https://github.com/z2net/bffi-examples/tree/main/sqlite),
-在 rusqlite 之上跑通完整流水线)。
+使用 `generate(source)` 和生成模块中的 `load(path)`。参见[回调示例](../../../README.md#generated-typescript-api)。
 
 ## 约定
 

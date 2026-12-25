@@ -4,8 +4,7 @@ name: CI
 # foundation is expected to support. The macOS runner is arm64, which
 # exercises the aarch64 NEON UTF-8 validation path.
 on:
-  # every pull request is checked regardless of its target branch (stacked
-  # feature PRs must be validated too); pushes are limited to the mainlines
+  # Check every PR, both mainlines, and isolated evidence pushes.
   workflow_call:
     inputs:
       force-full:
@@ -13,21 +12,100 @@ on:
         default: true
   pull_request:
   push:
-    branches: [main, dev/main]
+    branches: [main, dev/main, review/w17-msrv-evidence, review/w17-build-evidence]
 
 permissions:
   contents: read
+
+env:
+  # rustup also honors this in Bun scripts and other child processes.
+  # Tagged release verification keeps the release toolchain.
+  RUSTUP_TOOLCHAIN: ${{ github.ref_type == 'tag' && '1.98.0' || 'stable' }}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  w17-build-evidence:
+    if: >-
+      github.repository == 'z2net/bffi-rs' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/w17-build-evidence' && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      RUSTUP_TOOLCHAIN: "1.98.0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Identify the clean source
+        run: |
+          mkdir evidence
+          git show -s --format='sha=%H%ntree=%T' HEAD > evidence/source.txt
+          printf 'ref=%s\nrun=%s\nattempt=%s\n' "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> evidence/source.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.5.0"
+      - name: Record toolchains and install locked dependencies
+        id: tools
+        shell: bash
+        run: |
+          set -eo pipefail
+          {
+            set -x
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+            rustc -Vv
+            cargo -Vv
+            bun --revision
+            test "$(bun --version)" = 1.5.0
+            bun install --frozen-lockfile --ignore-scripts
+          } 2>&1 | tee evidence/tools.log
+      - name: Build and regenerate the native package
+        shell: bash
+        run: |
+          set -eo pipefail
+          {
+            set -x
+            cargo build --locked --release -p bffi-native
+            cargo run --locked --release -p bffi-native --bin emit-json
+            bun --no-install crates/bffi-native/.bffi/reference.ts write
+            bun --no-install crates/bffi-native/.bffi/reference.ts check
+            cmp crates/bffi-native/.bffi/full.api.json packages/native/src/bffi.api.json
+            cp --parents packages/native/src/{bffi.api.json,api.gen.ts} evidence/
+            git diff --exit-code -- Cargo.lock bun.lock
+          } 2>&1 | tee evidence/build.log
+      - name: Type-check release scripts
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          { set -x; bun check --no-script -p .github/scripts/tsconfig.json; } 2>&1 | tee evidence/types.log
+      - name: Hash retained outputs and diagnostics
+        if: always() && hashFiles('evidence/source.txt') != ''
+        run: |
+          cd evidence
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: w17-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+
   plan:
+    if: github.ref != 'refs/heads/review/w17-msrv-evidence' && github.ref != 'refs/heads/review/w17-build-evidence'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
+      msrv: ${{ steps.paths.outputs.msrv }}
       js: ${{ steps.paths.outputs.js }}
       native: ${{ steps.paths.outputs.native }}
       profile: ${{ steps.paths.outputs.profile }}
@@ -61,9 +139,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          components: clippy
+
+      - name: Record Rust toolchain
+        run: |
+          rustc -Vv
+          cargo -V
 
       - uses: Swatinem/rust-cache@v2
 
@@ -71,20 +155,38 @@ jobs:
         with:
           bun-version: "1.5.0"
 
-      - name: cargo fmt
-        run: bun run fmt:rust:check
+      - uses: dtolnay/rust-toolchain@1.98.0
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          components: rustfmt
+
+      - name: cargo fmt (pinned)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          RUSTUP_TOOLCHAIN: "1.98.0"
+        run: |
+          rustc -Vv
+          bun run fmt:rust:check
+          cargo fmt --manifest-path scripts/profiling/fixture/Cargo.toml --check
+
+      # The diagnostic snapshots depend on the compiler version.
+      - name: Rust UI snapshots (pinned)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          RUSTUP_TOOLCHAIN: "1.98.0"
+        run: cargo test --locked -p bffi-macros --test ui
 
       - name: cargo clippy
         run: bun run clippy
 
       - name: cargo test (debug)
-        run: bun run test:rust
+        run: cargo test --locked --workspace -- --exact --skip ui
 
       # release configuration on one OS keeps the matrix cheap while still
       # covering the optimized build of the lock-free and SIMD code
       - name: cargo test (release)
         if: matrix.os == 'ubuntu-latest'
-        run: bun run test:release
+        run: cargo test --locked --workspace --release -- --exact --skip ui
 
       # the tokio opt-in feature of the async module: keep the gated code
       # compiling and tested (one OS keeps the matrix cheap)
@@ -100,6 +202,47 @@ jobs:
       - name: cargo check bffi (feature slices)
         if: matrix.os == 'ubuntu-latest'
         run: bun run check:features
+
+  msrv:
+    name: MSRV source and packaged consumer
+    needs: plan
+    if: >-
+      ${{ !cancelled() && (needs.plan.outputs.msrv == 'true' ||
+        (github.repository == 'z2net/bffi-rs' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/review/w17-msrv-evidence' && !github.event.deleted)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      proof: ${{ steps.evidence.outputs.proof }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      - name: Compile source and prove both fresh packaged consumers
+        id: evidence
+        shell: bash
+        timeout-minutes: 38
+        env:
+          EVIDENCE: ${{ runner.temp }}/msrv-evidence
+        run: |
+          trials=()
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/review/w17-msrv-evidence ]]; then
+            trials=(--trials 1.88.0,1.89.0,1.90.0)
+          fi
+          python3 .github/scripts/msrv.py --sha "$GITHUB_SHA" --out "$EVIDENCE" --install-toolchains "${trials[@]}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msrv-evidence
+          path: |
+            ${{ runner.temp }}/msrv-evidence
+            !${{ runner.temp }}/msrv-evidence/**/pack/mirror/archives/**
 
   js:
     needs: plan
@@ -131,15 +274,18 @@ jobs:
       - name: Check Bun declaration outputs and shared runtime state
         run: bun run check:library
 
-      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: dtolnay/rust-toolchain@stable
         if: needs.plan.outputs.profile == 'true'
         with:
-          components: rustfmt, clippy
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          components: clippy
 
       - name: Prepare the bounded Linux profile smoke
         if: needs.plan.outputs.profile == 'true'
         run: |
-          bun run check:profile
+          rustc -Vv
+          cargo -V
+          cargo clippy --locked --manifest-path scripts/profiling/fixture/Cargo.toml --target-dir target/profile --all-targets -- -D warnings
           bun run build:profile
 
       - name: Bun unit tests and selected profile smoke
@@ -163,7 +309,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+
+      - name: Record Rust toolchain
+        run: |
+          rustc -Vv
+          cargo -V
 
       - uses: Swatinem/rust-cache@v2
 
@@ -190,6 +343,18 @@ jobs:
       - name: Verify sync, async, callback and pull stream delivery in two Workers
         if: matrix.v2
         run: bun packages/bffi/test/testdata/owner-scale.ts after 2 20
+
+      - name: Retain native manifests and executed cases
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-evidence-${{ matrix.os }}
+          path: |
+            target/reference-artifacts.json
+            target/v2-artifacts.json
+            target/v1-junit-*/**
+            target/v2-junit-*/**
+          if-no-files-found: warn
 
       - name: Best-effort Bun 1.4 compatibility (Linux x64)
         if: runner.os == 'Linux' && runner.arch == 'X64'
@@ -248,8 +413,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # match the rust/js jobs: the pinned toolchain, installed once
-      - uses: dtolnay/rust-toolchain@1.98.0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
 
       - uses: Swatinem/rust-cache@v2
 
@@ -274,29 +440,43 @@ jobs:
   # when the planner explicitly marked that component unnecessary.
   gate:
     name: CI gate
-    if: always()
-    needs: [plan, rust, js, native-e2e, supply-chain]
+    if: ${{ always() && github.ref != 'refs/heads/review/w17-msrv-evidence' && github.ref != 'refs/heads/review/w17-build-evidence' }}
+    needs: [plan, rust, msrv, js, native-e2e, supply-chain]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       PLAN_RESULT: ${{ needs.plan.result }}
       RUST_EXPECTED: ${{ needs.plan.outputs.rust }}
+      MSRV_EXPECTED: ${{ needs.plan.outputs.msrv }}
       JS_EXPECTED: ${{ needs.plan.outputs.js }}
       NATIVE_EXPECTED: ${{ needs.plan.outputs.native }}
       SUPPLY_EXPECTED: ${{ needs.plan.outputs.supply }}
       RUST_RESULT: ${{ needs.rust.result }}
+      MSRV_RESULT: ${{ needs.msrv.result }}
+      MSRV_PROOF: ${{ needs.msrv.outputs.proof }}
       JS_RESULT: ${{ needs.js.result }}
       NATIVE_RESULT: ${{ needs.native-e2e.result }}
       SUPPLY_RESULT: ${{ needs.supply-chain.result }}
     steps:
       - name: Check that every planned job succeeded
         run: |
-          test "$PLAN_RESULT" = success
-          for job in RUST JS NATIVE SUPPLY; do
+          status=0
+          printf 'Planner result: %s\n\n' "$PLAN_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          test "$PLAN_RESULT" = success || status=1
+          for job in RUST MSRV JS NATIVE SUPPLY; do
             expected="${job}_EXPECTED"
             result="${job}_RESULT"
+            printf -- '- %s planned=%s result=%s\n' "$job" "${!expected}" "${!result}" >> "$GITHUB_STEP_SUMMARY"
             case "${!expected}:${!result}" in
               true:success|false:skipped) ;;
-              *) echo "Unexpected status: $job ${!expected}:${!result}"; exit 1 ;;
+              *) echo "Unexpected status: $job ${!expected}:${!result}"; status=1 ;;
             esac
           done
+          if [[ "$MSRV_EXPECTED" == false && "$MSRV_RESULT" == skipped ]]; then
+            printf '\nG3 MSRV evidence: SKIPPED (planner).\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '\nG3 MSRV evidence: %s.\n' "${MSRV_PROOF:-NOT RUN}" >> "$GITHUB_STEP_SUMMARY"
+            [[ "$MSRV_PROOF" == PASS ]] || status=1
+          fi
+          printf 'G3 release acceptance requires a reviewed minimum and the complete matrix on the final SHA.\n' >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

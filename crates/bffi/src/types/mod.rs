@@ -93,3 +93,6 @@ pub use utf16::{
     string_to_utf16, string_to_utf32, utf16_to_string, utf16_to_string_lossy, utf32_to_string,
 };
 pub use wire::BffiWire;
+
+#[doc(hidden)]
+pub mod stream_item;

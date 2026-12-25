@@ -19,3 +19,8 @@ mixed=["typed"]
 push=["mixed"]
 classes=["mixed"]
 extended=["classes"]
+tokio = ["bffi/tokio"]
+
+[[example]]
+name = "full_resources"
+crate-type = ["cdylib"]

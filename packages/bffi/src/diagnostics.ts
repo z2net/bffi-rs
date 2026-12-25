@@ -159,3 +159,31 @@ export function runtimeSnapshot({
     error: labels(error),
   };
 }
+
+type FullSession = ReturnType<typeof import("./runtime/full-delivery.ts").openFullSession>;
+type FullReport = Readonly<Record<string, bigint>> | null;
+
+function fullCounts(report: () => FullReport) {
+  try {
+    const row = report();
+    if (!row) return { status: "unavailable" } as const;
+    return {
+      status: "available",
+      counters: Object.fromEntries(Object.entries(row)
+        .filter(([key]) => key !== "owner")
+        .map(([key, value]) => [key, value.toString()])),
+    } as const;
+  } catch {
+    return { status: "read-failed" } as const;
+  }
+}
+
+/** Synchronous full-1 diagnostics. The session keeps its native owner validation. */
+export function fullResourceSnapshot(api: Pick<FullSession, "state" | "registry" | "activity">) {
+  return {
+    scope: "full-1" as const,
+    session: api.state,
+    registries: fullCounts(() => api.registry()),
+    activity: fullCounts(() => api.activity()),
+  };
+}

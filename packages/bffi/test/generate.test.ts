@@ -418,3 +418,18 @@ describe("schema v1 wire contracts", () => {
     }
   });
 });
+
+test("default generation seals one literal projection and explicit legacy keeps byte output", async () => {
+  const { generate, parseFullContract } = await import("#bffi");
+  const { fullSource } = await import("./testdata/full-open.mock.ts");
+  const output = generate(fullSource, { runtime: "my-runtime" });
+  expect(output).toBe(generate(fullSource, { runtime: "my-runtime" }));
+  expect(output).toContain('from "my-runtime"');
+  const literal = output.match(/const descriptor = ([\s\S]*?) as const;/)?.[1];
+  expect(JSON.parse(literal!)).toEqual(parseFullContract(fullSource).contract);
+  expect(output).toContain("export type Api = FullApi<typeof descriptor>");
+  expect(output).toContain("export const load = binding.load");
+  const legacy = JSON.stringify(FIXTURE);
+  expect(() => generate(legacy)).toThrow();
+  expect(generate(legacy, { abi: 1 })).toBe(renderModule(FIXTURE));
+});

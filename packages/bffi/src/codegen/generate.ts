@@ -21,6 +21,11 @@ import {
 import { isCompositeTs, tablesOf } from "#bffi/loader/composite.ts";
 import type { ModuleJson } from "#bffi/loader/schema-types.ts";
 
+import { parseFullContract } from "./full.ts";
+import { renderFullModule } from "./render-full.ts";
+import { checkFullFeatures, selectAbi, type Abi } from "../loader/full-options.ts";
+import type { BuiltinFeatures } from "../loader/loader.ts";
+
 /** The default module specifier the generated file imports the
  * runtime from: the package ITSELF (generation happens inside
  * `@z2net/bffi`, so the self-name is always resolvable - no relative
@@ -594,4 +599,19 @@ export function renderModule(raw: unknown, runtime: string = DEFAULT_RUNTIME): s
     `export type Api = ReturnType<typeof createApiFromJson>;\n\n` +
     `export { moduleJson };\n`;
   return header + body;
+}
+
+/** Generate bindings from source text using the selected public ABI. */
+export function generate(source: string, options: ContractGenerateOptions = {}): string {
+  const runtime = options.runtime ?? DEFAULT_RUNTIME;
+  if (selectAbi(options.abi) === 1) return renderModule(JSON.parse(source), runtime);
+  const projection = parseFullContract(source);
+  checkFullFeatures(projection, options.features);
+  return renderFullModule(projection, runtime);
+}
+
+export interface ContractGenerateOptions {
+  abi?: Abi;
+  runtime?: string;
+  features?: BuiltinFeatures;
 }

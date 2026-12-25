@@ -68,7 +68,8 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       expect(await Bun.file(join(root, "rust/native/.bffi/bffi.api.json")).exists()).toBeFalse();
       const json = await Bun.file(join(root, ".bffi/custom.api.json")).json();
       expect(json.module).toBe("sample_module");
-      expect(typeof json.exportsHash).toBe("string");
+      expect(json.profile).toBe("full-1");
+      expect(json.contractHash).toMatch(/^sha256:[a-f0-9]{64}$/);
       expect(await Bun.file(join(root, ".bffi/api.gen.ts")).exists()).toBeTrue();
 
       // Real generated import, running in a fresh Bun process so the
@@ -80,8 +81,8 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       await Bun.write(
         consumer,
         `
-import { createApiFromJson, type Api } from "./.bffi/api.gen.ts";
-using api: Api = createApiFromJson(${JSON.stringify(artifact)});
+import { load, type Api } from "./.bffi/api.gen.ts";
+using api: Api = load(${JSON.stringify(artifact)});
 if (api.hello() !== "hello from bffi") process.exit(1);
 console.log(api.hello());
 `,
@@ -96,6 +97,13 @@ console.log(api.hello());
       expect(await cli(root, "build", "--skip-build")).toContain("ok: artifact");
       const check = await cli(root, "check");
       expect(check).toContain("ok");
+      await cli(root, "codegen", ".bffi/custom.api.json", "-o", ".bffi/api.gen.ts");
+      const generated = join(root, ".bffi/api.gen.ts");
+      await Bun.write(generated, "// stale");
+      await expect(cli(root, "check", "--diff")).rejects.toThrow(/stale.*first change/);
+      cfg.libraryPath = artifact;
+      await Bun.write(configPath, JSON.stringify(cfg));
+      expect(await cli(root, "build")).toContain("ok: artifact");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -124,6 +132,7 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
         join(root, ".bffi/bffi.json"),
         JSON.stringify({
           bffi: 1,
+          abi: 1,
           version: "0.2.3",
           module: "old",
           crate: { dir: "nested", name: "old-crate", binary: "old_crate" },

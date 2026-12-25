@@ -7,6 +7,17 @@ any minor).
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] (unpublished)
+
+- Default to full-1 in the loader, renderer, pipeline, CLI, plugin and reference package.
+  Existing v1 projects must select ABI 1. Historical generated helpers remain available.
+- Add typed containers, E2 errors, owner close acknowledgement, callback modes,
+  synchronous iteration, class sharing, weak tickets, exclusive receivers, direct calls,
+  batching and bounded pools. See [availability](docs/TYPE-SUPPORT.md#full-1-availability).
+- Declare Rust 1.88.0 with resolver 3 and retain 1.98.0 for development.
+  The integrated MSRV, host evidence and performance gates remain open.
+- Keep the following v1 changes in the compatibility path.
+
 ### Stability candidate
 
 - Reuse synchronous out slots in the generic loader with separate slots

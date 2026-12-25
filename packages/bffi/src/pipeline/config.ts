@@ -5,6 +5,7 @@
  * The config is the ONLY thing a consumer maintains - everything else
  * (pipeline, generation, binary resolution) is derived from it.
  */
+import type { Abi } from "../loader/full-options.ts";
 import { BFFI_DIR, CONFIG_FILE } from "#bffi/pipeline/paths.ts";
 
 /** The config schema version this package understands. */
@@ -32,6 +33,8 @@ export interface CrateConfig {
 export interface BffiConfig {
   /** Schema version (always 1 for now). */
   bffi: number;
+  /** Public ABI selection. Omission uses full-1. */
+  abi?: Abi;
   /** Version of the bffi stack (crate/package compatibility). */
   version: string;
   /** The module name (the generated file's header). */
@@ -61,7 +64,7 @@ export interface BffiConfig {
     stream?: boolean;
   };
   /** Generation options. */
-  generate: { apiGen: boolean; outFile: string };
+  generate: { apiGen: boolean; outFile: string; runtime?: string };
   /** The working files living inside `.bffi`. */
   files: string[];
   /** Explicit library path override (skips resolution). */
@@ -106,6 +109,9 @@ function validate(raw: unknown, issues: ConfigIssue[], path: string): void {
       path: `${path}.bffi`,
       message: `unsupported config version ${typeof raw.bffi === "number" ? raw.bffi : typeof raw.bffi} (expected ${CONFIG_VERSION})`,
     });
+  }
+  if (raw.abi !== undefined && raw.abi !== 1 && raw.abi !== 2) {
+    issues.push({ path: `${path}.abi`, message: "expected ABI 1 or 2" });
   }
   str(issues, `${path}.version`, raw.version);
   str(issues, `${path}.module`, raw.module);
@@ -172,6 +178,7 @@ function validate(raw: unknown, issues: ConfigIssue[], path: string): void {
       if (raw.generate.apiGen !== undefined && typeof raw.generate.apiGen !== "boolean") {
         issues.push({ path: `${path}.generate.apiGen`, message: "expected a boolean" });
       }
+      if (raw.generate.runtime !== undefined) str(issues, `${path}.generate.runtime`, raw.generate.runtime);
       if (raw.generate.outFile !== undefined) {
         str(issues, `${path}.generate.outFile`, raw.generate.outFile);
       }
@@ -207,6 +214,7 @@ export function validateConfig(raw: unknown): BffiConfig {
     generate: {
       apiGen: cfg.generate?.apiGen ?? true,
       outFile: cfg.generate?.outFile ?? "api.gen.ts",
+      ...(cfg.generate?.runtime === undefined ? {} : { runtime: cfg.generate.runtime }),
     },
     files: cfg.files ?? ["bffi.api.json", cfg.generate?.outFile ?? "api.gen.ts"],
     libraryPath: cfg.libraryPath ?? null,

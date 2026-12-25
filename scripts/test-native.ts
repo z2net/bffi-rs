@@ -1,8 +1,8 @@
 // Native tests keep process-global callbacks. Use a fresh Bun process per suite.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { suffix } from "bun:ffi";
-import { checkNativeJUnit, testNativeV2, type FilteredNativeTests } from "./test-native-v2.ts";
+import { checkNativeJUnit, nativeJUnitCases, testNativeV2, type FilteredNativeTests } from "./test-native-v2.ts";
 
 const mode = process.argv[2];
 if (mode === "--v2-only" || mode === "--v2-reuse") {
@@ -57,14 +57,18 @@ const suites: { args: string[]; minimum: number; filter?: FilteredNativeTests }[
   },
 ];
 const reports = await mkdtemp("target/v1-junit-");
+const cases: Record<string, ReturnType<typeof nativeJUnitCases> & { plannedSkips?: readonly string[] }> = {};
 try {
   for (const [index, { args, minimum, filter }] of suites.entries()) {
     const report = join(reports, index + ".xml");
     await Bun.$`${process.execPath} test ${args} --reporter=junit --reporter-outfile=${report}`.env(env);
-    await checkNativeJUnit(report, args.join(" "), minimum, filter);
+    const suite = args.join(" ");
+    await checkNativeJUnit(report, suite, minimum, filter);
+    cases[suite] = { ...nativeJUnitCases(await Bun.file(report).text(), suite), plannedSkips: filter?.excluded };
   }
 } finally {
-  await rm(reports, { recursive: true, force: true });
+  await Bun.write(join(reports, "cases.json"), JSON.stringify(cases, null, 2));
+  console.log("Native v1 evidence: " + reports);
 }
 
 if (!mode) await testNativeV2(false);

@@ -112,6 +112,16 @@ fn expand(item: &syn::DeriveInput, typed: bool) -> syn::Result<TokenStream2> {
         ));
     }
 
+    use crate::support::full::{self, DeriveProfile};
+    let profile = full::derive_profile(&item.attrs)?;
+    let full_only = profile == DeriveProfile::Full;
+    let full = if profile != DeriveProfile::Auto || (!typed && defs.iter().all(|def| def.fields.iter().all(|field| {
+        crate::support::full::scalar(&field.ty).is_some()
+            || crate::support::full::name(&field.ty).as_deref() == Some("String")
+    }))) {
+        full_family(item, &defs, full_only)?
+    } else { quote!() };
+    if full_only { return Ok(full); }
     let js_name = name.to_string();
     let enum_docs = extract_docs(&item.attrs);
 
@@ -139,8 +149,9 @@ fn expand(item: &syn::DeriveInput, typed: bool) -> syn::Result<TokenStream2> {
             let field_count = def.fields.len();
             let encodes = def.fields.iter().map(|f| {
                 let ident = &f.ident;
+                let ty = &f.ty;
                 quote! {
-                    ::bffi::BffiStreamItem::encode_into(&#ident, &mut __payload);
+                    <#ty as ::bffi::BffiStreamItem>::encode_into(&#ident, &mut __payload);
                 }
             });
             quote! {
@@ -254,6 +265,7 @@ fn expand(item: &syn::DeriveInput, typed: bool) -> syn::Result<TokenStream2> {
     });
     Ok(quote! {
         #family
+        #full
         #[automatically_derived]
         impl #name {
             /// Experimental exact payload evidence.
@@ -282,6 +294,109 @@ fn expand(item: &syn::DeriveInput, typed: bool) -> syn::Result<TokenStream2> {
         #[automatically_derived]
         impl ::std::error::Error for #name {}
 
+        #legacy
+    })
+}
+
+fn full_family(
+    item: &syn::DeriveInput,
+    defs: &[ErrorVariant],
+    full_only: bool,
+) -> syn::Result<TokenStream2> {
+    let name = &item.ident;
+    let display = name.to_string();
+    let id = item.attrs.iter().find(|attr| attr.path().is_ident("bffi_family"))
+        .map(|attr| attr.parse_args::<syn::LitStr>().map(|lit| lit.value())).transpose()?
+        .unwrap_or_else(|| display.clone());
+    let mut variants = Vec::new();
+    let mut arms = Vec::new();
+    let mut converted = Vec::new();
+    for variant in defs {
+        let ident = &variant.ident;
+        let vname = ident.to_string();
+        let code = variant.code;
+        let count = variant.fields.len();
+        let members = variant.fields.iter().map(|field| &field.ident).collect::<Vec<_>>();
+        let mut fields = Vec::new();
+        let mut encodes = Vec::new();
+        for field in &variant.fields {
+            let slot = &field.ident;
+            let key = slot.to_string();
+            let ty = &field.ty;
+            fields.push(crate::support::full::field(&key, ty)?);
+            if crate::support::full::scalar(ty).is_none()
+                && crate::support::full::name(ty).as_deref() != Some("String")
+            {
+                let legacy = (!full_only).then(|| quote! {
+                    const _: fn() = assert_legacy_item::<#ty>;
+                    fn assert_legacy_item<T: ::bffi::BffiStreamItem>() {}
+                });
+                encodes.push(quote::quote_spanned! {ty.span()=>
+                    {
+                        const _: fn() = assert_full_item::<#ty>;
+                        fn assert_full_item<T: ::bffi::BffiStreamItem<value::StreamItem>>() {}
+                        #legacy
+                    }
+                });
+            }
+            encodes.push(quote!(<#ty as value::Wire>::write(#slot, &mut writer, &format!("{path}.{}", #key))?;));
+        }
+        variants.push(quote!(schema::object([
+            ("id", schema::text(#vname)), ("name", schema::text(#vname)),
+            ("code", Descriptor::Number(#code)), ("fields", schema::array(vec![#(#fields),*])),
+        ])));
+        arms.push(quote! {
+            Self::#ident { #(#members),* } => {
+                let path = "$.error.payload";
+                writer.record(#count, path)?;
+                #(#encodes)*
+                Ok((#code, #vname))
+            }
+        });
+        converted.push(quote! {
+            #name::#ident { .. } => ::bffi::BffiError::new(::bffi::ErrorCode::DomainError, #vname)
+                .with_user_code(#code).with_variant(#vname),
+        });
+    }
+    let legacy = full_only.then(|| quote! {
+        impl From<#name> for ::bffi::BffiError {
+            fn from(value: #name) -> Self { match value { #(#converted)* } }
+        }
+    });
+    Ok(quote! {
+        impl ::bffi::full::schema::Named for #name {
+            const ID: &'static str = #id;
+            fn declaration() -> ::bffi::full::contract::Descriptor {
+                use ::bffi::full::{contract::Descriptor, schema};
+                schema::object([("id", schema::text(Self::ID)), ("name", schema::text(#display)),
+                    ("kind", schema::text("error")), ("variants", schema::array(vec![#(#variants),*]))])
+            }
+            fn family() -> Option<::bffi::full::error::Registration> {
+                Some(::bffi::full::error::Registration::of::<Self>())
+            }
+        }
+        impl ::bffi::full::error::Family for #name {
+            fn failure(self, stage: &str, path: Option<&str>, stack: bool) -> ::bffi::full::error::Failure {
+                use ::bffi::full::{error, value};
+                let mut writer = value::Writer::error_payload(error::MAX_ERROR);
+                let payload = (|| -> value::Checked<(u32, &'static str)> {
+                    match &self { #(#arms),* }
+                })();
+                let (code, name) = match payload {
+                    Ok(value) => value,
+                    Err(failure) => return error::encoding(&failure, stage, path),
+                };
+                let trace = match error::typed_stack(stack, stage, path) {
+                    Ok(trace) => trace,
+                    Err(failure) => return failure,
+                };
+                error::Detail {
+                    code, category: "typed", family: Some(#id), name, message: name,
+                    payload: Some(&writer.finish()), cause: None, stage, stack: trace.as_deref(),
+                    diagnostic: path.map(|path| error::Diagnostic { reason: "application", path, limit: 0 }),
+                }.encode()
+            }
+        }
         #legacy
     })
 }

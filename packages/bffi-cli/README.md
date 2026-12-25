@@ -1,9 +1,18 @@
 # @z2net/bffi-cli
 
-ABI and schema v1 are the default stability candidate in the 0.x series.
-For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
+Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
+need no Rust toolchain.
 
-**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the minimum runtime target. Run `bffi init`, `bffi build` and `bffi check` from the project directory. Regenerate bindings with the matching loader after an upgrade. Only build trusted Cargo projects.
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
 
 Bun-only CLI for [bffi-rs](https://github.com/z2net/bffi-rs):
 scaffold, inspect, build, validate, generate, package and fetch native modules
@@ -17,6 +26,8 @@ the flags, and the exit-code contract.
 - License: MIT ([LICENSE](./LICENSE))
 
 ## Install
+
+The public command below installs the published line. Use an exact local RC package for W17.
 
 ```sh
 bun add -d @z2net/bffi-cli      # installs the `bffi` executable
@@ -45,7 +56,7 @@ the same numeric check `@z2net/bffi` enforces at import.
 ### `bffi init` - scaffold a project
 
 ```
-bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]
+bffi init [--abi 1|2] [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]
 ```
 
 Creates `.bffi/bffi.json` (defaults: `module = "native"`,
@@ -53,15 +64,11 @@ Creates `.bffi/bffi.json` (defaults: `module = "native"`,
 bffi-<module>` with dashes replaced by underscores) plus a minimal
 Rust crate:
 
-- `Cargo.toml` - `cdylib + rlib`, the `emit-json` binary
-  (`<binary>_emit_json`), and a single crates.io dependency on
-  `bffi` pinned to the CLI's runtime dependency version (the facade crate
-  re-exports the macros and runtime ABI); the library name matches
-  `crate.binary`;
-- `src/lib.rs` - one sample `#[bffi::bffi]` function and the runtime ABI
-  handshake generated from the same descriptor;
-- `src/module_def.rs` - the single `ModuleDef` aggregation (THE
-  source of the loader JSON);
+- `Cargo.toml` sets cdylib and rlib, a named emitter, unwind, the exact
+  facade dependency and sha2 0.10 for ABI 2.
+- `src/lib.rs` defines hello via `#[bffi::bffi_export]` and `bffi_module!`.
+  Only legacy init uses `#[bffi::bffi]` with a separate `src/module_def.rs`.
+
 - `src/bin/emit_json.rs` - writes loader JSON from the aggregation to the
   output path supplied by the pipeline; `crate.emitJsonBin` selects it;
 - ignore files for the crate target and generated files under the project
@@ -107,7 +114,9 @@ is unknown. A successful trusted probe verifies versions, capabilities and
 the digest. Cross-schema comparisons cover only common function transports
 and the module name. See the inspector contract below for details.
 
-The default command reads trusted local schema v1 files to list exports, JS types, ABI slots,
+The default inspects canonical full-1 bytes. Static verification is unchecked. A matching trusted library yields probe-and-contract.
+
+Explicit `--abi 1` reads trusted local schema v1 files to list exports, JS types, ABI slots,
 version and optional hash. Native loading is disabled by default. Explicit
 `--library` executes trusted code against the first manifest after validating
 both files. A library can stay mapped. Never use it to authenticate a file.
@@ -132,7 +141,7 @@ Runs up to four checks, one line each (`ok   name - detail` / `FAIL ...`):
 
 1. **config** - `.bffi/bffi.json` loads and passes schema validation;
 2. **loader JSON** - `.bffi/<files[0]>` exists and validates
-   (schema v1);
+   (full-1 by default, schema v1 with ABI 1);
 3. **api.gen.ts** - the generated module matches the current manifest (skipped with
    `generate.apiGen: false`);
 4. **artifact** - the cdylib exists at the resolved path
@@ -148,7 +157,7 @@ dimension printed.
 bffi doctor [--config <p>] [--root <d>] [--json] [--diff]
 ```
 
-Everything `check` does, plus:
+For source builds doctor checks the project rustc against 1.88.0. It also checks the following.
 
 - **bun runtime** - the numeric `>= 1.4.2` comparison;
 - **cargo** - `Bun.which` FIRST (a missing binary fails fast with
@@ -162,12 +171,9 @@ Everything `check` does, plus:
 bffi codegen [--config <p>] [--root <d>] [--json] [--diff]
 ```
 
-Renders `.bffi/api.gen.ts` from the loader JSON: a deterministic
-renderer (fixed header, LF, canonicalized field order, schema
-embedded as a `const ... satisfies ModuleJson` literal from which
-`ApiOf<>` derives exact types). The write is skipped when
-byte-identical. Malformed JSON and schema violations exit `2` with
-path-precise diagnostics.
+Renders `.bffi/api.gen.ts` from the selected descriptor. Full-1 exports
+contract, Api, Types and load. The explicit v1 renderer retains its old
+factory. Review drift before replacing any binding.
 
 ### `bffi pack` - assemble one platform package (napi-rs style)
 

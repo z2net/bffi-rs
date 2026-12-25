@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { directory, guarded, pin } from "./guard.ts";
 import { basename, dirname, join } from "node:path";
 import { buildCrate } from "#bffi/pipeline/build.ts";
-import { nativeBytes, publish, snapshotId } from "./artifacts.ts";
+import { buildIdentity, nativeBytes, publish, snapshotId } from "./artifacts.ts";
 import { generate } from "./bindings.ts";
 import { failure, type Resolved, type Snapshot } from "./types.ts";
 
@@ -143,12 +143,9 @@ export async function prepare(item: Resolved) {
   }
   const key = JSON.stringify([
     item.manifest,
-    item.package,
-    item.binary,
-    item.emitter,
-    "release",
+    ...buildIdentity(item),
     item.target,
-    item.legacy,
+    item.local,
     item.assetBase,
     item.emitDts,
   ]);

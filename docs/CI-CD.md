@@ -1,5 +1,15 @@
 # CI and release delivery
 
+**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
+Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
+need no Rust toolchain.
+
+Stable CI overrides the development pin for Rust and native subprocesses.
+Keep diagnostic snapshots and formatting on the pin. The Linux MSRV job
+checks both workspace feature slices and a fresh packaged consumer.
+
 ## Development
 
 Use Bun 1.5.0 and Rust 1.98.0. Runtime compatibility with Bun 1.4.2
@@ -65,6 +75,26 @@ in its own nightly workspace. It is outside the PR gate.
 
 ### Candidate evidence
 
+The isolated CI push on `review/w17-build-evidence` in z2net/bffi-rs
+selects only reference generation and release-script type checking.
+Verify source commit, tree, run and attempt, both generator outputs,
+command logs and SHA256SUMS before accepting bytes. No staging, benchmark
+or publication job belongs to this route. Repeat on a new SHA after fixes.
+
+A later, separately authorized push to `review/w17-rc1` would trigger
+**both** staging and GP. Wait for actual W16 paired evidence first.
+Keep PR #81 frozen. Validate the clean final checkout with
+`python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)" --rc`.
+Require exact normalized facade → macros, fresh packaged consumer, two
+.crate files, three common and eight platform tarballs, standalone CLI,
+eight native install/load/execute/downstream receipts and two Linux
+67-case example suites. Verify the historical 0.2.3 pair independently.
+The [full gates](adr/ADR-W17-r2.md#gates) also require stable/MSRV,
+sanitizer fuzz and interactive WebView2 evidence. Any missing or failed
+row blocks acceptance. Preserve each SHA's evidence separately. No tag,
+registry write or release is authorized by these checks.
+
+
 The [RC staging workflow](../.github/workflows/release-staging.yml) checks
 the exact checkout and builds all eight platform packages without publication.
 Its receipts distinguish build, install, load and execute. The musl rows
@@ -79,6 +109,26 @@ Windows and macOS v2 were skipped by that workflow. The entire 1.4.x
 range, Wry and full platform installation were unverified on that SHA.
 W14-V also passed the local Linux GNU v2, installation and 500-replacement
 Worker soak. W15 requires its own receipts.
+
+### W17 performance
+
+W16 paired and GP are **NOT RUN**. Freeze workloads and counts on W16.
+On one Linux x64 host pin CPU, toolchains, features, flags, seed and JIT.
+Verify checksums and errors before timing. Compare W16, full-1 and W17
+legacy on matching functions, bytes, callbacks and 1/2/4/8 Workers.
+Within W17 compare direct/frame, batch sizes 1/8/32 versus loops and
+pool/fresh. Use two warmups per process and eight independent balanced
+AB/BA block pairs of seven timed batches. Archive raw timings, operation
+counts, throughput, block medians and fresh-process peak RSS. Only a
+separate series of at least 10,000 individual timings supports p95/p99.
+
+Check A/A noise first. For each row take the second and seventh sorted
+paired ratios. Require upper bounds ≤1.05 for time and ≤1.10 for peak
+RSS, and <1 for direct add, batch 32 and pooled time versus their controls.
+A lower bound above budget fails. Overlap or missing observations block
+acceptance. Separately check slots, copies, frames, dispatches, credits,
+factory/reset/drop and heap counters. Scoped counts cannot measure all
+allocations. See [the protocol](adr/ADR-W17-r2.md#gates). No speedup is claimed.
 
 ### Change-aware pull requests
 
@@ -121,6 +171,8 @@ packages, including a separate ABI v2 consumer, and downstream results.
 The manual rehearsal and platform upload are separate from the CI gate.
 
 ## Release
+
+This section applies only to a future owner-approved stable release.
 
 1. Land feature PRs in `dev/main`, then the owner's PR into `main`.
 2. Before release, update Cargo and npm family versions and locks,

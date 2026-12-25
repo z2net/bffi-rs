@@ -128,12 +128,23 @@ impl From<EventLoopError> for bffi_core::BffiError {
 /// Lane zero preserves FIFO for legacy jobs. Each nonzero generation
 /// has its own FIFO. Keep the next lane inline for the common single-owner
 /// case so it needs neither hashing nor allocation on each refill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Lane {
+    Legacy(u64),
+    #[cfg(feature = "build")]
+    Full(u64),
+}
+
+impl Default for Lane {
+    fn default() -> Self { Self::Legacy(0) }
+}
+
 #[derive(Default)]
 struct Ready {
-    current: u64,
+    current: Lane,
     jobs: VecDeque<Job>,
-    waiting: HashMap<u64, VecDeque<Job>>,
-    order: VecDeque<u64>,
+    waiting: HashMap<Lane, VecDeque<Job>>,
+    order: VecDeque<Lane>,
     len: usize,
 }
 
@@ -143,6 +154,10 @@ impl Ready {
     }
 
     fn push(&mut self, owner: u64, job: Job) {
+        self.push_lane(Lane::Legacy(owner), job);
+    }
+
+    fn push_lane(&mut self, owner: Lane, job: Job) {
         self.len += 1;
         if self.jobs.is_empty() || self.current == owner {
             self.current = owner;
@@ -156,6 +171,30 @@ impl Ready {
                 })
                 .push_back(job);
         }
+    }
+
+    #[cfg(feature = "build")]
+    fn pop_lane(&mut self, owner: Lane) -> Option<Job> {
+        if self.current == owner {
+            return self.pop_front();
+        }
+        let jobs = self.waiting.get_mut(&owner)?;
+        let job = jobs.pop_front()?;
+        self.len -= 1;
+        if jobs.is_empty() {
+            self.waiting.remove(&owner);
+            self.order.retain(|id| *id != owner);
+        }
+        Some(job)
+    }
+
+    #[cfg(feature = "async")]
+    fn pop_legacy(&mut self) -> Option<Job> {
+        if matches!(self.current, Lane::Legacy(_)) {
+            return self.pop_front();
+        }
+        let next = *self.order.iter().find(|lane| matches!(lane, Lane::Legacy(_)))?;
+        self.pop_lane(next)
     }
 
     fn pop_front(&mut self) -> Option<Job> {
@@ -279,17 +318,27 @@ pub fn enqueue_to(id: u64, job: Job) -> Result<(), EventLoopError> {
 }
 
 pub(crate) fn enqueue_lane(id: u64, owner: u64, job: Job) -> Result<(), EventLoopError> {
-    if STOPPED.load(Ordering::Acquire) {
+    enqueue_in_lane(id, Lane::Legacy(owner), job)
+}
+
+#[cfg(feature = "build")]
+pub(crate) fn enqueue_full(id: u64, owner: u64, job: Job) -> Result<(), EventLoopError> {
+    enqueue_in_lane(id, Lane::Full(owner), job)
+}
+
+fn enqueue_in_lane(id: u64, lane: Lane, job: Job) -> Result<(), EventLoopError> {
+    // Full owners may explicitly pump accepted work even if the legacy
+    // blocking host loop has stopped.
+    if matches!(lane, Lane::Legacy(_)) && STOPPED.load(Ordering::Acquire) {
         return Err(EventLoopError::Stopped);
     }
     let slot = thread_queues().get(&id).cloned();
     let Some(slot) = slot else {
         return Err(EventLoopError::NotRunning);
     };
-    slot.0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(owner, job);
+    slot.0.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push_lane(lane, job);
     slot.1.notify_one();
     Ok(())
 }
@@ -319,12 +368,26 @@ fn drain(q: &WaitQueue) -> u64 {
 }
 #[cfg(feature = "async")]
 pub(crate) fn pump_targeted(limit: u64) -> u64 {
-    own_slot().map_or(0, |slot| drain_limit(&slot, limit))
+    own_slot().map_or(0, |slot| drain_jobs(limit, || {
+        slot.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop_legacy()
+    }))
 }
+
+#[cfg(feature = "build")]
+pub(crate) fn pump_lane(owner: u64, limit: u64) -> u64 {
+    own_slot().map_or(0, |slot| drain_jobs(limit, || {
+        slot.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop_lane(Lane::Full(owner))
+    }))
+}
+
 fn drain_limit(q: &WaitQueue, limit: u64) -> u64 {
+    drain_jobs(limit, || pop(q))
+}
+
+fn drain_jobs(limit: u64, mut pop_job: impl FnMut() -> Option<Job>) -> u64 {
     let mut executed = 0_u64;
     while executed < limit
-        && let Some(job) = pop(q)
+        && let Some(job) = pop_job()
     {
         executed += 1;
         EXECUTED.fetch_add(1, Ordering::Relaxed);

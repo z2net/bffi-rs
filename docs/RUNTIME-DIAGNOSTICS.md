@@ -1,5 +1,18 @@
 # Runtime diagnostics
 
+## Full-1 diagnostics
+
+Call `api.ownerStats()` before retirement for outstanding work, lost
+tickets and closing state. Request declared registry/activity capabilities
+at load via `required`. Inspect `api.registry()` and `api.activity()` on
+the owner. Weak tickets, pending imports/exports, pool leases, idle objects,
+loans and active batches explain why cleanup can take time. Leases overlap
+instance counts. Pool bytes are reserved capacity, never RSS. Missing
+telemetry cannot prove zero. Use [acknowledged close](SESSION-LIFECYCLE.md).
+W17 performance evidence remains [pending](CI-CD.md#w17-performance).
+
+## Earlier snapshot helpers
+
 Use a snapshot on the owner thread at explicit checkpoints. Memory
 sampling defaults to enabled when you request a snapshot. Pass `memory: false`
 to skip it. The helper is exported from the package root.

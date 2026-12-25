@@ -85,10 +85,31 @@ interface SessionState {
 
 const SESSIONS = new WeakMap<FfiLib, SessionState>();
 
+interface FullSessionHooks {
+  readonly state: SessionState["phase"];
+  run<R>(start: () => R): R;
+  close(options: SessionCloseOptions): Promise<SessionCloseResult>;
+}
+
+const FULL_SESSIONS = new WeakMap<Disposable[typeof Symbol.dispose], FullSessionHooks>();
+
+/** Register the full-1 owner lifecycle without changing legacy session state. */
+export function registerFullSession(dispose: Disposable[typeof Symbol.dispose], hooks: FullSessionHooks) {
+  FULL_SESSIONS.set(dispose, hooks);
+}
+
 /** Transfer an API into an explicit admission gate. Start native work
  * synchronously inside run, and await its result outside. Never retain
  * the raw API or start operations through aliases after transfer. */
 export function manageSession<T extends Disposable>(api: T) {
+  const full = FULL_SESSIONS.get(api[Symbol.dispose]);
+  if (full) {
+    return {
+      get state() { return full.state; },
+      run<R>(start: (api: T) => R): R { return full.run(() => start(api)); },
+      close: (options: SessionCloseOptions) => full.close(options),
+    };
+  }
   const lib = OWNERS.get(api[Symbol.dispose]);
   if (!lib) throw new TypeError("expected an API from this bffi runtime");
   const state: SessionState = SESSIONS.get(lib) ?? { phase: "open", active: 0, draining: false };

@@ -8,7 +8,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const entry = join(import.meta.dir, "../bin/bffi.ts");
 
 function run(...args: string[]) {
-  const proc = Bun.spawnSync([process.execPath, entry, "inspect", ...args], { cwd: dir });
+  const proc = Bun.spawnSync([process.execPath, entry, "inspect", "--abi", "1", ...args], { cwd: dir });
   return { code: proc.exitCode, text: proc.stdout.toString(), stderr: proc.stderr.toString() };
 }
 

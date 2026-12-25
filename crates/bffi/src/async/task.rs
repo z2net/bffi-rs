@@ -48,6 +48,7 @@ pub(crate) enum Outcome {
 
 /// Everything JS-facing about one task.
 pub(crate) struct TaskRecord {
+    pub(crate) detached: bool,
     /// The terminal state; `None` while the future is alive.
     outcome: Mutex<Option<Outcome>>,
     /// Set by `cancel`; the executor drops the future at the next
@@ -84,6 +85,7 @@ enum ResolverState {
 impl TaskRecord {
     pub(crate) fn new() -> Self {
         Self {
+            detached: false,
             outcome: Mutex::new(None),
             cancel_requested: AtomicBool::new(false),
             resolvers: Mutex::new(ResolverState::Unattached),
@@ -263,9 +265,14 @@ fn tables() -> Result<(), bffi_core::RegistryError> {
 
 /// Registers a fresh task record and returns its handle.
 pub(crate) fn register() -> Result<Handle, bffi_core::RegistryError> {
+    register_mode(false)
+}
+
+pub(crate) fn register_mode(detached: bool) -> Result<Handle, bffi_core::RegistryError> {
     tables()?;
+    let record = TaskRecord { detached, ..TaskRecord::new() };
     Registry::global()
-        .insert(TASK_TAG, Arc::new(TaskRecord::new()))
+        .insert(TASK_TAG, Arc::new(record))
         .map_err(|_| bffi_core::RegistryError::TableFull(TASK_TAG))
 }
 

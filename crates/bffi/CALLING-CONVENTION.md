@@ -1,6 +1,29 @@
 # bffi-rs C ABI calling convention
 
-> Canonical reference for every C ABI crossing in bffi-rs. The
+## ABI 2 full-1
+
+Use the [control table](../../docs/adr/ADR-W17-r2.md#contract) for exact
+C prototypes. The 64-byte little-endian BFF2 probe holds five u32 values
+(2, 3, 3, 2, 2), a u64 mask at 24 and the 32-byte digest at 32.
+Short capacity returns 10 without partial writes. Resolve the complete
+symbol set before opening an owner. One image has one v2 probe.
+
+`bffi_full1_call(owner,index,self,p,len,out,err)` returns u32 status.
+Owner, self, length and tickets are u64, index is u32. Set self to zero
+for free functions. Supply separate zeroed u64 slots for output and E2.
+For reference add, direct_0 takes u64 owner, two u32 arguments and those
+two pointers. Direct bool uses u8 and i64/u64 require bigint in Bun.
+Never retry a dispatch. A direct success needs no transient frame.
+
+An exclusive call adds a zeroed u32 admission slot before out. After
+admission take/box consumes even on error. Handoff instead transfers
+a shared reference to a registered destination. Ordinary buffer controls
+return status without recursive E2. See [wire](../../docs/WIRE-VALIDATION.md)
+and [shutdown](../../docs/SESSION-LIFECYCLE.md).
+
+## Legacy ABI 1
+
+> Reference for legacy ABI 1 crossings. The
 > generators (`#[bffi]`, `#[bffi_async]`, `#[bffi_stream]`,
 > `#[bffi_class]`/`#[bffi_impl]` in `bffi-macros`, `bffi_runtime_abi!()`
 > in `bffi::build`) implement

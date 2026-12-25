@@ -75,7 +75,8 @@ class ClassifierTests(unittest.TestCase):
     def test_profile(self):
         for f in ["scripts/profiling/fixture/build.rs", "scripts/profiling/fixture/src/lib.rs",
                   "scripts/profiling/profile.ts", "scripts/profiling/metrics.ts"]:
-            self.assertEqual(classify([f]), {**EMPTY, "js": True, "profile": True})
+            self.assertEqual(classify([f]), {**EMPTY, "js": True, "profile": True,
+                                            "rust": f.startswith("scripts/profiling/fixture/")})
         self.assertEqual(classify(["scripts/profiling/README.md"]), EMPTY)
         self.assertEqual(classify(["scripts/profiling/unknown.sh"]), FULL)
 
@@ -99,7 +100,8 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(classify(["scripts/distribution/accept.ts"]), {**EMPTY, "js": True})
         self.assertEqual(classify(["fuzz/README.md"]), EMPTY)
         self.assertEqual(classify(["scripts/fuzz-smoke.ts"]), {**EMPTY, "js": True})
-        self.assertEqual(classify(["scripts/check-features.ts"]), {**EMPTY, "js": True, "rust": True})
+        self.assertEqual(classify(["scripts/check-features.ts"]),
+                         {**EMPTY, "js": True, "rust": True, "msrv": True})
         self.assertEqual(classify(["scripts/bench/bench.ts"]), {**EMPTY, "js": True, "native": True})
         self.assertEqual(classify(["scripts/test-native.ts"]), {**EMPTY, "js": True, "native": True, "v2": True})
 
@@ -126,11 +128,32 @@ class ClassifierTests(unittest.TestCase):
 
     def test_macros_transitive_impact(self):
         self.assertEqual(classify(["crates/bffi-macros/src/lib.rs"]),
-                         {**EMPTY, "rust": True, "js": True, "native": True, "profile": True, "v2": True})
+                         {**EMPTY, "rust": True, "msrv": True, "js": True, "native": True, "profile": True,
+                          "v2": True})
 
     def test_rust_test_only(self):
         self.assertEqual(classify(["crates/bffi/tests/example.rs"]),
-                         {**EMPTY, "rust": True})
+                         {**EMPTY, "rust": True, "msrv": True})
+
+    def test_msrv_path_plan(self):
+        plan = m["plan"]
+        for event in ["pull_request", "push"]:
+            for paths, expected in [
+                (["crates/bffi/tests/example.rs"], "true"),
+                (["docs/DESIGN.md"], "false"),
+                (["Cargo.lock"], "true"),
+                (["scripts/check-features.ts"], "true"),
+            ]:
+                with self.subTest(event=event, paths=paths):
+                    with patch.dict(plan.__globals__, {"changed_paths": lambda *_: paths}):
+                        result, full_matrix = plan(event, {})
+                    self.assertEqual(m["workflow_outputs"](result, full_matrix)["msrv"], expected)
+
+    def test_msrv_consumer_changes(self):
+        for path in [".github/scripts/msrv.py", ".github/scripts/msrv-consumer/lib.rs",
+                     ".github/scripts/msrv-consumer/check.mjs"]:
+            with self.subTest(path=path):
+                self.assertEqual(classify([path, "docs/DESIGN.md"]), {**EMPTY, "msrv": True})
 
     def test_dependency_changes(self):
         for f in ["Cargo.lock", "bun.lock", "packages/bffi/package.json"]:
@@ -144,7 +167,7 @@ class ClassifierTests(unittest.TestCase):
     def test_combined_diff(self):
         self.assertEqual(classify(["docs/DESIGN.md", "crates/bffi/tests/example.rs",
                                    "packages/bffi-cli/src/index.ts"]),
-                         {**EMPTY, "rust": True, "js": True})
+                         {**EMPTY, "rust": True, "msrv": True, "js": True})
 
 if __name__ == "__main__":
     unittest.main()

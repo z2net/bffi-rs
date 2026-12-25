@@ -16,15 +16,21 @@ import {
   localArtifactPath,
   loadConfigFile,
   validateModule,
-  renderModule,
+  generate,
+  checkFullFeatures,
+  selectAbi,
+  readFullSource,
+  parseFullContract,
+  type Abi,
   type BffiConfig,
 } from "@z2net/bffi";
+import { MIN_RUST_VERSION } from "./commands/abi.ts";
 import { driftSummary } from "#cli/drift.ts";
 import { describeError } from "#cli/output.ts";
 
 /** The outcome of one diagnostic. */
 export interface CheckResult {
-  id: "bun" | "cargo" | "config" | "manifest" | "generated" | "artifact" | "project";
+  id: "bun" | "rustc" | "cargo" | "config" | "manifest" | "generated" | "artifact" | "project";
   /** Human-readable check name. */
   name: string;
   ok: boolean;
@@ -88,6 +94,24 @@ export function checkCargo(rust: string): CheckResult {
   }
 }
 
+function checkRustMinimum(root: string): CheckResult {
+  const name = "Rust compiler";
+  const minimum = `>= ${MIN_RUST_VERSION}`;
+  try {
+    const probe = Bun.spawnSync([process.env.RUSTC ?? "rustc", "--version"], {
+      cwd: root, stdout: "pipe", stderr: "pipe", timeout: 15000,
+    });
+    const version = /^rustc (\d+\.\d+\.\d+)(?=[ -])/.exec(probe.stdout.toString())?.[1];
+    if (probe.exitCode !== 0 || !version) return result("rustc", name, false, `unable to verify ${minimum}`);
+    const actual = version.split(".").map(Number);
+    const required = MIN_RUST_VERSION.split(".").map(Number);
+    const first = actual.findIndex((part, i) => part !== required[i]);
+    return result("rustc", name, first < 0 || actual[first]! > required[first]!, `${version} (requires ${minimum})`);
+  } catch (error) {
+    return result("rustc", name, false, `${minimum}: ${describeError(error)}`);
+  }
+}
+
 /** The config at `<root>/.bffi/bffi.json` loads and validates.
  * Returns the config on success for follow-up checks. */
 export async function checkConfig(root: string): Promise<CheckResult & { config?: BffiConfig }> {
@@ -120,6 +144,11 @@ export async function checkLoaderJson(root: string, config: BffiConfig): Promise
     );
   }
   try {
+    if (selectAbi(config.abi) === 2) {
+      const projection = parseFullContract(await readFullSource(path));
+      checkFullFeatures(projection, config.features);
+      return result("manifest", "loader JSON", true, `module "${projection.contract.module}" (full-1)`);
+    }
     const module = validateModule(await file.json()) as unknown as ModuleJson;
     if ((module.abiVersion ?? 1) !== BFFI_ABI_VERSION) {
       throw new Error(`ABI version mismatch: expected ${BFFI_ABI_VERSION}, got ${module.abiVersion}`);
@@ -148,7 +177,9 @@ export async function checkGenerated(root: string, config: BffiConfig, diff = fa
   }
   try {
     const input = joinOut(root, ".bffi", config.files[0] ?? "bffi.api.json");
-    const rendered = renderModule(await Bun.file(input).json());
+    const abi = selectAbi(config.abi);
+    const source = abi === 1 ? await Bun.file(input).text() : await readFullSource(input);
+    const rendered = generate(source, { abi, runtime: config.generate.runtime, features: config.features });
     const actual = (await file.text()).replaceAll("\r\n", "\n");
     const matches = actual === rendered;
     const extra = !matches && diff ? `. ${driftSummary(actual, rendered)}` : "";
@@ -171,7 +202,7 @@ export async function checkGenerated(root: string, config: BffiConfig, diff = fa
 /** The native artifact exists at the resolved local path. */
 export async function checkArtifact(root: string, config: BffiConfig): Promise<CheckResult> {
   if (config.libraryPath !== null) {
-    return (await Bun.file(config.libraryPath).exists())
+    return (await Bun.file(joinOut(root, config.libraryPath)).exists())
       ? result("artifact", "artifact", true, config.libraryPath)
       : result("artifact", "artifact", false, `missing: ${config.libraryPath}. Check libraryPath`);
   }
@@ -182,24 +213,28 @@ export async function checkArtifact(root: string, config: BffiConfig): Promise<C
 }
 
 /** Only compare generated output against a valid manifest. */
-async function runChecks(root: string, doctor: boolean, diff: boolean): Promise<CheckRun> {
+async function runChecks(root: string, doctor: boolean, diff: boolean, abi?: Abi): Promise<CheckRun> {
   const results: CheckResult[] = doctor ? [checkBunRuntime()] : [];
   const { config, ...status } = await checkConfig(root);
   results.push(status);
   if (config !== undefined) {
-    if (doctor) results.push(checkCargo(config.rust));
-    const loader = await checkLoaderJson(root, config);
+    const selected = { ...config, abi: selectAbi(abi, config.abi) };
+    if (doctor && !config.libraryPath) {
+      results.push(checkCargo(config.rust));
+      results.push(checkRustMinimum(root));
+    }
+    const loader = await checkLoaderJson(root, selected);
     results.push(loader);
-    if (loader.ok) results.push(await checkGenerated(root, config, diff));
+    if (loader.ok) results.push(await checkGenerated(root, selected, diff));
     results.push(await checkArtifact(root, config));
   }
   return { results, allOk: results.every((r) => r.ok) };
 }
 
-export function runProjectChecks(root: string, diff = false): Promise<CheckRun> {
-  return runChecks(root, false, diff);
+export function runProjectChecks(root: string, diff = false, abi?: Abi): Promise<CheckRun> {
+  return runChecks(root, false, diff, abi);
 }
 
-export function runDoctorChecks(root: string, diff = false): Promise<CheckRun> {
-  return runChecks(root, true, diff);
+export function runDoctorChecks(root: string, diff = false, abi?: Abi): Promise<CheckRun> {
+  return runChecks(root, true, diff, abi);
 }

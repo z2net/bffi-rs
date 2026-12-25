@@ -1,5 +1,81 @@
 # Type evidence and negotiated calls
 
+## Full-1 availability
+
+These are candidate interfaces, pending integrated native and TypeScript checks.
+See the [mapped declarations](../packages/bffi/src/loader/full-types.ts)
+and [compile-only examples](../packages/bffi/test/testdata/enum-types.ts).
+Capabilities apply only to the rows that declare them.
+
+| Area | Candidate surface | Evidence still required |
+| --- | --- | --- |
+| V1–V5 | Framed values, E2 errors, classes, callbacks and transient copy-release | Native round trips and negative cases |
+| V6–V8 | Tasks, streams, per-owner delivery and acknowledged close | Cancellation, backpressure and Worker isolation |
+| V9–V10 | Default CLI, loader, renderer, plugin and reference package | Real generation, legacy binary and installed consumers |
+| V11 | Fixed arrays, tuples, Map, Set, NonZero and Duration | Rust and Bun boundary agreement |
+| V12 | Explicit clone, shared tickets, Weak, borrow and consume | Two owners, conflict and cleanup |
+| V13 | once, mut, fn and immediate iter | Reentry, revoke and terminal delivery |
+| V14 | Direct scalar entry, bounded batch and pool | ABI prototypes, preflight and reset |
+| V15 | [Paired comparisons](CI-CD.md#w17-performance) | W16 and GP NOT RUN |
+
+### Exact values
+
+For `HashMap<String, ([u32; 4], NonZeroU32, Duration)>` the generated
+shape is a Map with a readonly tuple. This example assumes a full-1 API.
+
+```ts
+const count = api.types.nonZeroU32(2);
+const elapsed = { secs: 9007199254740993n, nanos: 1 };
+const words = new Uint32Array([1, 2, 3, 4]);
+if (words.length !== 4) throw new RangeError("expected four words");
+const fixed = words as Uint32Array & { readonly length: 4 };
+const samples = new Map([["a", [fixed, count, elapsed] as const]]);
+const labels = new Set(["red", "green"]);
+```
+
+Use bigint for i64/u64 and seconds. Nanoseconds are integers below 10⁹.
+Factories reject zero. Fixed numeric arrays check element type and exact
+length, even at length zero. Tuples have 1–32 dense positions. Map keys and
+Set members are strings, booleans or fixed-width integers (including NonZero).
+Canonical order follows encoded bytes. Handles never belong inside values.
+
+### Calls and costs
+
+For a module declaring the corresponding rows (these are illustrative
+interfaces beyond the small reference package), use:
+
+```ts
+const rows = api.batch.checked([[2], [1]]);
+for (const row of rows) {
+  if (row.ok) console.log(row.value);
+  else console.error(row.error);
+}
+using decoder = api.pools.Decoder.acquire();
+const draft = api.Draft();
+const bytes = draft.finish(); // consuming box receiver
+for (const item of api.iter()) console.log(item);
+for await (const item of api.push()) console.log(item);
+```
+
+- Direct uses an extra native symbol and declaration per eligible free,
+  infallible sync call with 0–2 bool/i32/u32/i64/u64 arguments and such a
+  result or unit. Success avoids an application frame and buffer ticket.
+  Framed access remains for comparison. Never retry after entry.
+- Batch groups 1–32 independent calls to one declared scalar/NonZero
+  operation. Budget the complete input (1 MiB) and output (34 MiB).
+  One dispatch still has framing, buffer controls and ordered decoding.
+  Invalid input rejects the whole batch before execution. A normal Err
+  allows later rows. Panic skips the remainder. There is no rollback.
+- A pool hides the constructor of a local, read-only sync class with a
+  zero-argument factory. Each lease gets a fresh generation. Return pays
+  reset cost and may retain idle memory. Reserve a proved per-object bound
+  within capacity (1–1024) and the 64 MiB owner budget. Discard on failed
+  reset. Exhaustion fails before the body. Never retry an uncertain return.
+
+See [ownership examples](SESSION-LIFECYCLE.md) for receiver and handoff rules.
+
+## Earlier profiles
+
 This experimental extension is opt-in at both ends. A library emits **one**
 v2 aggregation alongside its ordinary v1 buffer ABI. The source of the
 slots and logical types is the Rust function classified by the macro.
@@ -18,7 +94,7 @@ slots and logical types is the Rust function classified by the macro.
 
 ## V1 stability candidate
 
-The default loader and generated factory use the same v1 schema validation.
+The explicit v1 loader and legacy generated factory use the same v1 schema validation.
 V1 metadata can omit `abiVersion` (defaults to 1), `exportsHash`, and
 `records`, `enums` and `errors` tables. Keep optional property shape and
 enum payload narrowing in the generated and generic typed surfaces.

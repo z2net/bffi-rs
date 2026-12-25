@@ -125,7 +125,7 @@ const exe = suffix === "dll" ? ".exe" : "";
 
 export function referenceArtifactBuilds(): ArtifactBuild[] {
   const emitter = "target/release/emit-json" + exe;
-  const metadata = "crates/bffi-native/.bffi/bffi.api.json";
+  const metadata = "crates/bffi-native/.bffi/full.api.json";
   const generated = "target/reference.gen.ts";
   const library = "target/release/" + (exe ? "" : "lib") + "bffi_native." + suffix;
   return [
@@ -140,6 +140,9 @@ export function referenceArtifactBuilds(): ArtifactBuild[] {
         { kind: "metadata", path: metadata },
         { kind: "library", path: library },
         { kind: "generated-api", path: generated },
+        { kind: "metadata", path: "crates/bffi-native/.bffi/bffi.api.json" },
+        { kind: "metadata", path: "packages/native/src/bffi.api.json" },
+        { kind: "generated-api", path: "packages/native/src/api.gen.ts" },
       ],
     },
   ];
@@ -149,9 +152,9 @@ async function buildReference() {
   await Bun.$`cargo build --locked --release -p bffi-native`;
   const builds = referenceArtifactBuilds();
   const emitter = "target/release/emit-json" + exe;
-  const metadata = "crates/bffi-native/.bffi/bffi.api.json";
   await Bun.$`${emitter}`;
-  await Bun.$`bun run codegen ${metadata} -o target/reference.gen.ts`;
+  await Bun.$`bun --no-install crates/bffi-native/.bffi/reference.ts check`;
+  await Bun.$`bun run codegen crates/bffi-native/.bffi/bffi.api.json --abi 1 -o target/reference.gen.ts`;
   if (!(await cleanCheckout())) return;
   await Bun.write("target/reference-artifacts.json", JSON.stringify(await artifactManifest(builds), null, 2));
 }

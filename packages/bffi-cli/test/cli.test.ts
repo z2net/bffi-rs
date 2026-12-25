@@ -23,7 +23,7 @@ describe("bffi CLI exit codes", () => {
     const input = `${dir}/schema.json`;
     const out = `${dir}/out.gen.ts`;
     await Bun.write(input, JSON.stringify({ bffi: 1, module: "probe", functions: [], classes: [] }));
-    const { code } = run(["codegen", input, "-o", out]);
+    const { code } = run(["codegen", input, "--abi", "1", "-o", out]);
     expect(code).toBe(0);
     expect(await Bun.file(out).exists()).toBeTrue();
   });
@@ -46,7 +46,7 @@ describe("bffi CLI exit codes", () => {
   test("unparsable JSON is an input failure (exit 2)", async () => {
     const input = `${dir}/bad.json`;
     await Bun.write(input, "{ not json");
-    const { code, stderr } = run(["codegen", input, "-o", `${dir}/out.gen.ts`]);
+    const { code, stderr } = run(["codegen", input, "--abi", "1", "-o", `${dir}/out.gen.ts`]);
     expect(code).toBe(2);
     expect(stderr).toContain("cannot read or parse JSON");
   });
@@ -54,7 +54,7 @@ describe("bffi CLI exit codes", () => {
   test("schema validation failures exit 2 with diagnostics", async () => {
     const input = `${dir}/schema.json`;
     await Bun.write(input, JSON.stringify({ bffi: 2, module: "x", functions: [], classes: [] }));
-    const { code, stderr } = run(["codegen", input, "-o", `${dir}/out.gen.ts`]);
+    const { code, stderr } = run(["codegen", input, "--abi", "1", "-o", `${dir}/out.gen.ts`]);
     expect(code).toBe(2);
     expect(stderr).toContain("$.bffi");
   });

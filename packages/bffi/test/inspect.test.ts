@@ -166,3 +166,37 @@ test("stable export identities, ABI, docs and positional record changes are clas
     ["$.order.exports"],
   );
 });
+
+test("full-1 inspection validates both inputs and reports positional and stable-ID changes without FFI", async () => {
+  const { inspectContract } = await import("#bffi");
+  const { sealFullContract, parseFullContract } = await import("../src/codegen/full.ts");
+  const { fullSource, mockFullImage } = await import("./testdata/full-open.mock.ts");
+  const path = join(dir, "full.json");
+  const changed = join(dir, "changed-full.json");
+  const parsed = parseFullContract(fullSource);
+  const body: import("../src/codegen/full.ts").FullBody = structuredClone(parsed.contract) as never;
+  const task = body.functions.find(row => row.id === "task")!;
+  if (task.result.kind !== "map" || task.result.value.kind !== "tuple") throw new Error("fixture changed");
+  task.result.value.items.reverse();
+  await Bun.write(path, fullSource);
+  await Bun.write(changed, sealFullContract(body).source);
+  const mock = mockFullImage();
+  const open = spyOn(ffi, "dlopen").mockImplementation(mock.dlopen as never);
+  try {
+    const report = await inspectContract(path, { compare: changed });
+    expect(report.verification).toBe("unchecked");
+    expect(report.comparison?.changes).toContainEqual(expect.objectContaining({
+      path: '$.functions["task"].result.value.items[0].kind',
+      classification: "incompatible",
+    }));
+    expect(mock.counters.dlopen).toBe(0);
+    const invalid = join(dir, "invalid-full.json");
+    await Bun.write(invalid, fullSource + "\n");
+    await expect(inspectContract(path, { compare: invalid, library: path })).rejects.toThrow();
+    expect(mock.counters.dlopen).toBe(0);
+    expect((await inspectContract(path, { library: path })).verification).toBe("probe-and-contract");
+    expect(mock.counters).toMatchObject({ dlopen: 1, probe: 1, open: 0, imageClose: 1 });
+  } finally {
+    open.mockRestore();
+  }
+});

@@ -11,6 +11,12 @@ permissions:
 
 jobs:
   build-platform:
+    if: >-
+      ${{ !inputs.staging ||
+      (github.repository == 'z2net/bffi-rs' &&
+       github.event_name == 'push' &&
+       github.ref == 'refs/heads/review/w17-rc1' &&
+       github.event.deleted == false) }}
     strategy:
       fail-fast: false
       matrix:
@@ -57,6 +63,13 @@ jobs:
       - name: bun install
         run: bun install --frozen-lockfile
 
+      - name: Select the native musl linker for staging
+        if: inputs.staging && matrix.musl == 'true'
+        shell: bash
+        run: |
+          linker_env="CARGO_TARGET_$(echo '${{ matrix.target }}' | tr '[:lower:]-' '[:upper:]_')_LINKER"
+          echo "$linker_env=musl-gcc" >> "$GITHUB_ENV"
+
       - name: Build the release cdylib
         id: build
         shell: bash
@@ -95,26 +108,66 @@ jobs:
         run: |
           bun -e 'const p = await Bun.file("platform/" + process.env.PACKAGE + "/package.json").json(); const root = await Bun.file("package.json").json(); if (p.name !== "@z2net/" + process.env.PACKAGE || p.version !== root.version) throw Error("packed package name/version mismatch")'
 
-      - name: Stage tarballs and run the compatible installed consumer
+      - name: Retain the platform tarball
+        id: tarball
         if: inputs.staging
+        shell: bash
+        run: >-
+          bun --no-install .github/scripts/staged-npm.ts
+          platform target/rc-platform @z2net/${{ matrix.pkg }} platform/${{ matrix.pkg }}
+
+      - uses: actions/download-artifact@v4
+        if: inputs.staging
+        with:
+          name: rc-common-npm
+          path: target/rc-common-npm
+
+      - uses: actions/download-artifact@v4
+        if: inputs.staging
+        with:
+          name: rc-cargo
+          path: target/rc-cargo
+
+      - name: Verify the installed packages on the native host
+        if: inputs.staging && matrix.musl != 'true'
+        shell: bash
+        env:
+          BFFI_STAGED_CARGO_DIR: target/rc-cargo
+          TRIPLE: ${{ matrix.triple }}
+          BINARY: ${{ matrix.artifact }}
+          PACKAGE: ${{ matrix.pkg }}
+        run: |
+          bun --no-install .github/scripts/staged-platform.ts stage-local "$TRIPLE" "$BINARY" \
+            "platform/$PACKAGE" target/rc-common-npm target/rc-platform > target/rc-platform/report.json
+
+      - name: Verify the installed packages on native musl
+        if: inputs.staging && matrix.musl == 'true'
         shell: bash
         env:
           TRIPLE: ${{ matrix.triple }}
           BINARY: ${{ matrix.artifact }}
           PACKAGE: ${{ matrix.pkg }}
-        run: bun --no-install .github/scripts/staged-platform.ts stage "$TRIPLE" "$BINARY" "platform/$PACKAGE" > target/rc-platform.json
+        run: |
+          docker build -f .github/scripts/staged-runtime.Dockerfile -t bffi-rc-musl .github/scripts
+          docker run --rm --user "$(id -u):$(id -g)" --workdir /checkout \
+            --volume "$PWD:/checkout" --env HOME=/tmp --env GITHUB_SHA \
+            --env BFFI_STAGED_CARGO_DIR=target/rc-cargo \
+            bffi-rc-musl bun --no-install .github/scripts/staged-platform.ts stage-local "$TRIPLE" "$BINARY" \
+            "platform/$PACKAGE" target/rc-common-npm target/rc-platform > target/rc-platform/report.json
 
-      - name: Record unexecuted RC stages after build or pack failure
+      - name: Record unexecuted RC stages after failure
         if: always() && inputs.staging
         shell: bash
         env:
           TRIPLE: ${{ matrix.triple }}
           BUILD: ${{ steps.build.outcome }}
           PACK: ${{ steps.pack.outcome }}
+          TARBALL: ${{ steps.tarball.outcome }}
         run: |
-          if [ ! -s target/rc-platform.json ]; then
-            mkdir -p target
-            printf '{"checkoutSha":"%s","triple":"%s","buildOutcome":"%s","packageAssemblyOutcome":"%s","runtime":"NOT RUN"}\n' "$GITHUB_SHA" "$TRIPLE" "$BUILD" "$PACK" > target/rc-platform.json
+          if [ ! -s target/rc-platform/report.json ]; then
+            mkdir -p target/rc-platform
+            printf '{"checkoutSha":"%s","tree":"%s","triple":"%s","buildOutcome":"%s","packageAssemblyOutcome":"%s","tarballOutcome":"%s","runtime":"NOT RUN"}\n' \
+              "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" "$TRIPLE" "$BUILD" "$PACK" "$TARBALL" > target/rc-platform/report.json
           fi
 
       - name: Upload RC platform evidence
@@ -122,7 +175,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rc-${{ matrix.pkg }}
-          path: target/rc-platform.json
+          path: |
+            target/rc-platform
+            platform/${{ matrix.pkg }}
           if-no-files-found: error
 
       - name: Upload platform payloads (all builds must succeed first)

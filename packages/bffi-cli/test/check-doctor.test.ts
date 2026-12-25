@@ -14,6 +14,7 @@ const ROOT = `${import.meta.dir}/tmp`;
 const BFFI_DIR = `${ROOT}/.bffi`;
 
 const VALID_CONFIG = {
+  abi: 1,
   bffi: 1,
   version: "0.1.0",
   module: "demo",

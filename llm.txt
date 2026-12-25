@@ -1,7 +1,12 @@
 # bffi-rs
 
-Bun-only Rust FFI bindings. ABI and schema v1 are the default stability
-candidate in the 0.x series. Bounded-1 v2, owner-v1 and E1 are experimental.
+Bun-only Rust bindings, unpublished 0.3.0-rc.1. New calls select full-1
+(ABI 2, schema 3, wire 3, E2). Set abi: 1 for legacy projects.
+Rust source minimum 1.88.0 has baseline evidence only. Integrated MSRV,
+W16 paired, GP, WebView2 and RC gates remain open.
+
+- [W17 contract](docs/adr/ADR-W17-r2.md)
+- [V11–V15 and examples](docs/TYPE-SUPPORT.md#full-1-availability)
 
 - [Getting started](README.md)
 - [Type evidence and compatibility](docs/TYPE-SUPPORT.md)

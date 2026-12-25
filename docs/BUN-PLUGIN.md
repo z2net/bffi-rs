@@ -1,5 +1,16 @@
 # Building trusted local Rust modules with Bun
 
+## ABI selection
+
+Registry imports and `bffi:local` default to full-1. Set `abi: 1` in
+shared options for legacy-only builds or on an individual registration
+as for storage below. Allowlist trusted manifests with `trust: "explicit"`.
+The cache separates ABI, profile, digest, emitter, tool versions, target,
+flags and asset mode. Preserve declared sidecar hashes. On full-1 use
+`open()`, bind via `api.callbacks.bind`, revoke and [drain](SESSION-LIFECYCLE.md)
+before Worker exit. The embedded offline path targets Linux x64 Bun 1.5
+only. Historical runs below do not certify the integrated RC.
+
 Experimental. Integration runs cover Linux x64. Windows and macOS require separate validation.
 
 For registry builds on Bun 1.5, install the Bun development types
@@ -24,7 +35,7 @@ const options = {
   root: import.meta.dir,
   modules: {
     "bffi:math": { crateDir: "./native/math", package: "math", binary: "core_math", emitter: "emit-json" },
-    "bffi:storage": { crateDir: "./native/storage", package: "storage", binary: "storage", emitter: "emit-json" },
+    "bffi:storage": { abi: 1, crateDir: "./native/storage", package: "storage", binary: "storage", emitter: "emit-json" },
   },
 } as const;
 
@@ -99,7 +110,7 @@ before calling the plugin. Aliases differing only in case are rejected.
 Names for cdylibs may repeat across crates. The package and library must
 identify the local manifest exactly.
 
-The generated open() returns the ordinary disposable API. For crates
+The generated open() returns the ordinary disposable API. For legacy crates
 exporting bffi_callback_abi!, use `using callbacks = openCallbacks()`
 from the same alias and `using bound = callbacks.bind(signature, fn)`.
 Pass bound.handle only to the intended native call in the owning isolate.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, rename, rm, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { bffiPlugin, maintainBffiCache, type BffiBuildManifest, type BffiModule } from "@z2net/bffi/plugin";
 import { coordinator } from "../src/plugin/coordinator.ts";
 
@@ -94,17 +94,18 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
         }
       }
       await cp(join(fixture, "mixed.rs"), join(root, "mixed/src/lib.rs"));
+      await cp(join(fixture, "emit-legacy.rs"), join(root, "mixed/src/bin/emit.rs"));
       for (const file of ["registry", "worker"])
         await cp(join(fixture, file + ".ts.in"), join(root, file + ".ts"));
       await Bun.write(join(root, "second.ts"), 'export {open as again} from "bffi:math";');
       await Bun.write(join(root, "unused/build.rs"), 'compile_error!("unused module was built");');
       const modules = {
         "bffi:math": math,
-        "bffi:mixed": { ...math, crateDir: "./mixed" },
+        "bffi:mixed": { ...math, crateDir: "./mixed", abi: 1 },
         "bffi:unused": { ...math, crateDir: "unused" },
       };
       const reports: BffiBuildManifest[] = [];
-      const options = { trust: "explicit", root, modules } as const;
+      const options = { trust: "explicit", abi: 2, root, modules } as const;
       const plugin = bffiPlugin(options, (report) => {
         reports.push(report);
       });
@@ -192,8 +193,26 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
         timeout: 15000,
       });
       expect(current.stdout.toString().trim()).toBe("45 43 true 42 42 42 1 true 1,2,3 42 42");
-      const successor = latest.modules[0];
-      if (!successor) throw new Error("missing math successor");
+      // Change only a callback declaration. The emitted schema, typed
+      // surface and snapshot must track the new call kind.
+      await Bun.write(source, (await source.text()).replace("CallKind::Fn", "CallKind::Mut"));
+      const changedKind = await bundle(join(root, "changed-kind"));
+      if (!changedKind.success) throw new Error(changedKind.logs.map(String).join("\n"));
+      const updatedKind = reports[3];
+      const successor = updatedKind?.modules[0];
+      if (!updatedKind || !successor) throw new Error("missing math successor");
+      expect(successor.id).not.toBe(latest.modules[0]?.id);
+      expect(updatedKind.modules[1]).toEqual(latest.modules[1]);
+      const binding = await Bun.file(join(dirname(successor.manifest), "bindings.ts")).text();
+      expect(binding).toContain('"callKind": "mut"');
+      await Bun.write(
+        join(root, "callback-kind.ts"),
+        'import {contract} from "bffi:math"; const kind: "mut" = contract.callbacks[0].callKind; void kind;',
+      );
+      if (Bun.semver.satisfies(Bun.version, ">=1.5.0")) {
+        const typedKind = await check(updatedKind, ["callback-kind.ts"]);
+        if (typedKind.exitCode !== 0) throw new Error(typedKind.stdout.toString() + typedKind.stderr.toString());
+      }
       const parked = successor.asset + ".parked";
       await rename(successor.asset, parked);
       try {
@@ -220,7 +239,7 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       const stale = run();
       expect(stale.exitCode).not.toBe(0);
       expect(stale.stderr.toString()).toContain("bffi:math [load library]");
-      expect(stale.stderr.toString()).toContain("exports hash mismatch");
+      expect(stale.stderr.toString()).toContain("sidecar integrity mismatch");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -503,6 +503,10 @@ fn async_value_from(paths: &PathCtx, ret: &RetKind) -> TokenStream {
     }
 }
 
+pub(crate) fn full_feature() -> TokenStream {
+    quote!(delivery::require_async_feature();)
+}
+
 #[cfg(test)]
 mod tests {
     use super::classify_async_param;

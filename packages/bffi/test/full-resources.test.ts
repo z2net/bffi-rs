@@ -65,11 +65,14 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     ]);
     const values = new Map([["payload", [9007199254740993n, { secs: 2n, nanos: 3 }]]]);
     const set = new Set([999, 1]);
-    expect(call("echo_values", [5, 8], values, set)).toEqual([[5, 8], values, set]);
-    expect(() => call("echo_values", [5], values, set)).toThrow();
+    const fixed = new Uint32Array([5, 8]);
+    expect(call("echo_values", fixed, values, set)).toEqual([new Uint32Array([5, 8]), values, set]);
+    expect(() => call("echo_values", [5, 8], values, set)).toThrow("wrong fixed array type");
+    expect(() => call("echo_values", new Int32Array([5, 8]), values, set)).toThrow("wrong fixed array type");
+    expect(() => call("echo_values", new Uint32Array([5]), values, set)).toThrow("wrong container length");
     expect(() =>
-      call("echo_values", [5, 8], new Map([["payload", [0n, { secs: 0n, nanos: 1 }]]]), set),
-    ).toThrow();
+      call("echo_values", fixed, new Map([["payload", [0n, { secs: 0n, nanos: 1 }]]]), set),
+    ).toThrow("expected nonzero integer");
     const draft = requirePresent(session.constructors.Draft, "Draft")(new Uint8Array([1, 2])) as unknown as {
       count: number;
       contents(): Uint8Array;

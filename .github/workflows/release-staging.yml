@@ -2,7 +2,7 @@ name: RC staging
 
 on:
   push:
-    branches: [review/w17-rc1]
+    branches: ['review/w17-rc1', '!review/w17-rc1']
 
 permissions:
   contents: read
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   candidate:
     if: >-
-      github.repository == 'z2net/bffi-rs' &&
+      false && github.repository == 'z2net/bffi-rs' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/review/w17-rc1' &&
       github.event.deleted == false

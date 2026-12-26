@@ -1,0 +1,22 @@
+{
+  "artifactDigest": "sha256:fec769fc26855daf3a9186420cc0b8787e73acdd054da88989072c3f0f259505",
+  "artifactId": 17881797608,
+  "at": "2026-12-26T01:46:06Z",
+  "comparisonsSha256": "682816aad7cc0fa98df93ff9085dd3ce6ce146bbdd458770d7292f70b46b8832",
+  "decision": "ACCEPT C",
+  "originSha256": "99a2058a817ad9a5ce40152559ae62b68746930525e540dae73a24a86f605bb0",
+  "owner": "owner",
+  "review": {
+    "ABD/ABCD": "All four owner throughput rows inconclusive, as were both W15 owner comparisons. Mode 0 JIT had 3 improvements, 3 regressions and 44 inconclusive rows.",
+    "B/BC": "Same lanes -22.88%, -22.74%, -21.56%, -29.28%.",
+    "W15/C": "Registry length_pointer_remove median time changes for 1/2/4/8 threads were -20.58%, -19.12%, -28.67%, -30.31%.",
+    "catalogReads": "W15-probe to C reduced transient buffer routing reads from 4/3/2 to 0/0/0 in the lifecycle test. Error and other tags stayed at 4/3/2. W15-probe, C, BC and ABCD catalog tests passed.",
+    "memory": "Eight-worker median process peak RSS across four rounds was 127.436 MiB ABD and 127.408 MiB ABCD. No material change observed.",
+    "registry/direct": "All eight registry lanes improved. Registry length_remove improved only at one thread in each pair. No direct HandleTable lane improved.",
+    "regressions": "Direct 8-thread length_remove rose 3.27% W15/C and 1.58% B/BC. Direct length_pointer_remove rose 3.23% B/BC at 8 threads. ABD/ABCD direct wire.encode.4096 rose 16.23%. No overall speed claim."
+  },
+  "runId": 51867542963,
+  "sha": "446b2559dcec74885d673658358a56f740f2d788",
+  "source": "sha256:22d64d29f8391d6301f4f26159666ccc37a6b1e3b6ef9b92afbf42fa73350769",
+  "tree": "34f77d7f265aaad5156661c57ce1da7c161e5d35"
+}

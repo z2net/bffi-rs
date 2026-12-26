@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Collect or check W16 evidence. Requires read-only gh api access for collection."""
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
+import os
+import sys
+import shutil
 from pathlib import Path
 import re
 import subprocess
@@ -31,11 +35,21 @@ CI_JOBS = {*EXTERNAL.values(), 160235150177, 160235227392, 160235227400,
 ROUTES = {"push": ("review/w16-benchmark-evidence", T, T_TREE, T_HASH),
           "workflow_dispatch": ("dev/bun-1-5-review", S, TREE, S_HASH)}
 PIN_DIR = ROOT / "scripts/profiling/w17-evidence"
-# Populate ONLY in the separately approved candidate, after reviewing the original
-# owner decision and GP authorization. Never take these trust anchors from vars.
-ORIGIN_SHA256 = None
-DECISIONS_SHA256 = None
-OWNER = None
+ORIGIN_SHA256 = "99a2058a817ad9a5ce40152559ae62b68746930525e540dae73a24a86f605bb0"
+DECISIONS_SHA256 = "7ef9a34ae44749e03c49f2efb2fb401b042a47e39cd327c13a1561d0f95f1fa3"
+OWNER = "owner"
+PUBLIC_OWNER_SHA256 = "8bf41e5e8b0b0563f8bac618eef9eb5d19f6bb1c141958d334f1f533ca201344"
+C_SOURCE = "sha256:22d64d29f8391d6301f4f26159666ccc37a6b1e3b6ef9b92afbf42fa73350769"
+
+C_AT = "2026-12-26T01:46:06Z"
+G = "b39d1fb19270e2bbc8a397962f633f4746b09654"
+G_TREE = "4d5d43e3a61d4d9ce74b0d348ddfccfde7452b66"
+REF = "refs/heads/review/w17-rc1"
+INPUTS = ("51867542963", "1", "682816aad7cc0fa98df93ff9085dd3ce6ce146bbdd458770d7292f70b46b8832")
+PINS = {"scripts/profiling/w17-evidence/" + f + ".json" for f in ("origin", "owner", "decisions")}
+CHANGED = {WORKFLOW, ".github/workflows/release-staging.yml"} | {
+    "scripts/profiling/" + f for f in ("w17.py", "w17_evidence.py", "test_w17_evidence.py", "w17-worker.ts")}
+REVIEW = {"W15/C", "B/BC", "registry/direct", "catalogReads", "ABD/ABCD", "regressions", "memory"}
 
 
 def sha(path):
@@ -174,10 +188,12 @@ class Evidence:
     def __init__(self, folder, online):
         self.folder = folder
         self.online = online
+        self.last = "initialization"
         self.snapshots = {}
 
     def fetch(self, name, endpoint):
         path = self.folder / name
+        self.last = name
         if self.online:
             with path.open("xb") as out:
                 # gh follows the GitHub redirect. Suppress diagnostics containing signed URLs.
@@ -188,6 +204,8 @@ class Evidence:
             return path
         raw = path.read_bytes()
         self.snapshots[name] = digest(raw)
+        if name.endswith(".log") and getattr(self, "expected", None):
+            require(self.snapshots[name] == self.expected[name], "Log bytes " + name)
         return parse(raw) if name.endswith(".json") else raw.decode("utf-8-sig", errors="replace")
 
     def jobs(self, rid):
@@ -238,6 +256,7 @@ class Evidence:
     def collect(self, route, rid, pinned_origin=None):
         branch, head, tree, workflow_hash = ROUTES[route]
         require(type(rid) is int and rid > 0, "Run ID")
+        self.expected = pinned_origin and pinned_origin["snapshots"]
         query = f"actions/workflows/357973732/runs?event={route}&branch={branch}&head_sha={head}"
         runs = self.fetch("runs.json", query)
         fields(runs, total_count=1)
@@ -306,13 +325,16 @@ def decisions(folder, origin, origin_sha):
                    sourceSha256=origin["snapshots"][f"{jid}.log"])
         else:
             receipt = folder / "owner.json"
-            fields(r, sha=S, sourceSha256=sha(receipt), responsible=OWNER)
+            require(sha(receipt) == PUBLIC_OWNER_SHA256, "Public receipt digest")
+            fields(r, sha=S, sourceSha256=PUBLIC_OWNER_SHA256, responsible=OWNER, source=C_SOURCE, at=C_AT)
             owner = parse(receipt.read_bytes())
-            fields(owner, owner=OWNER, decision="ACCEPT C", source=r["source"], at=r["at"],
+            require(set(owner) == set("owner decision source at originSha256 comparisonsSha256 "
+                                      "artifactDigest sha tree review runId artifactId".split()) and
+                    isinstance(owner["review"], dict) and set(owner["review"]) == REVIEW, "Receipt schema")
+            fields(owner, runId=origin["runId"], artifactId=origin["artifact"]["id"], owner=OWNER, decision="ACCEPT C", source=r["source"], at=r["at"],
                    originSha256=origin_sha, comparisonsSha256=origin["comparisonsSha256"],
                    artifactDigest=origin["artifact"]["digest"], sha=S, tree=TREE)
-            for key in ("W15/C", "B/BC", "registry/direct", "catalogReads", "ABD/ABCD",
-                        "regressions", "memory"):
+            for key in REVIEW:
                 require(isinstance(owner["review"][key], str) and owner["review"][key].strip(),
                         "Missing owner review: " + key)
     return records
@@ -325,7 +347,7 @@ def pinned(run_id, attempt, comparison):
             sha(origin_path) == ORIGIN_SHA256 and sha(decision_path) == DECISIONS_SHA256,
             "Missing or altered approved candidate pins")
     origin = parse(origin_path.read_bytes())
-    require(run_id == str(origin["runId"]) and attempt == "1" and
+    require((run_id, attempt, comparison) == INPUTS and origin["route"] == "push" and run_id == str(origin["runId"]) and attempt == "1" and
             comparison == origin["comparisonsSha256"], "W16 input differs from approved manifest")
     return origin, decisions(PIN_DIR, origin, ORIGIN_SHA256)
 
@@ -333,8 +355,17 @@ def pinned(run_id, attempt, comparison):
 def verify(folder, run_id, attempt, comparison, *, download=False):
     origin, records = pinned(run_id, attempt, comparison)
     if download:
-        folder.mkdir()
-    actual = Evidence(folder, download).collect(origin["route"], origin["runId"], origin)
+        folder.mkdir(mode=0o700)
+    client = Evidence(folder, download)
+    try:
+        actual = client.collect(origin["route"], origin["runId"], origin)
+    except Exception as error:
+        raise ValueError("W16 verification failed at " + client.last + " (" + type(error).__name__ + ")") from error
+    expected = {*origin["snapshots"], "original.zip"}
+    if not download and (folder / "origin.json").exists():
+        expected.add("origin.json")
+    require({p.name for p in folder.iterdir()} == expected and
+            all(p.is_file() and not p.is_symlink() for p in folder.iterdir()), "Evidence file set")
     # GitHub includes mutable repository statistics and URLs in API envelopes.
     # Keep hashes of the coordinator originals plus fresh copies. Compare all
     # verified fields and require byte-identical job logs and ZIP contents.
@@ -350,8 +381,97 @@ def verify(folder, run_id, attempt, comparison, *, download=False):
     return dict(runId=run_id, attempt=1, jobId=origin["jobId"], artifactId=origin["artifact"]["id"],
                 archiveDigest=origin["artifact"]["digest"], trigger=origin["trigger"],
                 triggerTree=origin["triggerTree"], sha=S, tree=TREE, originSha256=ORIGIN_SHA256,
+                comparisonsSha256=comparison, ownerSha256=PUBLIC_OWNER_SHA256,
+                originalSnapshots=origin["snapshots"], artifact=origin["artifact"],
+                runner={k: origin[k] for k in ("runnerId", "runnerName", "image", "imageVersion", "started", "completed")},
+                workflow={k: origin[k] for k in ("workflow", "workflowId", "workflowSha", "workflowSha256", "ref")},
                 decisionsSha256=DECISIONS_SHA256, external=records, snapshots=snapshots,
                 artifacts={f["path"]: f["sha256"] for f in origin["files"]})
+
+
+def push(env, event):
+    q = env["GITHUB_SHA"]
+    require(re.fullmatch("[0-9a-f]{40}", q) and re.fullmatch("[1-9][0-9]*", env["GITHUB_RUN_ID"]), "Push SHA/run")
+    fields(env, GITHUB_EVENT_NAME="push", GITHUB_REPOSITORY=REPO, GITHUB_REPOSITORY_ID=str(REPO_ID),
+           GITHUB_REF_TYPE="branch", GITHUB_REF=REF, GITHUB_RUN_ATTEMPT="1", GITHUB_WORKFLOW_SHA=q,
+           GITHUB_WORKFLOW_REF=f"{REPO}/{WORKFLOW}@{REF}", RUNNER_ENVIRONMENT="github-hosted",
+           RUNNER_OS="Linux", RUNNER_ARCH="X64", ImageOS="ubuntu24")
+    fields(event, ref=REF, deleted=False, created=False, forced=False, before=S, after=q)
+    fields(event["repository"], full_name=REPO, id=REPO_ID)
+    require(tuple(env[k] for k in ("W16_RUN_ID", "W16_ATTEMPT", "W16_SHA256")) == INPUTS, "W16 fixed inputs")
+    return q
+
+
+def commit_check(commit, q, tree):
+    fields(commit, sha=q)
+    fields(commit["tree"], sha=tree)
+    exact([p["sha"] for p in commit["parents"]], [G], "GP parent")
+    require(commit["message"].removesuffix("\n") == "ci: collect isolated W17 GP evidence\n\nGP-Tree: " + tree,
+            "GP tree record")
+
+
+def checkout_check():
+    q = push(os.environ, parse(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()))
+
+    def git(*args):
+        return w16.git(ROOT, *args).decode().strip()
+
+    require(git("rev-parse", "--is-shallow-repository") == "false" and
+            not git("status", "--porcelain", "--untracked-files=all"), "Incomplete or dirty checkout")
+    tree = git("rev-parse", "HEAD^{tree}")
+    require(git("rev-parse", "HEAD") == q and git("show", "-s", "--format=%P", q) == G and
+            git("rev-parse", G + "^{tree}") == G_TREE and git("rev-parse", S + "^{tree}") == TREE and
+            git("merge-base", S, G) == S and git("rev-parse", w16.BASE + "^{tree}") == w16.TREES["W15"],
+            "GP ancestry or tree")
+    entries = git("diff", "--raw", "--no-renames", G, q).splitlines()
+    expected = {p: ("000000", "100644", "A") if p in PINS else ("100644", "100644", "M")
+                for p in PINS | CHANGED}
+    for line in entries:
+        meta, path = line.split("\t")
+        old, new, _, _, status = meta[1:].split()
+        require(expected.pop(path, None) == (old, new, status), "Unexpected GP change")
+        require((ROOT / path).read_bytes() == w16.git(ROOT, "show", q + ":" + path), "Filtered checkout")
+    require(not expected, "Incomplete overlay")
+    return q, tree
+
+
+def live(args):
+    out = Path(os.environ["W17_EVIDENCE"])
+    gate = out / "gate.json"
+    record = parse(gate.read_bytes())
+    stage = "runner prerequisites"
+    try:
+        require(sys.version_info >= (3, 11) and all(shutil.which(k) for k in ("git", "gh", "/usr/bin/time"))
+                and b"GNU" in subprocess.check_output(["/usr/bin/time", "--version"]), "Runner tools")
+        w16.ENV.pop("GH_TOKEN", None)
+        stage = "push, checkout and inputs"
+        w16.json_file(gate, record | dict(reason="Push preflight incomplete"))
+        q, tree = checkout_check()
+        record.update(tree=tree, parent=G, parentTree=G_TREE, before=S, beforeTree=TREE, attempt=1)
+        stage = "commit and run API"
+        with TemporaryDirectory() as tmp:
+            client = Evidence(Path(tmp), True)
+            fields(record, sha=q, runId=os.environ["GITHUB_RUN_ID"], status="NOT RUN")
+            commit_check(client.fetch("commit.json", "git/commits/" + q), q, tree)
+            run = client.fetch("run.json", "actions/runs/" + record["runId"])
+            fields(run, id=int(record["runId"]), event="push", head_sha=q, run_attempt=1,
+                   head_branch=REF.removeprefix("refs/heads/"), workflow_id=357973732, path=WORKFLOW)
+            fields(run["repository"], id=REPO_ID, full_name=REPO)
+            fields(run["head_repository"], id=REPO_ID, full_name=REPO)
+            stage = "W16 trigger workflow bytes"
+            blob = client.fetch("trigger-blob.json", "git/blobs/" + T_BLOB)
+            fields(blob, sha=T_BLOB, encoding="base64")
+            require(digest(base64.b64decode(blob["content"])) == T_HASH, "Trigger workflow digest")
+            record["apiSha256"] = client.snapshots
+        stage = "W16 live verification"
+        w16.json_file(gate, record | dict(reason="Live W16 verification incomplete"))
+        result = verify(args.folder, args.run_id, args.attempt, args.comparisons_sha256, download=True)
+        w16.json_file(gate, record | dict(provenance="PASS", reason="Bun setup incomplete"))
+        return result
+    except Exception as error:
+        detail = str(error) if type(error) is ValueError and str(error).startswith("W16 verification failed at ") else type(error).__name__
+        w16.json_file(gate, record | dict(provenance="FAIL", reason=stage + " / " + detail))
+        raise SystemExit("GP NOT RUN / " + stage + " / " + detail) from None
 
 
 def main():
@@ -360,21 +480,23 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--route", choices=ROUTES)
     parser.add_argument("--run-id", required=True)
-    parser.add_argument("--attempt", required=True, choices=["1"])
+    parser.add_argument("--attempt", required=True)
     parser.add_argument("--comparisons-sha256")
     args = parser.parse_args()
     if args.operation == "verify":
         require((args.folder / "origin.json").is_file(), "Missing coordinator inventory")
     if args.operation == "collect":
-        require(args.route and re.fullmatch("[1-9][0-9]*", args.run_id), "Expected route and run ID")
+        require(args.attempt == "1" and args.route and re.fullmatch("[1-9][0-9]*", args.run_id), "Expected route and run ID")
         args.folder.mkdir()
         origin = Evidence(args.folder, True).collect(args.route, int(args.run_id))
         path = args.folder / "origin.json"
         w16.json_file(path, origin)
         print("Collection PASS. Acceptance and GP NOT RUN. Origin SHA256", sha(path))
     else:
-        result = verify(args.folder, args.run_id, args.attempt, args.comparisons_sha256,
-                        download=args.operation == "download")
+        if args.operation == "download":
+            result = live(args)
+        else:
+            result = verify(args.folder, args.run_id, args.attempt, args.comparisons_sha256)
         print(json.dumps(result, sort_keys=True))
 
 

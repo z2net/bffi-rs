@@ -1,0 +1,54 @@
+{
+  "originSha256": "99a2058a817ad9a5ce40152559ae62b68746930525e540dae73a24a86f605bb0",
+  "records": [
+    {
+      "at": "2026-12-26T01:54:33Z",
+      "basis": "All ten jobs including CI gate succeeded. Nine checkout logs confirm the merge with tree equal to S. CI gate has no checkout.",
+      "name": "ordinary-pr-ci",
+      "originSha256": "99a2058a817ad9a5ce40152559ae62b68746930525e540dae73a24a86f605bb0",
+      "responsible": "Codex (offline evidence review)",
+      "sha": "7a09e02b32f86bc05e6ac3ae80e6e37678068e0e",
+      "source": "https://github.com/z2net/bffi-rs/actions/runs/51829618876/job/160239535293",
+      "sourceSha256": "1788898fc5ecd1caa1f6eac0feb74e2301e6d676265fc2070c88d32aa37f7343",
+      "status": "PASS",
+      "tree": "34f77d7f265aaad5156661c57ce1da7c161e5d35"
+    },
+    {
+      "at": "2026-12-26T01:54:33Z",
+      "basis": "Required native v1, v2, two-Worker delivery and loader checks succeeded. Checkout matches the verified merge with tree equal to S. Only optional Linux compatibility skipped.",
+      "name": "windows-native",
+      "originSha256": "99a2058a817ad9a5ce40152559ae62b68746930525e540dae73a24a86f605bb0",
+      "responsible": "Codex (offline evidence review)",
+      "sha": "7a09e02b32f86bc05e6ac3ae80e6e37678068e0e",
+      "source": "https://github.com/z2net/bffi-rs/actions/runs/51829618876/job/160235227408",
+      "sourceSha256": "3b2bf0139ee2ca504f4cd590d8e08f3bc313bf674f5e781eedbc10643d7c5832",
+      "status": "PASS",
+      "tree": "34f77d7f265aaad5156661c57ce1da7c161e5d35"
+    },
+    {
+      "at": "2026-12-26T01:54:33Z",
+      "basis": "Required native v1, v2, two-Worker delivery and loader checks succeeded. Checkout matches the verified merge with tree equal to S. Only optional Linux compatibility skipped.",
+      "name": "macos-native",
+      "originSha256": "99a2058a817ad9a5ce40152559ae62b68746930525e540dae73a24a86f605bb0",
+      "responsible": "Codex (offline evidence review)",
+      "sha": "7a09e02b32f86bc05e6ac3ae80e6e37678068e0e",
+      "source": "https://github.com/z2net/bffi-rs/actions/runs/51829618876/job/160235227428",
+      "sourceSha256": "48bfa758588523dca87432eb67a0718742a6430139e3341e95306002d56e02f9",
+      "status": "PASS",
+      "tree": "34f77d7f265aaad5156661c57ce1da7c161e5d35"
+    },
+    {
+      "at": "2026-12-26T01:46:06Z",
+      "basis": "Explicit owner acceptance of C for Registry only after review of paired measurements, controls, regressions and memory. No GP or RC authority.",
+      "name": "C-acceptance",
+      "originSha256": "99a2058a817ad9a5ce40152559ae62b68746930525e540dae73a24a86f605bb0",
+      "responsible": "owner",
+      "sha": "446b2559dcec74885d673658358a56f740f2d788",
+      "source": "sha256:22d64d29f8391d6301f4f26159666ccc37a6b1e3b6ef9b92afbf42fa73350769",
+      "sourceSha256": "8bf41e5e8b0b0563f8bac618eef9eb5d19f6bb1c141958d334f1f533ca201344",
+      "status": "PASS",
+      "tree": "34f77d7f265aaad5156661c57ce1da7c161e5d35"
+    }
+  ],
+  "schema": 1
+}

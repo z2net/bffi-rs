@@ -132,6 +132,8 @@ jobs:
   w17-paired:
     if: >-
       github.repository == 'z2net/bffi-rs' && github.event_name == 'push' &&
+      github.ref_type == 'branch' && github.event.created == false && github.event.forced == false &&
+      github.event.before == '446b2559dcec74885d673658358a56f740f2d788' &&
       github.ref == 'refs/heads/review/w17-rc1' && github.event.deleted == false &&
       github.event.after == github.sha && github.run_attempt == '1'
     runs-on: ubuntu-24.04
@@ -140,19 +142,18 @@ jobs:
       contents: read
       actions: read
     env:
-      W16_RUN_ID: ${{ vars.W17_W16_EVIDENCE_RUN_ID }}
-      W16_ATTEMPT: ${{ vars.W17_W16_EVIDENCE_RUN_ATTEMPT }}
-      W16_SHA256: ${{ vars.W17_W16_COMPARISONS_SHA256 }}
+      W16_RUN_ID: '51867542963'
+      W16_ATTEMPT: '1'
+      W16_SHA256: '682816aad7cc0fa98df93ff9085dd3ce6ce146bbdd458770d7292f70b46b8832'
     steps:
       - name: Initialize W17 paths
         run: |
           printf 'W17_EVIDENCE=%s/w17-evidence\nW17_WORK=%s/w17-work\n' "${RUNNER_TEMP:?}" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Require archived W16 evidence
-        run: |
-          mkdir -p "$W17_EVIDENCE"
-          printf '{"status":"NOT RUN","reason":"Setup or archived W16 evidence is incomplete","sha":"%s"}\n' "$GITHUB_SHA" > "$W17_EVIDENCE/gate.json"
-          [[ "$W16_RUN_ID" =~ ^[0-9]+$ && "$W16_ATTEMPT" =~ ^[0-9]+$ && "$W16_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          echo "GP_START=$(date +%s)" >> "$GITHUB_ENV"
+          mkdir -m 700 "$RUNNER_TEMP/w17-evidence"
+          printf '{"gate":"GP","status":"NOT RUN","reason":"Checkout incomplete","sha":"%s","runId":"%s"}\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/w17-evidence/gate.json"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -164,7 +165,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -B scripts/profiling/w17_evidence.py download "$RUNNER_TEMP/w16-archived" \
+          umask 077
+          timeout 20m python3 -B scripts/profiling/w17_evidence.py download "$RUNNER_TEMP/w16-archived" \
             --run-id "$W16_RUN_ID" --attempt "$W16_ATTEMPT" \
             --comparisons-sha256 "$W16_SHA256" > "$W17_EVIDENCE/w16-verification.json"
 
@@ -172,13 +174,21 @@ jobs:
         with:
           bun-version: "1.5.0"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve stable once
+        run: |
+          python3 -B scripts/profiling/w17.py --stage rust
+          timeout 600 rustup toolchain install stable --profile minimal --no-self-update
+          python3 -B scripts/profiling/w17.py --stage driver
 
       - name: Run the W17 GP comparison
         run: |
           python3 -B -u scripts/profiling/w17.py --out "$W17_EVIDENCE" --work "$W17_WORK" \
             --candidate "$GITHUB_SHA" --w16 "$RUNNER_TEMP/w16-archived" \
             --w16-run-id "$W16_RUN_ID" --w16-sha256 "$W16_SHA256"
+
+      - name: Inventory GP evidence
+        if: always() && hashFiles('scripts/profiling/w17.py') != ''
+        run: python3 -B scripts/profiling/w17.py --stage inventory
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

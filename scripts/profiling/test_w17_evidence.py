@@ -221,9 +221,9 @@ class Verification(unittest.TestCase):
             e.pinned(str(RID), "1", FAKE)
 
     def test_decisions(self):
-        origin = dict(completed=AT, snapshots={f"{j}.log": FAKE for j in e.EXTERNAL.values()},
-                      comparisonsSha256=FAKE, artifact=dict(digest="sha256:" + FAKE))
-        receipt = dict(owner="synthetic", decision="ACCEPT C", source="synthetic", at=AT,
+        origin = dict(runId=RID, completed=AT, snapshots={f"{j}.log": FAKE for j in e.EXTERNAL.values()},
+                      comparisonsSha256=FAKE, artifact=dict(id=17, digest="sha256:" + FAKE))
+        receipt = dict(runId=RID, artifactId=17, owner="synthetic", decision="ACCEPT C", source="synthetic", at=AT,
                        originSha256=FAKE, comparisonsSha256=FAKE, artifactDigest="sha256:" + FAKE,
                        sha=e.S, tree=e.TREE, review={k: "synthetic" for k in (
                            "W15/C", "B/BC", "registry/direct", "catalogReads", "ABD/ABCD",
@@ -238,7 +238,8 @@ class Verification(unittest.TestCase):
         def save(rows):
             put(self.path / "decisions.json", dict(schema=1, originSha256=FAKE, records=rows))
 
-        with patch.object(e, "OWNER", "synthetic"):
+        with patch.multiple(e, OWNER="synthetic", C_SOURCE="synthetic", C_AT=AT,
+                            PUBLIC_OWNER_SHA256=e.sha(self.path / "owner.json")):
             save(records)
             e.decisions(self.path, origin, FAKE)
             for bad in (records[:-1], records + records[:1], records[1:] + records[1:2],
@@ -247,11 +248,109 @@ class Verification(unittest.TestCase):
                 save(bad)
                 with self.assertRaises(ValueError):
                     e.decisions(self.path, origin, FAKE)
-            put(self.path / "owner.json", receipt | dict(decision="pending"))
-            records[-1]["sourceSha256"] = e.sha(self.path / "owner.json")
+            for change in (dict(decision="pending"), dict(at="2002-01-01T00:00:00Z"),
+                           dict(extra=True), dict(runId=2), dict(artifactId=1), dict(source="other"),
+                           dict(review=receipt["review"] | dict(extra="extra")), dict(review={}),
+                           dict(comparisonsSha256=receipt["artifactDigest"])):
+                put(self.path / "owner.json", receipt | change)
+                new_hash = e.sha(self.path / "owner.json")
+                save(records[:-1] + [records[-1] | dict(sourceSha256=new_hash,
+                     source=change.get("source", "synthetic"), at=change.get("at", AT))])
+                with patch.object(e, "PUBLIC_OWNER_SHA256", new_hash), self.assertRaises(ValueError):
+                    e.decisions(self.path, origin, FAKE)
+            put(self.path / "owner.json", receipt)
             save(records)
-            with self.assertRaises(ValueError):
+            with patch.object(e, "PUBLIC_OWNER_SHA256", FAKE), self.assertRaises(ValueError):
                 e.decisions(self.path, origin, FAKE)
+
+    def test_gp_push(self):
+        q = "1" * 40
+        env = dict(GITHUB_EVENT_NAME="push", GITHUB_REPOSITORY=e.REPO, GITHUB_REPOSITORY_ID=str(e.REPO_ID),
+                   GITHUB_REF_TYPE="branch", GITHUB_REF=e.REF, GITHUB_RUN_ATTEMPT="1", GITHUB_WORKFLOW_SHA=q,
+                   GITHUB_WORKFLOW_REF=f"{e.REPO}/{e.WORKFLOW}@{e.REF}", RUNNER_ENVIRONMENT="github-hosted",
+                   RUNNER_OS="Linux", RUNNER_ARCH="X64", ImageOS="ubuntu24", GITHUB_SHA=q, GITHUB_RUN_ID="2",
+                   W16_RUN_ID=e.INPUTS[0], W16_ATTEMPT="1", W16_SHA256=e.INPUTS[2])
+        event = dict(ref=e.REF, deleted=False, created=False, forced=False, before=e.S, after=q,
+                     repository=dict(id=e.REPO_ID, full_name=e.REPO))
+        self.assertEqual(e.push(env, event), q)
+        for key in event:
+            with self.subTest(key=key), self.assertRaises((ValueError, KeyError)):
+                e.push(env, {k: v for k, v in event.items() if k != key})
+        for key in env:
+            with self.subTest(key=key), self.assertRaises((ValueError, KeyError)):
+                e.push(env | {key: ""}, event)
+        for key in ("created", "forced", "deleted"):
+            for value in (True, 0, "false", None):
+                with self.assertRaises(ValueError):
+                    e.push(env, event | {key: value})
+        for change in (dict(before=e.G), dict(after=e.S), dict(ref=e.REF.upper()),
+                       dict(repository=dict(id=e.REPO_ID, full_name=e.REPO.upper()))):
+            with self.assertRaises(ValueError):
+                e.push(env, event | change)
+        for change in (dict(GITHUB_WORKFLOW_SHA=e.G), dict(GITHUB_RUN_ATTEMPT="2"),
+                       dict(GITHUB_WORKFLOW_REF=e.REF), dict(W16_ATTEMPT="01")):
+            with self.assertRaises(ValueError):
+                e.push(env | change, event)
+        tree = "2" * 40
+        commit = dict(sha=q, parents=[dict(sha=e.G)], tree=dict(sha=tree),
+                      message="ci: collect isolated W17 GP evidence\n\nGP-Tree: " + tree)
+        e.commit_check(commit, q, tree)
+        for change in (dict(sha=e.G), dict(tree=dict(sha=q)), dict(parents=[dict(sha=e.S)]),
+                       dict(message=commit["message"] + "\nGP-Tree: " + tree)):
+            with self.assertRaises(ValueError):
+                e.commit_check(commit | change, q, tree)
+
+    def test_gp_pairs(self):
+        plan = w17.frozen()
+        self.assertEqual(len({x["id"] for x in plan}), 27)
+        self.assertEqual([x["id"] for x in plan if x["advantage"]], ["direct-frame", "batch-32-loop", "pool-fresh"])
+        self.assertEqual(sum(v["work"]["operations"] >= 10000 and v["work"]["scenario"] != "batch"
+                             for row in plan for v in (row["base"], row["candidate"])), 25)
+        def leaf(ns, rss):
+            return dict(sha=e.S, manifestSha256=FAKE, peakRssKiB=rss,
+                        samples=[dict(ops=10, ns=ns, checksum=[55, 0]) for _ in range(7)])
+
+        def blocks(ns=100, rss=100):
+            return [dict(block=i, order=list("BA" if i % 2 else "AB"),
+                         A=leaf(100, 100), B=leaf(ns, rss)) for i in range(8)]
+
+        def assess(rows, aa=None, strict=False):
+            return w17.read_pair(rows, aa if aa is not None else blocks(), FAKE, e.S, e.S,
+                                 advantage=strict)["status"]
+
+        self.assertEqual(assess(blocks(105, 110), blocks(95, 90)), "PASS")
+        self.assertEqual(assess(blocks(105, 110), blocks(105, 110)), "PASS")
+        self.assertEqual(assess(blocks(106), blocks(94)), "INCONCLUSIVE")
+        self.assertEqual(assess(blocks(100), blocks(100, 111)), "INCONCLUSIVE")
+        self.assertEqual(assess(blocks(106)), "FAIL")
+        self.assertEqual(assess(blocks(100, 111)), "FAIL")
+        self.assertEqual(assess(blocks(), strict=True), "FAIL")
+        self.assertEqual(assess(blocks(99), strict=True), "PASS")
+        self.assertEqual(assess(blocks(103)[:4] + blocks(106)[4:]), "INCONCLUSIVE")
+        self.assertEqual(assess(blocks()[:-1]), "NOT RUN")
+        self.assertEqual(assess(blocks(), blocks()[:-1]), "NOT RUN")
+        rows = blocks()
+        rows[1]["order"] = list("AB")
+        self.assertEqual(assess(rows), "NOT RUN")
+        for change in (dict(ops=11), dict(checksum=[54, 0]), dict(ns=None), dict(ns=True), dict(ns=float("nan"))):
+            rows = blocks()
+            rows[2]["B"]["samples"][0].update(change)
+            self.assertEqual(assess(rows), "NOT RUN")
+        self.assertEqual(w17.assess_accounting(plan[0]["candidate"], {})["status"], "NOT RUN")
+        self.assertEqual(w17.latency(dict(samples=[1]*10000, clock="process.hrtime.bigint", unit="ns"))["status"], "N/A")
+        with self.assertRaises(w17.InvalidResult):
+            w17.validate_batch(dict(ops=50000, checksum=[0, 0]), plan[0]["base"]["work"], False)
+
+    def test_no_driver_on_unverified_input(self):
+        gate = self.path / "gate.json"
+        put(gate, dict(status="NOT RUN"))
+        with patch.dict(e.os.environ, W17_EVIDENCE=str(self.path)), patch.object(e, "checkout_check",
+                 side_effect=ValueError("invalid push")), patch.object(e, "verify") as verify, patch.object(
+                     w17.Driver, "measure") as measure, self.assertRaises(SystemExit):
+            e.live(None)
+        verify.assert_not_called()
+        measure.assert_not_called()
+        self.assertEqual(json.loads(gate.read_text())["status"], "NOT RUN")
 
     def test_gp_boundaries(self):
         for budget in (1.05, 1.10):

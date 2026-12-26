@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import { dlopen } from "bun:ffi";
+import { dlopen, ptr } from "bun:ffi";
 import { isMainThread } from "node:worker_threads";
 
 interface Lane {
@@ -21,7 +21,7 @@ interface Work {
   size?: number;
   width?: number;
   workers?: number;
-  phase: "timing" | "accounting" | "latency";
+  phase: "timing" | "accounting" | "latency" | "check";
 }
 
 const counterNames = [
@@ -85,40 +85,160 @@ function memory() {
   return { heapUsed, heapTotal, external, rss, arrayBuffers };
 }
 
+type Counts = Record<string, number>;
+
+function delta(before: Counts, after: Counts) {
+  return Object.fromEntries(Object.entries(after).map(([k, n]) => [k, n - (before[k] ?? 0)]));
+}
+
+// Accounting only. Mirror openProjectedFullBinding, including its owner limit.
+// Observe actual projected symbols and the destination of each native copy.
+// Counts cover the transport boundary, not the JS engine or all malloc calls.
+async function observeFull(lane: Lane, source: string) {
+  const root = lane.runtime.slice(0, -"/index.ts".length);
+  const { parseFullContract } = await import(root + "/codegen/full.ts");
+  const { openFullImage } = await import(root + "/loader/full.ts");
+  const { openFullSession } = await import(root + "/runtime/full-delivery.ts");
+  const { fullResourceTransport } = await import(root + "/runtime/full-resource-transport.ts");
+  const { fullTaskTrampoline, fullStreamTrampoline } = await import(root + "/runtime/full-trampoline.ts");
+  const projection = parseFullContract(source);
+  const image = openFullImage(projection, lane.library);
+  const slots = new WeakSet<ArrayBufferLike>();
+  const scratch = new WeakSet<ArrayBufferLike>();
+  const results = new WeakSet<ArrayBufferLike>();
+  const pointers = new Map<unknown, Uint8Array>();
+  const js = { slots: 0, slotBytes: 0, frameEntries: 0, frameBytes: 0, scratchHits: 0,
+    scratchNew: 0, scratchCapacityObserved: 0, resultCopies: 0, resultCopyBytes: 0 };
+  const ffi: Counts = {};
+  const entries: Counts = {};
+  for (const row of projection.rows)
+    entries[row.index] = 0;
+  const symbols: Record<string, unknown> = {};
+  const controls = new Map<string, unknown>();
+  for (const { suffix, symbol } of projection.operations) {
+    const fn = image.symbols[symbol];
+    assert.equal(typeof fn, "function");
+    ffi[suffix] = 0;
+    const wrapped = (...args: unknown[]) => {
+      ffi[suffix] = (ffi[suffix] ?? 0) + 1;
+      const rowIndex = suffix.startsWith("direct_") ? Number(suffix.slice(7))
+        : ["batch", "call", "exclusive_call"].includes(suffix) ? Number(args[1]) : undefined;
+      if (rowIndex !== undefined) {
+        assert(Object.hasOwn(entries, rowIndex), "Unknown contract entry");
+        entries[rowIndex] = (entries[rowIndex] ?? 0) + 1;
+      }
+      for (const arg of args) {
+        if (!(arg instanceof BigUint64Array || arg instanceof Uint32Array) || slots.has(arg.buffer)) continue;
+        slots.add(arg.buffer);
+        js.slots++;
+        js.slotBytes += arg.buffer.byteLength;
+      }
+      const index = suffix === "batch" ? 2 : suffix === "call" || suffix === "exclusive_call" ? 3
+        : suffix === "callback_invoke" ? 2 : -1;
+      if (index >= 0) {
+        const view = pointers.get(args[index]);
+        assert(view, "Unobserved frame");
+        js.frameEntries++;
+        js.frameBytes += view.byteLength;
+        if (scratch.has(view.buffer)) js.scratchHits++;
+        else {
+          scratch.add(view.buffer);
+          js.scratchNew++;
+          js.scratchCapacityObserved += view.buffer.byteLength;
+        }
+      }
+      if (suffix === "buffer_copy_release") {
+        const view = pointers.get(args[2]);
+        assert(view && view.byteLength === Number(args[3]));
+        results.add(view.buffer);
+        js.resultCopies++;
+        js.resultCopyBytes += view.length;
+      }
+      pointers.clear();
+      return fn(...args);
+    };
+    symbols[symbol] = wrapped;
+    controls.set(suffix, wrapped);
+  }
+  const get = (name: string) => controls.get(name);
+  const session = openFullSession(projection.contract, {
+    ...fullResourceTransport(projection, symbols),
+    pointer(bytes: Uint8Array) {
+      const address = ptr(bytes);
+      pointers.set(address, bytes);
+      return address;
+    },
+    open: get("open"), call: get("call"), pump: get("pump"), close: get("close"),
+    lost: get("lost"), snapshot: get("snapshot"), batch: get("batch"),
+    direct: (index: number) => get("direct_" + index), bufferLength: get("buffer_length"),
+    bufferCopyRelease: get("buffer_copy_release"), bufferFree: get("buffer_free"),
+    taskAttach: get("task_attach"), taskCancel: get("task_cancel"), taskDiscard: get("task_discard"),
+    streamNext: get("stream_next"), streamWake: get("stream_wake"), streamDrop: get("stream_drop"),
+    taskTrampoline: fullTaskTrampoline, streamTrampoline: fullStreamTrampoline,
+    uncertainOutcome() { throw new Error("Uncertain transport outcome"); },
+  }, 64, undefined, false, projection);
+  const functions: Record<string, unknown> = {};
+  const batch: Record<string, unknown> = {};
+  for (const row of projection.rows) {
+    if (row.classIndex !== null) continue;
+    functions[row.row.name] = session.bind(row);
+    if (row.row.batch) batch[row.row.name] = (args: unknown[]) => session.batch(row, args);
+  }
+  return {
+    api: { ...functions, ...session, ...session.constructors, batch, contract: projection.contract },
+    entries: () => ({ ...entries }),
+    storage: () => ({ ...js }), ffi: () => ({ ...ffi }), results,
+    diagnostics: () => ({ registry: session.registry(), activity: session.activity(), snapshot: session.snapshot() }),
+    closeImage() {
+      assert.equal(session.state, "closed");
+      assert.equal(session.activeHandlers, 0);
+      image.close();
+    },
+  };
+}
+
 async function prepare(lane: Lane, work: Work) {
   const runtime = await import(lane.runtime);
-  const bindings = await import(lane.generated);
+  const bindings = lane.loader === "generated" ? await import(lane.generated) : undefined;
   const source = await Bun.file(lane.descriptor).text();
+  const descriptor = JSON.parse(source);
   const full = lane.profile === "full-1";
   const options = { bufferCopyRelease: lane.copyRelease === true };
-  const observe = full && work.phase === "accounting";
-  const observer = lane.observer;
-  assert(!observe || (typeof observer === "string" && observer), "Missing accounting observer");
-  const observed =
-    observe && observer
-      ? await (await import(observer)).loadResources(lane.library, lane.descriptor, true)
-      : undefined;
-  assert(!observe || observed, "Accounting observer did not load");
-  const api = observed
-    ? {
-        ...Object.fromEntries(
-          ["add", "add_frame", "echo", "echo_bigint", "bounce", "register_bytes_callback"].map((name) => [
-            name,
-            (...args: unknown[]) => observed.call(name, ...args),
-          ]),
-        ),
-        ...observed.session.constructors,
-        ...observed.session,
-        batch: { add_frame: (args: unknown[]) => observed.batch("add_frame", args) },
-      }
-    : full
-      ? lane.loader === "generated"
-        ? bindings.load(lane.library)
-        : runtime.load(source, lane.library)
-      : lane.loader === "generated"
-        ? bindings.createApiFromJson(lane.library, options)
-        : runtime.createApi(JSON.parse(source), lane.library, options);
-  assert(!full || (observed?.projection.contract ?? api.contract).profile === "full-1");
+  const observed = full && work.phase === "accounting" ? await observeFull(lane, source) : undefined;
+  const legacyFfi: Counts = {};
+  function genericV1() {
+    if (work.phase !== "accounting" || work.scenario !== "bytes")
+      return runtime.createApi(descriptor, lane.library, options);
+    const lib = runtime.initializeLib(descriptor, lane.library, options);
+    assert.equal(typeof lib.bffi_buffer_copy_release_v1 === "function", options.bufferCopyRelease);
+    return runtime.createApiFromLib(descriptor, new Proxy(lib, {
+      get(target, key) {
+        const fn = Reflect.get(target, key);
+        if (typeof fn !== "function" || typeof key !== "string") return fn;
+        return (...args: unknown[]) => {
+          legacyFfi[key] = (legacyFfi[key] ?? 0) + 1;
+          return fn(...args);
+        };
+      },
+    }));
+  }
+  const api = observed?.api ?? (full
+    ? bindings ? bindings.load(lane.library) : runtime.load(source, lane.library)
+    : bindings ? bindings.createApiFromJson(lane.library, options) : genericV1());
+  assert.equal(descriptor.abiVersion ?? 1, full ? 2 : 1);
+  if (full) {
+    assert.equal(api.contract.profile, "full-1");
+    assert.equal(api.contract.contractHash, descriptor.contractHash);
+    assert.equal(api.contract.functions.find((f: { name: string }) => f.name === "add").route, "direct");
+    assert.equal(api.contract.functions.find((f: { name: string }) => f.name === "add_frame").route, "frame");
+  } else if (bindings) assert.deepEqual(bindings.moduleJson, descriptor);
+  const route = { profile: lane.profile, abi: descriptor.abiVersion ?? 1, loader: lane.loader,
+    entry: full ? bindings ? "load-generated" : "load" : bindings ? "createApiFromJson" : "createApi",
+    contract: descriptor.contractHash ?? descriptor.module, copyRelease: full || options.bufferCopyRelease,
+    scenario: work.scenario, controlHash: full ? api.contract.contractHash : descriptor.exportsHash,
+    rows: full ? api.contract.functions.map((f: { name: string; route: string }, index: number) =>
+      ({ name: f.name, route: f.route, index })) : descriptor.functions.map((f: { name: string }) => f.name) };
+  const ffi = () => observed?.ffi() ?? { ...legacyFfi };
 
   const input = Uint8Array.from({ length: work.size ?? 64 }, (_, i) => (i * 31 + 1) & 255);
   const outputs: Uint8Array[] = [];
@@ -157,12 +277,18 @@ async function prepare(lane: Lane, work: Work) {
   const snapshot = () => counters && counterSnapshot(counters);
 
   const bigint = 9007199254740993n;
+  const pairs = (work.scenario === "batch" || (work.scenario === "frame" && work.operations === 16384))
+    ? Array.from({ length: work.operations }, (_, i): [number, number] => [i, 1]) : undefined;
+  const answers = pairs && new Float64Array(work.operations);
   const operations: Record<string, (i: number) => void> = {
     add: (i) => {
       checksum += api.add(i, 1);
     },
     frame: (i) => {
-      checksum += api.add_frame(i, 1);
+      const args = pairs?.[i];
+      const value = args ? api.add_frame(args[0], args[1]) : api.add_frame(i, 1);
+      if (answers) answers[i] = value;
+      checksum += value;
     },
     getter: () => {
       checksum += scalar.count;
@@ -205,18 +331,26 @@ async function prepare(lane: Lane, work: Work) {
       width !== undefined && Number.isSafeInteger(width) && width > 0 && work.operations % width === 0,
       "Invalid batch width",
     );
-    args = Array.from({ length: work.operations / width }, (_value, batchIndex) =>
-      Array.from({ length: width }, (_, i) => [batchIndex * width + i, 1]),
-    );
+    assert(pairs);
+    args = Array.from({ length: work.operations / width }, (_, i) => pairs.slice(i * width, (i + 1) * width));
   }
-  const batchOutput: { ok: boolean; value: number }[][] = [];
   const batch = () => {
-    for (const values of args) batchOutput.push(api.batch.add_frame(values));
+    assert(answers);
+    let i = 0;
+    for (const values of args) {
+      const rows = api.batch.add_frame(values);
+      if (rows.length !== values.length) throw new Error("Missing batch result at " + i);
+      for (const row of rows) {
+        if (row.ok !== true) throw new Error("Failed batch item " + i);
+        answers[i++] = row.value;
+        checksum += row.value;
+      }
+    }
   };
   const start = () => {
     checksum = 0;
     outputs.length = 0;
-    batchOutput.length = 0;
+    answers?.fill(NaN);
   };
   const operation =
     work.scenario === "batch"
@@ -232,15 +366,7 @@ async function prepare(lane: Lane, work: Work) {
   const verify = () => {
     const count = work.operations;
     const sum = (count * (count + 1)) / 2;
-    if (work.scenario === "batch") {
-      for (const rows of batchOutput) {
-        assert.equal(rows.length, work.width);
-        for (const row of rows) {
-          assert.equal(row.ok, true);
-          checksum += row.value;
-        }
-      }
-    }
+    if (answers) for (let i = 0; i < count; i++) assert.equal(answers[i], i + 1);
     const expected: Record<string, number> = {
       add: sum,
       batch: sum,
@@ -257,17 +383,21 @@ async function prepare(lane: Lane, work: Work) {
     assert.equal(checksum, expected[work.scenario]);
     const expectedBytes = work.scenario === "bytes" || work.scenario === "mixed" ? count : 0;
     assert.equal(outputs.length, expectedBytes);
+    const unique = new Set<ArrayBufferLike>();
     for (const output of outputs) {
+      assert(output instanceof Uint8Array && !unique.has(output.buffer));
+      unique.add(output.buffer);
+      if (observed) assert(observed.results.has(output.buffer), "Intermediate output copy");
       assert.notEqual(output.buffer, input.buffer);
       assert.equal(Buffer.compare(output, input), 0);
     }
     return [checksum, expectedBytes * input.length];
   };
-  const measure = () => {
+  const measure = (timed = true) => {
     start();
-    const before = process.hrtime.bigint();
+    const before = timed ? process.hrtime.bigint() : 0n;
     workload();
-    const after = process.hrtime.bigint();
+    const after = timed ? process.hrtime.bigint() : 0n;
     return {
       ns: Number(after - before),
       startNs: before.toString(),
@@ -278,30 +408,38 @@ async function prepare(lane: Lane, work: Work) {
   };
 
   return {
+    route,
     measure,
+    diagnostics: () => observed?.diagnostics(),
     accounting() {
       const before = snapshot();
       const jsBefore = observed?.storage();
+      const ffiBefore = ffi();
+      const entriesBefore = observed?.entries();
+      const heapBefore = memory();
       counters?.symbols.bffi_fixture_accounting(1);
-      const sample = measure();
+      const sample = measure(false);
       counters?.symbols.bffi_fixture_accounting(0);
+      const heapAfter = memory();
       const after = snapshot();
       const jsAfter = observed?.storage();
-      const delta = before && after && counterDelta(before, after);
+      const ffiAfter = ffi();
+      const entriesAfter = observed?.entries();
       return {
-        sample,
-        counters: delta ?? null,
-        memory: memory(),
-        registry: full ? api.registry() : null,
-        activity: full ? api.activity() : null,
-        // These do not stand for all allocator calls.
-        scope: full
-          ? "native explicit storage and JS FFI transport observations"
-          : "W16 internal counts unavailable",
-        jsRuntimeStorage:
-          jsBefore && jsAfter
-            ? Object.fromEntries(Object.keys(jsAfter).map((key) => [key, jsAfter[key] - jsBefore[key]]))
-            : null,
+        sample, before, after, counters: before && after && counterDelta(before, after),
+        heapBefore, heapAfter, heapDelta: delta(heapBefore, heapAfter),
+        entriesBefore, entriesAfter,
+        entries: entriesBefore && entriesAfter && delta(entriesBefore, entriesAfter),
+        ffiBefore, ffiAfter, ffi: delta(ffiBefore, ffiAfter),
+        jsBefore, jsAfter, jsRuntimeStorage: jsBefore && jsAfter && delta(jsBefore, jsAfter),
+        owner: observed?.api.owner,
+        diagnostics: !work.workers ? observed?.diagnostics() : undefined,
+        adapter: full ? "openFullImage + openFullSession, selected loader verified separately before timing"
+          : work.scenario === "bytes" ? "initializeLib + createApiFromLib, traced buffer symbols" : route.entry,
+        scope: full ? "Projected transport, bound once, scoped native storage, final buffer identity checked"
+          : "Legacy public results, buffer controls observed for generic echo",
+        unavailable: full ? [] : ["N/A: legacy has no fixture counters for native allocation, slots, scratch, cache, frames, credits or tickets",
+          "N/A: non-echo legacy FFI internals are not exported"],
       };
     },
     latency() {
@@ -317,6 +455,7 @@ async function prepare(lane: Lane, work: Work) {
         ns.push(Number(process.hrtime.bigint() - tick));
       }
       return {
+        ops: work.operations,
         unit: "ns",
         clock: "process.hrtime.bigint",
         overheadNs: clockNs,
@@ -347,15 +486,25 @@ async function prepare(lane: Lane, work: Work) {
           dispose.call(ticket);
         }
       }
+      if (observed) await Promise.resolve();
+      const final = observed?.diagnostics();
+      if (final) {
+        assert.equal(final.snapshot.outstanding, final.registry.poolIdle);
+        assert.equal(final.snapshot.lost, 0n);
+        for (const [key, n] of Object.entries(final.activity))
+          if (key !== "owner") assert.equal(n, 0n, key);
+        for (const [key, n] of Object.entries(final.registry))
+          if (!["owner", "poolIdle", "poolBytes"].includes(key)) assert.equal(n, 0n, key);
+      }
       try {
         if (full) assert.equal(await api.close({ pump: api.pump, timeoutMs: 1000 }), "closed");
         else api[Symbol.dispose]();
         const after = snapshot();
         if (after) assert.equal(after.liveCredits, 0n);
         observed?.closeImage();
-        return after
-          ? { credits: Number(after.liveCredits), drops: Number(after.drop), factory: Number(after.factory) }
-          : null;
+        return { final, after, closed: true, order: [...(scalar ? ["dispose scalar"] : []),
+          ...(ticket || nativeTicket !== undefined ? ["revoke callback"] : []),
+          full ? "closed" : "disposed", ...(observed ? ["unload observer"] : [])] };
       } finally {
         counters?.close();
         legacy?.close();
@@ -370,14 +519,16 @@ type Row = Sample | ReturnType<Session["accounting"]>;
 type Init = { lane: Lane; work: Work; buffer: SharedArrayBuffer };
 type Close = { command: "close" };
 type Measure = { command: Work["phase"] };
+type Diagnostics = { command: "diagnostics" };
 
-function workerExchange(worker: Worker, message: Init): Promise<{ ready: true }>;
+function workerExchange(worker: Worker, message: Init): Promise<{ ready: true; route: Session["route"] }>;
+function workerExchange(worker: Worker, message: Diagnostics): Promise<ReturnType<Session["diagnostics"]>>;
 function workerExchange(
   worker: Worker,
   message: Close,
 ): Promise<{ cleanup: Awaited<ReturnType<Session["close"]>> }>;
 function workerExchange(worker: Worker, message: Measure): Promise<Row>;
-function workerExchange(worker: Worker, message: Init | Close | Measure) {
+function workerExchange(worker: Worker, message: Init | Close | Measure | Diagnostics) {
   return new Promise<unknown>((resolve, reject) => {
     const fail = (event: Event) => {
       cleanup();
@@ -411,7 +562,7 @@ if (isMainThread) {
   const work: Work = JSON.parse(workArg);
   assert(lane.profile === "v1" || lane.profile === "full-1");
   assert(lane.loader === "generic" || lane.loader === "generated");
-  assert(["timing", "accounting", "latency"].includes(work.phase));
+  assert(["timing", "accounting", "latency", "check"].includes(work.phase));
   assert(typeof work.scenario === "string" && Number.isSafeInteger(work.operations) && work.operations > 0);
   assert(work.workers === undefined || (Number.isSafeInteger(work.workers) && work.workers > 0));
   assert.equal(Bun.version, "1.5.0");
@@ -424,7 +575,7 @@ if (isMainThread) {
     const global =
       lane.profile === "full-1" && work.phase === "accounting" ? openCounters(lane.library) : undefined;
     try {
-      await Promise.all(
+      const ready = await Promise.all(
         workers.map((worker) =>
           workerExchange(worker, {
             lane,
@@ -433,11 +584,15 @@ if (isMainThread) {
           }),
         ),
       );
-      const samples = [];
-      for (let i = 0; i < (work.phase === "timing" ? 9 : 3); i++) {
+      const warmup: unknown[] = [], samples: unknown[] = [];
+      const timed = work.phase === "timing";
+      for (const entry of ready) assert.deepEqual(entry.route, ready[0]?.route);
+      for (let i = 0; i < (timed ? 9 : work.phase === "check" ? 1 : 3); i++) {
         Atomics.store(gate, 0, 0);
         Atomics.store(gate, 1, 0);
-        const replies = workers.map((worker) => workerExchange(worker, { command: work.phase }));
+        const command = i < 2 && work.phase === "accounting" ? "check" : work.phase;
+        const exchangeStart = timed ? process.hrtime.bigint() : 0n;
+        const replies = workers.map((worker) => workerExchange(worker, { command }));
         const deadline = performance.now() + 30000;
         while (Atomics.load(gate, 1) !== width) {
           assert(performance.now() < deadline, "Worker start barrier did not fill");
@@ -445,11 +600,12 @@ if (isMainThread) {
         }
         const before = global && counterSnapshot(global);
         if (i >= 2) global?.symbols.bffi_fixture_accounting(1);
-        const start = process.hrtime.bigint();
+        const start = timed ? process.hrtime.bigint() : 0n;
         Atomics.store(gate, 0, 1);
         Atomics.notify(gate, 0);
         const rows = await Promise.all(replies);
-        const endToEndNs = Number(process.hrtime.bigint() - start);
+        const stop = timed ? process.hrtime.bigint() : 0n;
+        const endToEndNs = Number(stop - exchangeStart);
         const stamps = rows.map((row) => ("sample" in row ? row.sample : row));
         const [initial] = stamps;
         assert(initial, "Missing worker sample");
@@ -464,34 +620,37 @@ if (isMainThread) {
         const ns = Number(latest - earliest);
         global?.symbols.bffi_fixture_accounting(0);
         const after = global && counterSnapshot(global);
-        if (i >= 2) {
-          samples.push({
+        const series = i < 2 && work.phase !== "check" ? warmup : samples;
+        series.push({
+            before, after, startNs: earliest.toString(), stopNs: latest.toString(),
             ns,
-            endToEndNs,
+            endToEndNs, barrierToReplyNs: Number(stop - start),
             ops: work.operations,
             workers: rows,
             ...(before && after ? { counters: counterDelta(before, after) } : {}),
             checksum: stamps.map((stamp) => stamp.checksum),
           });
-        }
       }
+      const diagnostics = global && await Promise.all(workers.map(worker => workerExchange(worker, { command: "diagnostics" })));
       const cleanup = await Promise.all(
         workers.map((worker) => workerExchange(worker, { command: "close" })),
       );
       const credits = global ? Number(counterSnapshot(global).liveCredits) : null;
       if (global) assert.equal(credits, 0);
-      output = { samples, cleanup, credits };
+      output = { route: ready[0]?.route, warmup, samples, diagnostics, cleanup, credits, final: global && counterSnapshot(global) };
     } finally {
       global?.close();
       for (const worker of workers) worker.terminate();
     }
   } else {
     const session = await prepare(lane, work);
-    const warmup = [session.measure(), session.measure()];
     try {
+      const timed = work.phase === "timing" || work.phase === "latency";
+      const warmup = work.phase === "check" ? [] : [session.measure(timed), session.measure(timed)];
       output = {
-        warmup,
-        samples: work.phase === "timing" ? Array.from({ length: 7 }, session.measure) : [],
+        route: session.route, warmup,
+        samples: work.phase === "timing" ? Array.from({ length: 7 }, () => session.measure())
+          : work.phase === "check" ? [session.measure(false)] : [],
         latency: work.phase === "latency" ? session.latency() : null,
         accounting: work.phase === "accounting" ? session.accounting() : null,
       };
@@ -500,26 +659,30 @@ if (isMainThread) {
     }
   }
   process.stdout.write(
-    JSON.stringify(output, (_key, value) => (typeof value === "bigint" ? value.toString() : value)) + "\n",
+    JSON.stringify({ ...(output as object), pid: process.pid, revision: Bun.revision }, (_key, value) => (typeof value === "bigint" ? value.toString() : value)) + "\n",
   );
 } else {
   let session: Session;
   let gate: Int32Array;
-  globalThis.addEventListener("message", async ({ data }: MessageEvent<Init | Close | Measure>) => {
+  globalThis.addEventListener("message", async ({ data }: MessageEvent<Init | Close | Measure | Diagnostics>) => {
     try {
       if (!("command" in data)) {
         gate = new Int32Array(data.buffer);
         session = await prepare(data.lane, data.work);
-        globalThis.postMessage({ ready: true });
+        globalThis.postMessage({ ready: true, route: session.route });
         return;
       }
       if (data.command === "close") {
         globalThis.postMessage({ cleanup: await session.close() });
         return;
       }
+      if (data.command === "diagnostics") {
+        globalThis.postMessage(session.diagnostics());
+        return;
+      }
       Atomics.add(gate, 1, 1);
       assert.notEqual(Atomics.wait(gate, 0, 0, 30000), "timed-out");
-      globalThis.postMessage(data.command === "accounting" ? session.accounting() : session.measure());
+      globalThis.postMessage(data.command === "accounting" ? session.accounting() : session.measure(data.command === "timing"));
     } catch (error) {
       globalThis.postMessage({ error: String(error) });
     }

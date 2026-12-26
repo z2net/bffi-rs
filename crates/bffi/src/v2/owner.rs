@@ -58,6 +58,7 @@ pub fn open(limit: u32) -> Result<u64, Failure> {
         return Err(framework(11, "async.attach"));
     }
     crate::bffi_callback::set_js_thread().map_err(|_| framework(12, "async.attach"))?;
+    #[allow(deprecated, reason = "Atomic try_update is unstable on Rust 1.88")]
     let id = GENERATION
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
         .map_err(|_| framework(5, "async.attach"))?;

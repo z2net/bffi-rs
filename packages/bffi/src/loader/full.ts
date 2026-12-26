@@ -188,19 +188,15 @@ export function prepareFullBinding<const C extends FullContract>(contract: C) {
   });
 }
 
-export function load<const C extends FullContract>(
-  source: C,
-  library: string,
-  options?: FullLoadOptions,
-): FullApi<C>;
-export function load(source: string, library: string, options: LegacyLoadOptions): ApiOf<ModuleJson>;
-export function load(source: string, library: string, options?: FullLoadOptions): DynamicFullApi;
-export function load(
-  source: string,
-  library: string,
-  options: LoadOptions,
-): DynamicFullApi | ApiOf<ModuleJson>;
-export function load(source: string | FullContract, library: string, options: LoadOptions = {}) {
+// Keep the signatures together when Bun splits the implementation into an AOT chunk.
+type Load = {
+  <const C extends FullContract>(source: C, library: string, options?: FullLoadOptions): FullApi<C>;
+  (source: string, library: string, options: LegacyLoadOptions): ApiOf<ModuleJson>;
+  (source: string, library: string, options?: FullLoadOptions): DynamicFullApi;
+  (source: string, library: string, options: LoadOptions): DynamicFullApi | ApiOf<ModuleJson>;
+};
+
+export const load = function (source: string | FullContract, library: string, options: LoadOptions = {}) {
   const abi = selectAbi(options.abi);
   if (abi === 1) {
     if (typeof source !== "string") throw new TypeError("legacy load requires source text");
@@ -208,4 +204,4 @@ export function load(source: string | FullContract, library: string, options: Lo
   }
   if (typeof source !== "string") return prepareFullBinding(source).load(library, options as FullLoadOptions);
   return openProjectedFullBinding(parseFullContract(source), library, options as FullLoadOptions);
-}
+} as Load;

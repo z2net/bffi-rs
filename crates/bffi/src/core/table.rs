@@ -256,11 +256,12 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
             None => {
                 // Saturate at capacity; failed inserts must never wrap
                 // the allocation cursor back to an occupied index.
-                self.next_index
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
-                        ((index as usize) < self.capacity).then_some(index + 1)
-                    })
-                    .map_err(|_| TableError::Full)?
+                let cursor = &self.next_index;
+                #[allow(deprecated, reason = "Atomic try_update is unstable on Rust 1.88")]
+                let old = cursor.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
+                    ((index as usize) < self.capacity).then_some(index + 1)
+                });
+                old.map_err(|_| TableError::Full)?
             }
         };
         let cell = self.cell_create(index);

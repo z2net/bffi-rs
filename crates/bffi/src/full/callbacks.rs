@@ -389,6 +389,8 @@ impl Runtime {
     /// # Safety
     /// All frame and slot arguments follow the full-1 ABI. A bound trampoline
     /// has the exact sealed signature and owner lifetime.
+    // Generated full-1 controls pass the operation and ABI slots positionally.
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn callback_control(
         &self,
         op: &str,
@@ -405,6 +407,9 @@ impl Runtime {
         } else {
             out
         };
+        // SAFETY: the caller supplies disjoint writable slots (revoke uses
+        // a local output), an immutable invoke frame and, for bind, a live
+        // owner-thread trampoline matching the sealed callback signature.
         unsafe {
             self.boundary(raw_owner, out, err, STAGE, |credit| {
                 let owner =
@@ -430,15 +435,11 @@ impl Runtime {
                     return Err(failure(11));
                 }
                 let entry = ready(owner, ticket).map_err(failure)?;
-                *credit = Some(self.reserve_transient(raw_owner, false, STAGE)?);
+                let credit = credit.insert(self.reserve_transient(raw_owner, false, STAGE)?);
                 let frame = input(pointer, length, WIRE_BYTES, STAGE)?;
                 let mut output = self.result_writer(WIRE_BYTES, STAGE, "$.result")?;
                 self.run_callback(owner, ticket, entry, frame, &mut output, None)?;
-                Ok(credit
-                    .as_mut()
-                    .expect("admitted callback")
-                    .publish(output.finish())
-                    .raw())
+                Ok(credit.publish(output.finish()).map_err(failure)?.raw())
             })
         }
     }
@@ -452,6 +453,8 @@ impl Runtime {
         if let Err(status) = self.is_closing(owner) {
             return status;
         }
+        // SAFETY: the caller keeps the message readable and immutable for
+        // this call. input checks the length and rejects nonempty null data.
         let message = match unsafe { input(data, len, 4096, STAGE) } {
             Ok(bytes) => match std::str::from_utf8(bytes) {
                 Ok(text) => text,
@@ -542,27 +545,37 @@ impl JsArgs {
 
     unsafe fn invoke(
         &self,
-        pointer: usize,
+        f: usize,
         result: SlotType,
         active: &Active,
         w: &mut Writer,
     ) -> ResultBody {
+        use std::mem::transmute;
+
         macro_rules! call {
             ($result:ty) => {
                 match (&self.first, &self.second) {
-                    (None, None) => unsafe {
-                        std::mem::transmute::<usize, unsafe extern "C" fn() -> $result>(pointer)()
-                    },
-                    (Some(a), None) => with_arg!(a, a, unsafe {
-                        std::mem::transmute::<usize, unsafe extern "C" fn(_) -> $result>(pointer)(a)
+                    (None, None) => {
+                        // SAFETY: the live owner-thread trampoline takes no arguments
+                        // and the sealed result slot selects $result.
+                        unsafe { transmute::<usize, unsafe extern "C" fn() -> $result>(f)() }
+                    }
+                    (Some(a), None) => with_arg!(a, a, {
+                        // SAFETY: with_arg selects the bound trampoline's sole ABI
+                        // argument and self keeps any CString live through the call.
+                        // The result type comes from the same sealed signature.
+                        unsafe { transmute::<usize, unsafe extern "C" fn(_) -> $result>(f)(a) }
                     }),
                     (Some(a), Some(b)) => with_arg!(
                         a,
                         a,
-                        with_arg!(b, b, unsafe {
-                            std::mem::transmute::<usize, unsafe extern "C" fn(_, _) -> $result>(
-                                pointer,
-                            )(a, b)
+                        with_arg!(b, b, {
+                            // SAFETY: both arguments and $result match the live
+                            // trampoline's sealed slots in order. self owns any
+                            // CString storage until the call returns.
+                            unsafe {
+                                transmute::<usize, unsafe extern "C" fn(_, _) -> $result>(f)(a, b)
+                            }
                         })
                     ),
                     (None, Some(_)) => return Err(failure(19)),

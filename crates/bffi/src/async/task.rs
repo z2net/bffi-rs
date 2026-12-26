@@ -264,6 +264,7 @@ fn tables() -> Result<(), bffi_core::RegistryError> {
 }
 
 /// Registers a fresh task record and returns its handle.
+#[cfg(any(test, feature = "tokio"))]
 pub(crate) fn register() -> Result<Handle, bffi_core::RegistryError> {
     register_mode(false)
 }

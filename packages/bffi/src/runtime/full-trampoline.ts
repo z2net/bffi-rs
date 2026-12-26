@@ -29,6 +29,7 @@ export const fullCallbackTrampoline: NonNullable<FullCallbackTransport["trampoli
 
 export const fullReadCString: NonNullable<FullCallbackTransport["cstring"]> = (value) => {
   if (typeof value === "number" && value !== 0) return new CString(value as Pointer).toString();
-  if (typeof value === "string" || value instanceof CString) return value.toString();
+  if (typeof value === "string") return value;
+  if (value instanceof CString) return (value as CString).toString();
   throw new TypeError("invalid callback cstring");
 };

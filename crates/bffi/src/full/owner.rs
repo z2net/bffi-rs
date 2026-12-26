@@ -22,11 +22,11 @@ use crate::build::runtime;
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 
 pub(super) fn generation() -> Result<u64, u32> {
-    GENERATION
-        .fetch_update(Relaxed, Relaxed, |id| {
-            (id < (1 << 48) - 1).then_some(id + 1)
-        })
-        .map_err(|_| 5)
+    #[allow(deprecated, reason = "Atomic try_update is unstable on Rust 1.88")]
+    let previous = GENERATION.fetch_update(Relaxed, Relaxed, |id| {
+        (id < (1 << 48) - 1).then_some(id + 1)
+    });
+    previous.map_err(|_| 5)
 }
 
 /// Salt opaque owner and handoff identifiers once per native image.
@@ -315,7 +315,10 @@ pub(super) fn reserve_handoff(
     if origin.participants[export] >= origin.limit {
         return Err(5);
     }
-    let destination = records.owners.get_mut(&target).ok_or(4u32)?;
+    // The keys differ and the ledger stays locked across both checks.
+    let [origin, destination] = records.owners.get_disjoint_mut([&source, &target]);
+    let origin = origin.ok_or(4u32)?;
+    let destination = destination.ok_or(4u32)?;
     if destination.closing {
         return Err(4);
     }
@@ -323,11 +326,7 @@ pub(super) fn reserve_handoff(
         return Err(5);
     }
     destination.participants[import] += 1;
-    records
-        .owners
-        .get_mut(&source)
-        .expect("source is locked")
-        .participants[export] += 1;
+    origin.participants[export] += 1;
     let participation = |owner, kind| Participation {
         ledger: Arc::downgrade(ledger),
         owner,
@@ -387,23 +386,27 @@ impl Drop for Credit {
 }
 
 impl Credit {
-    pub fn publish(&mut self, bytes: Vec<u8>) -> super::hooks::Transient {
-        let ledger = self.ledger.upgrade().expect("live runtime");
+    /// Publish once while the owner is live. A spent credit has no slot to return.
+    pub fn publish(&mut self, bytes: Vec<u8>) -> Result<super::hooks::Transient, u32> {
+        let ledger = self.ledger.upgrade().ok_or(4u32)?;
         let mut ledger = lock(&ledger);
-        let state = ledger
-            .owners
-            .get_mut(&self.owner)
-            .expect("live credit pins owner");
-        let slot = self.slot.take().expect("transient credit is single use");
+        let state = ledger.owners.get_mut(&self.owner).ok_or(4u32)?;
+        let slot = self.slot.take().ok_or(11u32)?;
         let ticket = slot.publish(bytes).as_u64();
         if self.extra {
             state.extra_outputs -= 1;
         } else {
             state.active -= 1;
         }
-        state.buffers.insert(ticket);
+        // A cancelled reservation consumes the slot without creating a buffer.
+        // Drop only retires unspent credits, so balance this one here.
+        let Some(ticket) = NonZeroU64::new(ticket) else {
+            self.counters.live_credits.fetch_sub(1, Relaxed);
+            return Err(5);
+        };
+        state.buffers.insert(ticket.get());
         self.counters.published.fetch_add(1, Relaxed);
-        super::hooks::Transient::from_parts(NonZeroU64::new(ticket).expect("buffer tag"))
+        Ok(super::hooks::Transient::from_parts(ticket))
     }
 }
 

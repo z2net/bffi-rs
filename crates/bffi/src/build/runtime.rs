@@ -135,7 +135,12 @@ pub struct ReservedBuffer {
 
 impl ReservedBuffer {
     pub fn publish(mut self, bytes: Vec<u8>) -> Handle {
-        *Arc::get_mut(&mut self.bytes).expect("unpublished buffer is unique") = bytes.into();
+        // Only reserve_buffer constructs this private Arc and no reference escapes
+        // before publication. Cancel the reservation if uniqueness is ever lost.
+        let Some(header) = Arc::get_mut(&mut self.bytes) else {
+            return Handle::NULL;
+        };
+        *header = bytes.into();
         self.slot.publish(self.bytes)
     }
 }

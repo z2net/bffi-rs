@@ -235,6 +235,9 @@ pub(super) struct Task {
 }
 
 impl Task {
+    // Launch failure must return the original credit to the error boundary.
+    // Keep it inline so executor rejection needs no extra allocation.
+    #[allow(clippy::result_large_err)]
     pub fn start(
         ledger: &Shared,
         owner: u64,
@@ -392,12 +395,16 @@ impl Task {
         };
         self.remove();
         let (status, value, error) = match terminal {
-            Ok(bytes) => (0, bytes.map_or(0, |bytes| credit.publish(bytes).raw()), 0),
+            Ok(None) => (0, 0, 0),
+            Ok(Some(bytes)) => match credit.publish(bytes) {
+                Ok(ticket) => (0, ticket.raw(), 0),
+                Err(code) => (code, 0, 0),
+            },
             Err(error) => {
                 let detail = if error.bytes.is_empty() {
                     0
                 } else {
-                    credit.publish(error.bytes).raw()
+                    credit.publish(error.bytes).map_or(0, |ticket| ticket.raw())
                 };
                 (error.code, 0, detail)
             }
@@ -451,12 +458,11 @@ impl Future for TaskWorker {
             .upgrade()
             .and_then(|ledger| owner::track_poll(&ledger, self.task.ticket.owner));
         let result = safe(TASK, "$.task", || {
-            Ok(self
-                .future
-                .as_mut()
-                .expect("worker future")
-                .as_mut()
-                .poll(cx))
+            // Only Drop takes the future, after polling has ended.
+            let Some(future) = self.future.as_mut() else {
+                return Err(reason(19, TASK, "$.task"));
+            };
+            Ok(future.as_mut().poll(cx))
         });
         let outcome = match result {
             Ok(Poll::Pending) => return Poll::Pending,
@@ -750,7 +756,10 @@ impl Stream {
             if !chunk.fits(item)? {
                 break;
             }
-            let item = state.ready.pop_front().expect("front checked");
+            // The same guard protects both the fit check and removal.
+            let Some(item) = state.ready.pop_front() else {
+                return Err(reason(19, NEXT, "$.stream"));
+            };
             state.bytes -= item.cost();
             chunk.append(item);
         }
@@ -910,11 +919,14 @@ impl<T> Ctx<T> {
             }
             // One producer owns the slot. Demand can only increase free
             // space while the codec runs outside the queue lock.
-            let encoded =
-                match (self.encode)(item.take().expect("push is polled once after admission")) {
-                    Ok(item) => item,
-                    Err(failure) => return Poll::Ready(Err(failure.code)),
-                };
+            // Every Pending path precedes take, and admission completes this poll.
+            let Some(item) = item.take() else {
+                return Poll::Ready(Err(19));
+            };
+            let encoded = match (self.encode)(item) {
+                Ok(item) => item,
+                Err(failure) => return Poll::Ready(Err(failure.code)),
+            };
             if encoded.cost() > self.maximum {
                 return Poll::Ready(Err(18));
             }

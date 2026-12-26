@@ -30,7 +30,7 @@ export async function nativeBytes(item: Resolved) {
 // the runtime to workspace source files outside the snapshot.
 function runtime(item: Resolved) {
   return item.abi === 2
-    ? 'export { prepareFullBinding, type FullApi, type FullTypes } from "@z2net/bffi";\n'
+    ? 'export { prepareFullBinding, type FullApi, type FullLoadOptions, type FullTypes } from "@z2net/bffi";\n'
     : 'export { initializeLib, makeLibDisposer, bindJsCallback } from "@z2net/bffi";\n';
 }
 

@@ -121,6 +121,18 @@ pub struct Counters {
     pub buffer_cache_hits: AtomicU64,
 }
 
+type CloseParticipant = fn(&Runtime, Owner) -> Result<(), u32>;
+
+struct ClassTarget {
+    index: u32,
+    this: u64,
+}
+
+fn owner_ticket(raw: u64, stage: &str) -> Result<Owner, Failure> {
+    let id = NonZeroU64::new(raw).ok_or_else(|| reason(3, stage, "$.owner"))?;
+    Ok(Owner::from_parts(id))
+}
+
 pub struct Runtime {
     artifact: Arc<Artifact>,
     bindings: &'static [Binding],
@@ -130,7 +142,7 @@ pub struct Runtime {
     pub(super) ledger: owner::Shared,
     families: Arc<error::Families>,
     callback_inputs: Option<&'static dyn CallbackInputs>,
-    close_participant: Option<fn(&Runtime, Owner) -> Result<(), u32>>,
+    close_participant: Option<CloseParticipant>,
     pub counters: Arc<Counters>,
 }
 
@@ -421,11 +433,10 @@ impl Runtime {
         batch: bool,
         stage: &str,
     ) -> Result<Credit, Failure> {
-        let owner = NonZeroU64::new(raw).ok_or_else(|| reason(3, stage, "$.owner"))?;
         owner::reserve(
             &self.ledger,
             &self.counters,
-            Owner::from_parts(owner),
+            owner_ticket(raw, stage)?,
             batch,
             false,
             stage,
@@ -620,7 +631,10 @@ impl Runtime {
                 let ticket = match credit.as_mut() {
                     Some(credit) if credit.slot.is_some() => {
                         let bytes = if failure.bytes.is_empty() {
-                            let mut writer = credit.compact.take().expect("admitted error storage");
+                            let Some(mut writer) = credit.compact.take() else {
+                                // Preserve the status without publishing an empty detail.
+                                return failure.code;
+                            };
                             error::compact(
                                 &mut writer,
                                 failure.code,
@@ -632,7 +646,7 @@ impl Runtime {
                         } else {
                             failure.bytes
                         };
-                        Some(credit.publish(bytes).raw())
+                        credit.publish(bytes).ok().map(|ticket| ticket.raw())
                     }
                     Some(_) => None,
                     None if !failure.bytes.is_empty() => {
@@ -654,12 +668,15 @@ impl Runtime {
     /// # Safety
     /// The caller supplies disjoint writable ABI slots throughout the call.
     pub unsafe fn open(&self, limit: u32, out: *mut u64, err: *mut u64) -> u32 {
+        // SAFETY: The caller lends disjoint writable result and error slots to boundary.
         unsafe { self.boundary(0, out, err, "sync.call", |_| self.open_owner(limit)) }
     }
 
     /// # Safety
     /// The frame is immutable for this call. Slots are writable and disjoint
     /// from the frame and each other.
+    // Keep the frame and both ABI slots in the generated call order.
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn call(
         &self,
         owner: u64,
@@ -683,6 +700,8 @@ impl Runtime {
         } else {
             "sync.call"
         };
+        // SAFETY: The caller keeps both slots disjoint and writable and the frame
+        // readable and immutable. input checks length and null before borrowing.
         unsafe {
             self.boundary(owner, out, err, stage, |credit| {
                 *credit = Some(self.reserve_transient(owner, false, stage)?);
@@ -694,7 +713,8 @@ impl Runtime {
                     .is_some_and(|row| row.class_index.is_some())
                 {
                     let frame = input(p, len, WIRE_BYTES, stage)?;
-                    return self.class_call(owner, index, this, frame, None, credit, stage);
+                    let target = ClassTarget { index, this };
+                    return self.class_call(owner, target, frame, None, credit, stage);
                 }
                 if this != 0 {
                     return Err(reason(11, stage, "$.self"));
@@ -704,7 +724,8 @@ impl Runtime {
                     .get(index as usize)
                     .ok_or_else(|| reason(11, stage, "$.index"))?;
                 let frame = input(p, len, WIRE_BYTES, stage)?;
-                let _owner = OwnerScope::enter(self.context(owner).owner);
+                let token = owner_ticket(owner, stage)?;
+                let _owner = OwnerScope::enter(token);
                 self.count_frame(frame.len());
                 let row = &self.artifact.projection().rows[index as usize].row;
                 let shape = Shape::new(&self.artifact);
@@ -721,7 +742,7 @@ impl Runtime {
                     );
                 }
                 let mut writer = self.result_writer(binding.result_bytes, stage, "$.result")?;
-                let context = self.context(owner);
+                let context = self.context(token);
                 if let Err(failure) = (binding.run)(
                     frame,
                     stage,
@@ -741,8 +762,9 @@ impl Runtime {
                     .map_err(|e| error::encoding(&e, stage, None))?;
                 Ok(credit
                     .as_mut()
-                    .expect("admitted call")
+                    .ok_or_else(|| reason(19, stage, "$.result"))?
                     .publish(writer.finish())
+                    .map_err(|code| reason(code, stage, "$.buffer"))?
                     .raw())
             })
         }
@@ -751,14 +773,14 @@ impl Runtime {
     fn class_call(
         &self,
         owner: u64,
-        index: u32,
-        this: u64,
+        target: ClassTarget,
         frame: &[u8],
         admitted: Option<&mut u32>,
         credit: &mut Option<Credit>,
         stage: &str,
     ) -> Result<u64, Failure> {
         use super::shape::word;
+        let ClassTarget { index, this } = target;
         let projection = self.artifact.projection();
         let row = projection
             .rows
@@ -783,7 +805,7 @@ impl Runtime {
         shape
             .args(&row.row, frame)
             .map_err(|invalid| error::invalid(&invalid, stage, None))?;
-        let context = self.context(owner);
+        let context = self.context(owner_ticket(owner, stage)?);
         let codec = delivery::Codec {
             artifact: Arc::clone(&self.artifact),
             index: index as usize,
@@ -857,8 +879,9 @@ impl Runtime {
                     .map_err(|e| error::encoding(&e, stage, None))?;
                 Ok(credit
                     .as_mut()
-                    .expect("admitted class call")
+                    .ok_or_else(|| reason(19, stage, "$.result"))?
                     .publish(writer.finish())
+                    .map_err(|code| reason(code, stage, "$.buffer"))?
                     .raw())
             }
             Err(failure) => {
@@ -874,6 +897,8 @@ impl Runtime {
     /// # Safety
     /// Same frame and slot requirements as call. The admitted slot is writable,
     /// initially zero and disjoint from both ABI result slots and the frame.
+    // The exclusive route also requires a separate admission slot.
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn exclusive_call(
         &self,
         owner: u64,
@@ -889,14 +914,15 @@ impl Runtime {
             return 9;
         }
         let stage = "sync.call";
+        // SAFETY: The caller provides a readable immutable frame and disjoint writable
+        // slots, including exclusive access to the initialized admission flag above.
         unsafe {
             self.boundary(owner, out, err, stage, |credit| {
                 *credit = Some(self.reserve_transient(owner, false, stage)?);
                 let frame = input(p, len, WIRE_BYTES, stage)?;
                 self.class_call(
                     owner,
-                    index,
-                    this,
+                    ClassTarget { index, this },
                     frame,
                     Some(&mut *admitted),
                     credit,
@@ -908,6 +934,8 @@ impl Runtime {
 
     /// # Safety
     /// The declared result and error slots are writable and disjoint.
+    // Generated instance routes pass operation, handles, mode and slots separately.
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn instance_control(
         &self,
         op: &str,
@@ -932,6 +960,8 @@ impl Runtime {
         } else {
             "sync.call"
         };
+        // SAFETY: The caller provides disjoint writable slots. Operations without
+        // a result use a separate local slot that lives through boundary.
         unsafe {
             self.boundary(raw_owner, out, err, stage, |credit| {
                 let fail = |code| reason(code, stage, "$.instance");
@@ -983,6 +1013,7 @@ impl Runtime {
         body: impl FnOnce() -> Checked<u64>,
     ) -> u32 {
         let stage = "sync.call";
+        // SAFETY: The caller keeps the disjoint ABI slots writable across body execution.
         unsafe {
             self.boundary(owner, out, err, stage, |credit| {
                 *credit = Some(self.reserve_transient(owner, false, stage)?);
@@ -998,7 +1029,8 @@ impl Runtime {
                 if !matches!(row.get("route"), Some(Descriptor::Text(route)) if route == "direct") {
                     return Err(reason(11, stage, "$.index"));
                 }
-                let _owner = OwnerScope::enter(self.context(owner).owner);
+                let token = owner_ticket(owner, stage)?;
+                let _owner = OwnerScope::enter(token);
                 body().map_err(|e| error::invalid(&e, stage, None))
             })
         }
@@ -1016,9 +1048,11 @@ impl Runtime {
         err: *mut u64,
     ) -> u32 {
         let stage = "sync.call";
+        // SAFETY: The caller keeps the frame readable and immutable through both passes
+        // and supplies disjoint writable slots. input bounds the borrowed slice.
         unsafe {
             self.boundary(owner, out, err, stage, |credit| {
-                *credit = Some(self.reserve_transient(owner, true, stage)?);
+                let credit = credit.insert(self.reserve_transient(owner, true, stage)?);
                 let binding = self
                     .bindings
                     .get(index as usize)
@@ -1029,21 +1063,20 @@ impl Runtime {
                 let frame = input(p, len, BATCH_IN, stage)?;
                 self.count_frame(frame.len());
                 let row = &self.artifact.projection().rows[index as usize].row;
-                let context = self.context(owner);
+                let context = self.context(owner_ticket(owner, stage)?);
                 let _owner = OwnerScope::enter(context.owner);
                 let bytes = self.run_batch(row, binding, frame, width, &context)?;
                 Ok(credit
-                    .as_mut()
-                    .expect("admitted batch")
                     .publish(bytes)
+                    .map_err(|code| reason(code, stage, "$.buffer"))?
                     .raw())
             })
         }
     }
 
-    fn context(&self, owner: u64) -> CallContext<'_> {
+    fn context(&self, owner: Owner) -> CallContext<'_> {
         CallContext::new(
-            Owner::from_parts(NonZeroU64::new(owner).expect("admitted nonzero owner")),
+            owner,
             self.callback_inputs.or(Some(self as &dyn CallbackInputs)),
         )
     }
@@ -1229,7 +1262,9 @@ impl Runtime {
             task_result,
         };
         let started = start(codec)?;
-        let slot = credit.take().expect("admitted delivery credit");
+        let Some(slot) = credit.take() else {
+            return Err(reason(19, stage, "$.ticket"));
+        };
         match started {
             delivery::Start::Task(future) => {
                 if let Err((failure, restored)) =
@@ -1247,7 +1282,8 @@ impl Runtime {
     }
 
     /// # Safety
-    /// A nonzero notify address is a live owner-thread TaskNotify.
+    /// The error and (for cancel) result slots are writable and disjoint.
+    /// A nonzero notify is an owner-thread TaskNotify valid through retirement.
     pub unsafe fn task_control(
         &self,
         operation: &str,
@@ -1264,6 +1300,9 @@ impl Runtime {
             &mut ignored
         };
         let stage = "async.attach";
+        // SAFETY: The error and cancel slots are disjoint and writable. Other results
+        // use ignored. Only a nonzero, pointer-sized caller-guaranteed TaskNotify
+        // address is converted on attach, valid through callback retirement.
         unsafe {
             self.boundary(owner, out, err, stage, |_| {
                 let task = {
@@ -1304,7 +1343,8 @@ impl Runtime {
     }
 
     /// # Safety
-    /// Slots are writable, and a nonzero notify is a live StreamNotify.
+    /// The error and (for next) result slots are writable and disjoint.
+    /// A nonzero wake argument is an owner-thread StreamNotify valid through retirement.
     pub unsafe fn stream_control(
         &self,
         operation: &str,
@@ -1321,6 +1361,9 @@ impl Runtime {
             &mut ignored
         };
         let stage = delivery::NEXT;
+        // SAFETY: The error and next slots are disjoint and writable. Other results
+        // use ignored. Only wake converts a nonzero, pointer-sized address that
+        // the caller guarantees is a live StreamNotify through retirement.
         unsafe {
             self.boundary(owner, out, err, stage, |credit| {
                 let (stream, closing) = {
@@ -1338,9 +1381,8 @@ impl Runtime {
                 };
                 match operation {
                     "next" => {
-                        let owner_id =
-                            Owner::from_parts(NonZeroU64::new(owner).expect("validated owner"));
-                        *credit = Some(owner::reserve(
+                        let owner_id = owner_ticket(owner, stage)?;
+                        let credit = credit.insert(owner::reserve(
                             &self.ledger,
                             &self.counters,
                             owner_id,
@@ -1350,9 +1392,8 @@ impl Runtime {
                         )?);
                         match stream.next(arg as u32)? {
                             delivery::Step::Chunk(bytes) => Ok(credit
-                                .as_mut()
-                                .expect("admitted stream")
                                 .publish(bytes)
+                                .map_err(|code| reason(code, stage, "$.buffer"))?
                                 .raw()),
                             delivery::Step::Eof => Ok(0),
                             delivery::Step::Pending => Err(Failure {
@@ -1401,6 +1442,7 @@ impl Runtime {
         } else {
             "sync.call"
         };
+        // SAFETY: The caller keeps both disjoint slots writable through owner cleanup.
         unsafe {
             self.boundary(owner, out, err, stage, |_| {
                 if operation == "close" {
@@ -1425,16 +1467,12 @@ impl Runtime {
                     for stream in streams {
                         stream.drop_stream();
                     }
-                    let owner_ticket =
-                        Owner::from_parts(NonZeroU64::new(owner).expect("validated owner"));
-                    self.close_callbacks(owner_ticket);
-                    self.close_instances(owner_ticket);
+                    let closing_owner = owner_ticket(owner, stage)?;
+                    self.close_callbacks(closing_owner);
+                    self.close_instances(closing_owner);
                     if let Some(participant) = self.close_participant {
-                        participant(
-                            self,
-                            Owner::from_parts(NonZeroU64::new(owner).expect("validated owner")),
-                        )
-                        .map_err(|code| reason(code, stage, "$.owner"))?;
+                        participant(self, closing_owner)
+                            .map_err(|code| reason(code, stage, "$.owner"))?;
                     }
                     let mut ledger = self.ledger();
                     let state = ledger
@@ -1528,6 +1566,7 @@ impl Runtime {
         match self.owns_buffer(owner, ticket, false) {
             Ok(handle) => {
                 self.counters.buffer_cache_hits.fetch_add(1, Relaxed);
+                // SAFETY: The caller supplies a writable u64 slot, checked above for null.
                 unsafe {
                     out.write(runtime::buffer_len(handle));
                 }
@@ -1569,6 +1608,8 @@ impl Runtime {
             return 4;
         };
         self.counters.releases.fetch_add(1, Relaxed);
+        // SAFETY: We own the removed bytes. The caller guarantees a writable,
+        // disjoint destination when nonempty bytes fit the supplied capacity.
         let code = unsafe { runtime::copy_taken_buffer(bytes.as_slice(), p, capacity) };
         if code == crate::core::ErrorCode::Ok {
             self.counters.copies.fetch_add(1, Relaxed);

@@ -155,9 +155,20 @@ pub(crate) fn compact<'a>(
     path: &str,
 ) -> &'a [u8] {
     writer.reset();
-    framework_detail(code, stage, reason, path, 0)
+    // Callers reserve COMPACT_ERROR for short internal diagnostics. Never
+    // expose a partial frame if a future diagnostic exceeds that budget.
+    if framework_detail(code, stage, reason, path, 0)
         .write_into(writer)
-        .expect("fixed short framework report fits its reserved writer");
+        .is_err()
+    {
+        writer.reset();
+        if framework_detail(code, stage, "error detail unavailable", "$.error", 0)
+            .write_into(writer)
+            .is_err()
+        {
+            writer.reset();
+        }
+    }
     writer.bytes()
 }
 

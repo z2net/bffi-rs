@@ -175,15 +175,17 @@ type Session = ReturnType<typeof openRuntime>;
 type TypedSession = Omit<Session, "functions"> & {
   functions: Record<string, (...args: unknown[]) => unknown>;
 };
-/** Explicit typed opt-in. All arguments are checked against the probed Rust descriptors. */
-export function loadRuntimeV2(
-  source: string,
-  library: string,
-  options: { typed: true } & (Owner | { lifecycle?: never; limit?: never }),
-): TypedSession;
-/** Existing bounded-1 calls retain their original signatures. */
-export function loadRuntimeV2(source: string, library: string, options?: Owner): Session;
-export function loadRuntimeV2(
+type LoadRuntimeV2 = {
+  /** Explicit typed opt-in. All arguments are checked against the probed Rust descriptors. */
+  (
+    source: string,
+    library: string,
+    options: { typed: true } & (Owner | { lifecycle?: never; limit?: never }),
+  ): TypedSession;
+  /** Existing bounded-1 calls retain their original signatures. */
+  (source: string, library: string, options?: Owner): Session;
+};
+export const loadRuntimeV2 = function (
   source: string,
   library: string,
   options?: Owner | ({ typed: true } & (Owner | { lifecycle?: never; limit?: never })),
@@ -208,7 +210,7 @@ export function loadRuntimeV2(
   if (m.functions.some(isPush) && options?.lifecycle !== "owner-v1")
     throw new CompatibilityError("semantics", "PROFILE_MISMATCH", "$.functions");
   return openRuntime(m, library, options?.lifecycle === undefined ? undefined : options);
-}
+} as LoadRuntimeV2;
 function openRuntime(m: RuntimeContract, library: string, options?: Owner) {
   if (
     options !== undefined &&

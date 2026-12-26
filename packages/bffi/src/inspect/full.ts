@@ -119,15 +119,12 @@ async function inspectFull(path: string, options: InspectOptions) {
 export type FullInspection = Awaited<ReturnType<typeof inspectFull>>;
 export type InspectContractOptions = InspectOptions & { abi?: Abi };
 
-export function inspectContract(path: string, options: InspectOptions & { abi: 1 }): Promise<Inspection>;
-export function inspectContract(
-  path: string,
-  options?: InspectOptions & { abi?: 2 },
-): Promise<FullInspection>;
-export function inspectContract(
-  path: string,
-  options: InspectContractOptions,
-): Promise<Inspection | FullInspection>;
-export async function inspectContract(path: string, options: InspectContractOptions = {}) {
+type InspectContract = {
+  (path: string, options: InspectOptions & { abi: 1 }): Promise<Inspection>;
+  (path: string, options?: InspectOptions & { abi?: 2 }): Promise<FullInspection>;
+  (path: string, options: InspectContractOptions): Promise<Inspection | FullInspection>;
+};
+
+export const inspectContract = async function (path: string, options: InspectContractOptions = {}) {
   return selectAbi(options.abi) === 1 ? inspect(path, options) : inspectFull(path, options);
-}
+} as InspectContract;

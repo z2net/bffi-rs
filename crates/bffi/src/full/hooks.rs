@@ -109,6 +109,8 @@ pub trait Adapter {
         budget: Budget,
     ) -> Outcome<Self::Decoded<'frame>>;
 
+    // The public hook consumes the decoded input and borrows the reusable adapter.
+    #[allow(clippy::wrong_self_convention)]
     fn into_owned(&self, input: Self::Decoded<'_>) -> Outcome<Self::Owned>;
 
     fn encode(

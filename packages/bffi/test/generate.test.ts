@@ -429,7 +429,9 @@ test("default generation seals one literal projection and explicit legacy keeps 
   if (literal === undefined) throw new Error("Missing generated descriptor literal");
   expect(JSON.parse(literal)).toEqual(parseFullContract(fullSource).contract);
   expect(output).toContain("export type Api = FullApi<typeof descriptor>");
-  expect(output).toContain("export const load = binding.load");
+  expect(output).toContain(
+    "export const load: (library: string, options?: FullLoadOptions) => Api = binding.load",
+  );
   const legacy = JSON.stringify(FIXTURE);
   expect(() => generate(legacy)).toThrow();
   expect(generate(legacy, { abi: 1 })).toBe(renderModule(FIXTURE));

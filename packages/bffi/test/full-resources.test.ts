@@ -205,6 +205,8 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     if (typeof release !== "function") throw new Error("Missing Decoder release");
     release();
     const second = pool.acquire();
+    expect(() => (first.value as () => number)()).toThrow();
+    release();
     expect((second.value as () => number)()).toBe(0);
     expect(session.registry()?.poolLeased).toBe(1n);
     const pending = requirePresent(

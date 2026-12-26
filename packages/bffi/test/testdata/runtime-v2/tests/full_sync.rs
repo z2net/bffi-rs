@@ -429,3 +429,42 @@ fn wire_three_matches_shared_value_golden() {
     assert!(value::decode::<HashSet<bool>>(&golden("set_duplicate"), 64, "$").is_err());
     assert!(value::decode::<NonZeroU64>(&golden("nonzero_u64_zero"), 64, "$").is_err());
 }
+
+#[test]
+fn direct_reserves_even_when_reusing_an_unpublished_header() {
+    let (mut owner, mut out, mut err) = (0, 0, 0);
+    let rt = module_def::runtime().unwrap();
+    let mut calls = 0;
+    // SAFETY: all slots are separate and remain writable through reentry.
+    unsafe {
+        assert_eq!(bffi_full1_open(1, &mut owner, &mut err), 0);
+        for _ in 0..2 {
+            assert_eq!(rt.direct(owner, 1, &mut out, &mut err, || {
+                calls += 1;
+                let (mut nested, mut detail) = (0, 0);
+                assert_eq!(rt.direct(owner, 1, &mut nested, &mut detail, || {
+                    calls += 100;
+                    Ok(0)
+                }), 5);
+                assert_eq!(detail, 0);
+                Ok(42)
+            }), 0);
+            assert_eq!(out, 42);
+        }
+        assert_eq!(calls, 2);
+        let mut previous = 0;
+        for _ in 0..2 {
+            out = 0;
+            err = 0;
+            assert_eq!(bffi_full1_direct_0(owner, 2, &mut out, &mut err), 11);
+            assert_ne!(err, previous);
+            assert!(buffer(owner, err).starts_with(b"BFER"));
+            previous = err;
+        }
+        err = 0;
+        assert_eq!(bffi_full1_direct_1(owner, 20, 22, &mut out, &mut err), 0);
+        assert_eq!(out, 42);
+        assert_eq!(bffi_full1_close(owner, &mut out, &mut err), 0);
+        assert_eq!(bffi_full1_direct_1(owner, 20, 22, &mut out, &mut err), 4);
+    }
+}

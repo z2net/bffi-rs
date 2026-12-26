@@ -241,6 +241,14 @@ impl Writer {
         Ok(writer)
     }
 
+    pub(crate) fn from_reserved(output: Vec<u8>, max: usize) -> Self {
+        debug_assert!(output.is_empty() && output.capacity() >= max);
+        Self {
+            output,
+            ..Self::new(max)
+        }
+    }
+
     pub(crate) fn reset(&mut self) {
         self.output.clear();
         self.temporary = 0;

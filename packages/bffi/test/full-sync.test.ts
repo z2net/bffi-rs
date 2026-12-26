@@ -238,7 +238,12 @@ describe("full-1 sync adapter", () => {
           const out = args.at(-2) as BigUint64Array;
           calls.push(out);
           if (++entered === 1) bind(1, 2);
-          if (entered > 2) throw new Error("after entry");
+          if (entered === 3) throw new Error("after entry");
+          if (entered === 4) return 999;
+          if (entered === 5) {
+            out[0] = 1n << 32n;
+            return 0;
+          }
           out[0] = 3n;
           return 0;
         },
@@ -251,11 +256,23 @@ describe("full-1 sync adapter", () => {
     };
     const sync = makeFullSync(contract, ffi, 1n);
     bind = sync.bind(row);
+    expect(bind.length).toBe(0);
+    expect(Object.hasOwn(bind, "prototype")).toBe(false);
+    expect(() => Reflect.construct(bind, [1, 2])).toThrow(TypeError);
+    expect(() => bind(1)).toThrow("wrong argument count");
+    expect(() => bind(1, 2, undefined)).toThrow("wrong argument count");
+    expect(() => bind(null, 2)).toThrow("expected number");
+    expect(entered).toBe(0);
     expect(bind(1, 2)).toBe(3);
     expect(calls[0] === calls[1]).toBe(false);
     expect(sync.stats.frames).toBe(0);
     expect(() => bind(1, 2)).toThrow();
     expect(entered).toBe(3);
+    expect(() => bind(1, 2)).toThrow();
+    expect(() => bind(1, 2)).toThrow();
+    expect(bind(1, 2)).toBe(3);
+    expect(entered).toBe(6);
+    expect(sync.stats.slotDepth).toBe(0);
     expect(uncertain).toBe(1);
   });
 

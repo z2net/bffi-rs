@@ -42,6 +42,23 @@ impl<'a> Shape<'a> {
         }
     }
 
+    // For sealed zero-parameter rows the reader still checks the exact
+    // RECORD header, depth/node budgets and absence of trailing bytes.
+    pub(super) fn empty_args(frame: &[u8]) -> Checked<()> {
+        let path = "$.args";
+        let mut reader = Reader::new(frame, WIRE_BYTES, path)?;
+        reader.record(0, path)?;
+        reader.leave();
+        reader.finish(path)
+    }
+
+    pub(super) fn u32_result(frame: &[u8]) -> Checked<()> {
+        let path = "$.result";
+        let mut reader = Reader::new(frame, WIRE_BYTES, path)?;
+        scalar("u32", false, &mut reader, path)?;
+        reader.finish(path)
+    }
+
     pub(crate) fn args(&self, row: &Descriptor, frame: &[u8]) -> Checked<()> {
         let path = "$.args";
         let mut reader = Reader::new(frame, WIRE_BYTES, path)?;

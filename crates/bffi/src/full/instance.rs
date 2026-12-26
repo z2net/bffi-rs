@@ -159,7 +159,7 @@ struct WeakEntry {
 struct Local {
     instances: HashMap<u64, Rc<Entry>>,
     weak: HashMap<u64, WeakEntry>,
-    idle: HashMap<u32, Vec<Entry>>,
+    idle: HashMap<u32, Vec<Rc<Entry>>>,
     busy_pools: Vec<u32>,
 }
 
@@ -262,8 +262,12 @@ impl Runtime {
     }
 
     fn insert_fresh(&self, owner: Owner, entry: Entry) -> Result<u64, u32> {
+        self.insert_unique(owner, Rc::new(entry))
+    }
+
+    fn insert_unique(&self, owner: Owner, entry: Rc<Entry>) -> Result<u64, u32> {
         let raw = owner::generation()?;
-        access(owner, |state| state.instances.insert(raw, Rc::new(entry)));
+        access(owner, |state| state.instances.insert(raw, entry));
         Ok(raw)
     }
 
@@ -553,16 +557,6 @@ impl PoolWork {
             .ok()
             .flatten()
     }
-
-    fn begin(owner: Owner, class: u32) -> Result<Self, u32> {
-        access(owner, |state| {
-            if state.busy_pools.contains(&class) {
-                return Err(16);
-            }
-            state.busy_pools.push(class);
-            Ok(Self { owner, class })
-        })
-    }
 }
 impl Drop for PoolWork {
     fn drop(&mut self) {
@@ -583,28 +577,35 @@ impl Runtime {
         use super::sync::reason;
         const STAGE: &str = "pool.admit";
         let failure = |code| reason(code, STAGE, "$.pool");
-        require_open(self, owner).map_err(failure)?;
         let pool = self
             .classes
             .get(class as usize)
             .and_then(|class| class.pool.as_ref())
             .ok_or_else(|| failure(11))?;
-        let _work = PoolWork::begin(owner, class).map_err(failure)?;
-        let weight = pool.max_bytes / pool.capacity;
-        let idle = access(owner, |state| state.idle.get_mut(&class).and_then(Vec::pop));
-        let mut entry = if let Some(idle) = idle {
-            idle
-        } else {
-            let leased = access(owner, |state| {
-                state
+        let idle = access(owner, |state| {
+            if state.busy_pools.contains(&class) {
+                return Err(16u32);
+            }
+            let idle = state.idle.get_mut(&class).and_then(Vec::pop);
+            if idle.is_none()
+                && state
                     .instances
                     .values()
                     .filter(|entry| entry.class == class)
                     .count()
-            });
-            if leased >= pool.capacity {
-                return Err(failure(5));
+                    >= pool.capacity
+            {
+                return Err(5);
             }
+            state.busy_pools.push(class);
+            Ok(idle)
+        })
+        .map_err(failure)?;
+        let _work = PoolWork { owner, class };
+        let weight = pool.max_bytes / pool.capacity;
+        let mut unique = if let Some(idle) = idle {
+            idle
+        } else {
             let _factory = self
                 .participate(owner, Participant::Factory)
                 .map_err(failure)?;
@@ -613,7 +614,7 @@ impl Runtime {
                 .factory
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let value = (pool.factory)();
-            Entry {
+            Rc::new(Entry {
                 owner,
                 class,
                 value: RefCell::new(value),
@@ -621,46 +622,58 @@ impl Runtime {
                 credit: None,
                 pool: Some(budget),
                 _pool_drop: Some(PoolDrop(Arc::clone(&self.pool_counters))),
-            }
+            })
         };
+        let entry = Rc::get_mut(&mut unique).ok_or_else(|| failure(16))?;
         if (pool.weight)(entry.value.get_mut()) > weight as u64 {
             return Err(failure(8));
         }
-        require_open(self, owner).map_err(failure)?;
+        // set_leased checks the owner thread and closing flag under the same ledger lock.
         entry
             .pool
             .as_mut()
             .ok_or_else(|| failure(19))?
             .set_leased(true)
             .map_err(failure)?;
-        self.insert_fresh(owner, entry).map_err(failure)
+        self.insert_unique(owner, unique).map_err(failure)
     }
 
-    pub(super) fn return_pool(&self, owner: Owner, raw: u64) -> Result<(), super::error::Failure> {
+    pub(super) fn return_pool(
+        &self,
+        owner: Owner,
+        raw: u64,
+        closing: bool,
+    ) -> Result<(), super::error::Failure> {
         use super::sync::{reason, safe};
         let failure = |code| reason(code, "pool.admit", "$.pool");
-        let closing = self.is_closing(owner).map_err(failure)?;
-        let entry = get(owner, None, raw).map_err(failure)?;
-        if entry.pool.is_none() {
-            return Err(failure(11));
-        }
-        drop(entry.value.try_borrow_mut().map_err(|_| failure(16))?);
-        let class = entry.class;
-        let _work = PoolWork::begin(owner, class).map_err(failure)?;
-        let reset = if closing || entry.poisoned.get() {
-            None
-        } else {
-            Some(
-                self.participate(owner, Participant::Reset)
-                    .map_err(failure)?,
-            )
-        };
-        drop(entry);
-        let entry = remove(owner, raw).ok_or_else(|| failure(4))?;
-        let mut entry = Rc::try_unwrap(entry).map_err(|entry| {
-            access(owner, |state| state.instances.insert(raw, entry));
-            failure(16)
-        })?;
+        // A refused return keeps the ticket live. No user code or Entry drop
+        // while TLS is borrowed. Removing the key commits the return.
+        let (class, reset, mut unique) = access(owner, |state| {
+            let std::collections::hash_map::Entry::Occupied(mut slot) = state.instances.entry(raw)
+            else {
+                return Err(4u32);
+            };
+            let entry = slot.get();
+            if entry.pool.is_none() {
+                return Err(11);
+            }
+            drop(entry.value.try_borrow_mut().map_err(|_| 16u32)?);
+            let class = entry.class;
+            if state.busy_pools.contains(&class) {
+                return Err(16);
+            }
+            let reset = if closing || entry.poisoned.get() {
+                None
+            } else {
+                Some(self.participate(owner, Participant::Reset)?)
+            };
+            Rc::get_mut(slot.get_mut()).ok_or(16u32)?;
+            state.busy_pools.push(class);
+            Ok((class, reset, slot.remove()))
+        })
+        .map_err(failure)?;
+        let _work = PoolWork { owner, class };
+        let entry = Rc::get_mut(&mut unique).ok_or_else(|| failure(16))?;
         let Some(_reset) = reset else {
             return Ok(());
         };
@@ -680,15 +693,15 @@ impl Runtime {
             }
             Ok(())
         })?;
-        if !self.is_closing(owner).map_err(failure)? {
-            entry
-                .pool
-                .as_mut()
-                .ok_or_else(|| failure(19))?
-                .set_leased(false)
-                .map_err(failure)?;
+        if entry
+            .pool
+            .as_mut()
+            .ok_or_else(|| failure(19))?
+            .return_if_open()
+            .map_err(failure)?
+        {
             access(owner, |state| {
-                state.idle.entry(class).or_default().push(entry)
+                state.idle.entry(class).or_default().push(unique)
             });
         }
         Ok(())

@@ -71,7 +71,16 @@ impl Drop for ThreadCleanup {
             let Some(ledger) = ledger.upgrade() else {
                 continue;
             };
-            let removed = lock(&ledger).owners.remove(&raw);
+            let removed = {
+                let mut records = lock(&ledger);
+                let removed = records.owners.remove(&raw);
+                if records.owners.is_empty() {
+                    let spare = records.spare_frame.take();
+                    drop(records);
+                    drop(spare);
+                }
+                removed
+            };
             let Some(state) = removed else {
                 continue;
             };
@@ -136,6 +145,8 @@ pub(super) fn untrack_owner(raw: u64) {
 #[derive(Default)]
 pub(super) struct Ledger {
     pub owners: HashMap<u64, State>,
+    // One large, empty frame per image, shared by bytes and batch.
+    pub spare_frame: Option<Vec<u8>>,
     pub bootstrap: HashMap<ThreadId, u64>,
 }
 
@@ -188,6 +199,7 @@ pub(super) struct State {
     pub extra_outputs: usize,
     pub report: u64,
     pub compact: Option<Writer>,
+    header: Option<Arc<crate::types::CopiedBuf>>,
     pub tasks: HashMap<u64, Arc<delivery::Task>>,
     pub streams: HashMap<u64, Arc<delivery::Stream>>,
     pub lost: VecDeque<u64>,
@@ -210,6 +222,7 @@ impl State {
             extra_outputs: 0,
             report: 0,
             compact: Some(compact),
+            header: None,
             tasks: HashMap::new(),
             streams: HashMap::new(),
             lost: VecDeque::new(),
@@ -348,9 +361,25 @@ pub(super) fn track_poll(ledger: &Shared, raw: u64) -> Option<Participation> {
     })
 }
 
-pub struct Credit {
-    pub(super) ledger: Weak<Mutex<Ledger>>,
-    pub(super) counters: Arc<Counters>,
+/// Transferable credits own their accounting references. A synchronous
+/// reservation can borrow them because it cannot escape the ABI boundary.
+pub type Credit = Reservation<'static>;
+
+enum Accounting<'a> {
+    Owned(Weak<Mutex<Ledger>>, Arc<Counters>),
+    Local(&'a Shared, &'a Counters),
+}
+impl Accounting<'_> {
+    fn with<T>(&self, work: impl FnOnce(&Shared, &Counters) -> T) -> Option<T> {
+        match self {
+            Self::Owned(ledger, counters) => Some(work(&ledger.upgrade()?, counters)),
+            Self::Local(ledger, counters) => Some(work(ledger, counters)),
+        }
+    }
+}
+
+pub struct Reservation<'a> {
+    accounting: Accounting<'a>,
     pub(super) owner: u64,
     pub(super) batch: bool,
     pub(super) slot: Option<runtime::ReservedBuffer>,
@@ -358,22 +387,27 @@ pub struct Credit {
     pub(super) extra: bool,
 }
 
-impl Drop for Credit {
+impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         // The physical reservation may recycle the Registry slot.
         let reserved = self.slot.take();
         let unspent = reserved.is_some();
-        drop(reserved);
-        if let Some(ledger) = self.ledger.upgrade()
-            && let Some(state) = lock(&ledger).owners.get_mut(&self.owner)
-        {
+        let header = reserved.map(runtime::ReservedBuffer::cancel);
+        self.accounting.with(|ledger, counters| {
+            let mut records = lock(ledger);
+            let Some(state) = records.owners.get_mut(&self.owner) else {
+                return;
+            };
             if unspent {
+                if state.header.is_none() {
+                    state.header = header;
+                }
                 if self.extra {
                     state.extra_outputs -= 1;
                 } else {
                     state.active -= 1;
                 }
-                self.counters.live_credits.fetch_sub(1, Relaxed);
+                counters.live_credits.fetch_sub(1, Relaxed);
             }
             if self.batch {
                 state.batches -= 1;
@@ -381,32 +415,35 @@ impl Drop for Credit {
             if state.compact.is_none() {
                 state.compact = self.compact.take();
             }
-        }
+        });
     }
 }
 
-impl Credit {
+impl Reservation<'_> {
     /// Publish once while the owner is live. A spent credit has no slot to return.
     pub fn publish(&mut self, bytes: Vec<u8>) -> Result<super::hooks::Transient, u32> {
-        let ledger = self.ledger.upgrade().ok_or(4u32)?;
-        let mut ledger = lock(&ledger);
-        let state = ledger.owners.get_mut(&self.owner).ok_or(4u32)?;
-        let slot = self.slot.take().ok_or(11u32)?;
-        let ticket = slot.publish(bytes).as_u64();
-        if self.extra {
-            state.extra_outputs -= 1;
-        } else {
-            state.active -= 1;
-        }
-        // A cancelled reservation consumes the slot without creating a buffer.
-        // Drop only retires unspent credits, so balance this one here.
-        let Some(ticket) = NonZeroU64::new(ticket) else {
-            self.counters.live_credits.fetch_sub(1, Relaxed);
-            return Err(5);
-        };
-        state.buffers.insert(ticket.get());
-        self.counters.published.fetch_add(1, Relaxed);
-        Ok(super::hooks::Transient::from_parts(ticket))
+        self.accounting
+            .with(|ledger, counters| {
+                let mut ledger = lock(ledger);
+                let state = ledger.owners.get_mut(&self.owner).ok_or(4u32)?;
+                let slot = self.slot.take().ok_or(11u32)?;
+                let ticket = slot.publish(bytes).as_u64();
+                if self.extra {
+                    state.extra_outputs -= 1;
+                } else {
+                    state.active -= 1;
+                }
+                // A cancelled reservation consumes the slot without creating a buffer.
+                // Drop only retires unspent credits, so balance this one here.
+                let Some(ticket) = NonZeroU64::new(ticket) else {
+                    counters.live_credits.fetch_sub(1, Relaxed);
+                    return Err(5);
+                };
+                state.buffers.insert(ticket.get());
+                counters.published.fetch_add(1, Relaxed);
+                Ok(super::hooks::Transient::from_parts(ticket))
+            })
+            .ok_or(4u32)?
     }
 }
 
@@ -418,11 +455,59 @@ pub(super) fn reserve(
     extra: bool,
     stage: &str,
 ) -> Result<Credit, super::error::Failure> {
-    let owner = owner.raw();
     let mut records = lock(ledger);
     let state = records
-        .state(owner)
+        .state(owner.raw())
         .map_err(|code| reason(code, stage, "$.owner"))?;
+    admit(state, counters, owner.raw(), batch, extra, stage, || {
+        Accounting::Owned(Arc::downgrade(ledger), Arc::clone(counters))
+    })
+}
+
+pub(super) fn direct<'a>(
+    ledger: &'a Shared,
+    counters: &'a Counters,
+    owner: Owner,
+    stage: &str,
+) -> Result<Reservation<'a>, super::error::Failure> {
+    let mut records = lock(ledger);
+    let state = records
+        .state(owner.raw())
+        .map_err(|code| reason(code, stage, "$.owner"))?;
+    admit(state, counters, owner.raw(), false, false, stage, || {
+        Accounting::Local(ledger, counters)
+    })
+}
+
+pub(super) fn pool(
+    ledger: &Shared,
+    counters: &Arc<Counters>,
+    owner: Owner,
+    stage: &str,
+) -> Result<Option<Credit>, super::error::Failure> {
+    let mut records = lock(ledger);
+    let state = records
+        .state(owner.raw())
+        .map_err(|code| reason(code, stage, "$.instance"))?;
+    if state.closing {
+        return Ok(None);
+    }
+    admit(state, counters, owner.raw(), false, false, stage, || {
+        Accounting::Owned(Arc::downgrade(ledger), Arc::clone(counters))
+    })
+    .map(Some)
+}
+
+// Caller holds the ledger only through admission, never across user code.
+fn admit<'a>(
+    state: &mut State,
+    counters: &Counters,
+    owner: u64,
+    batch: bool,
+    extra: bool,
+    stage: &str,
+    accounting: impl FnOnce() -> Accounting<'a>,
+) -> Result<Reservation<'a>, super::error::Failure> {
     if state.closing {
         return Err(reason(4, stage, "$.owner"));
     }
@@ -436,16 +521,19 @@ pub(super) fn reserve(
         return Err(reason(5, stage, "$.owner"));
     }
     let buffer_capacity = state.buffers.capacity();
-    state
-        .buffers
-        .try_reserve(state.active + state.extra_outputs + 1)
-        .map_err(|_| reason(5, stage, "$.owner"))?;
-    allocations::growth(
-        Kind::Native,
-        buffer_capacity * size_of::<u64>(),
-        state.buffers.capacity() * size_of::<u64>(),
-    );
-    let slot = runtime::reserve_buffer().map_err(|_| reason(5, stage, "$.buffer"))?;
+    if buffer_capacity < state.buffers.len() + state.active + state.extra_outputs + 1 {
+        state
+            .buffers
+            .try_reserve(state.active + state.extra_outputs + 1)
+            .map_err(|_| reason(5, stage, "$.owner"))?;
+        allocations::growth(
+            Kind::Native,
+            buffer_capacity * size_of::<u64>(),
+            state.buffers.capacity() * size_of::<u64>(),
+        );
+    }
+    let slot = runtime::reserve_with_header(state.header.take())
+        .map_err(|_| reason(5, stage, "$.buffer"))?;
     let compact = match state.compact.take() {
         Some(writer) => writer,
         None => {
@@ -468,9 +556,8 @@ pub(super) fn reserve(
     if batch {
         state.batches += 1;
     }
-    Ok(Credit {
-        ledger: Arc::downgrade(ledger),
-        counters: Arc::clone(counters),
+    Ok(Reservation {
+        accounting: accounting(),
         owner,
         batch,
         slot: Some(slot),
@@ -511,12 +598,21 @@ pub struct PoolBudget {
 
 impl PoolBudget {
     pub fn set_leased(&mut self, leased: bool) -> Result<(), u32> {
+        self.transition(leased, false).map(drop)
+    }
+    pub(super) fn return_if_open(&mut self) -> Result<bool, u32> {
+        self.transition(false, true)
+    }
+    fn transition(&mut self, leased: bool, require_open: bool) -> Result<bool, u32> {
         if self.leased == leased {
-            return Ok(());
+            return Ok(true);
         }
         let ledger = self.ledger.upgrade().ok_or(4u32)?;
         let mut records = lock(&ledger);
         let state = records.state(self.owner)?;
+        if require_open && state.closing {
+            return Ok(false);
+        }
         if leased && state.closing {
             return Err(4);
         }
@@ -531,7 +627,7 @@ impl PoolBudget {
             state.participants[Participant::PoolIdle as usize] += 1;
         }
         self.leased = leased;
-        Ok(())
+        Ok(true)
     }
 }
 

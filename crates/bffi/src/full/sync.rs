@@ -123,6 +123,23 @@ pub struct Counters {
 
 type CloseParticipant = fn(&Runtime, Owner) -> Result<(), u32>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiverKind {
+    None,
+    Read,
+    Write,
+    Consume,
+}
+
+struct ClassRoute {
+    class: u32,
+    offset: usize,
+    receiver: ReceiverKind,
+    sync: bool,
+    empty: bool,
+    u32_result: bool,
+}
+
 struct ClassTarget {
     index: u32,
     this: u64,
@@ -135,6 +152,10 @@ fn owner_ticket(raw: u64, stage: &str) -> Result<Owner, Failure> {
 
 pub struct Runtime {
     artifact: Arc<Artifact>,
+    direct_routes: Box<[bool]>,
+    class_routes: Box<[ClassRoute]>,
+    task_routes: Box<[bool]>,
+    batch_paths: [String; 32],
     bindings: &'static [Binding],
     pub(super) classes: &'static [instance::Class],
     pub(super) handoffs: instance::Handoffs,
@@ -386,18 +407,47 @@ impl Runtime {
                 return Err("full-1 binding and sealed projection disagree");
             }
         }
+        use super::shape::{list, member, word};
+        let task_routes = rows
+            .iter()
+            .map(|row| word(&row.row, "mode") == "task")
+            .collect();
+        let mut class_routes = Vec::with_capacity(rows.len() - bindings.len());
         let mut rows = rows[bindings.len()..].iter();
         for (index, class) in classes.iter().enumerate() {
-            for binding in class.rows {
+            for (offset, binding) in class.rows.iter().enumerate() {
                 let row = rows.next().ok_or("missing class row")?;
                 if row.class_index != Some(index as u32)
                     || row.row != (binding.descriptor)(&families)
                 {
                     return Err("full-1 class binding and sealed projection disagree");
                 }
+                let result = member(&row.row, "result");
+                let receiver = match word(&row.row, "receiver") {
+                    "none" => ReceiverKind::None,
+                    "read" => ReceiverKind::Read,
+                    "write" => ReceiverKind::Write,
+                    "take" | "box" => ReceiverKind::Consume,
+                    _ => return Err("unknown sealed receiver"),
+                };
+                class_routes.push(ClassRoute {
+                    class: index as u32,
+                    offset,
+                    receiver,
+                    sync: word(&row.row, "mode") == "sync",
+                    empty: list(member(&row.row, "params")).is_empty(),
+                    u32_result: word(result, "kind") == "scalar" && word(result, "repr") == "u32",
+                });
             }
         }
         Ok(Self {
+            task_routes,
+            class_routes: class_routes.into_boxed_slice(),
+            direct_routes: artifact.projection().rows.iter().take(bindings.len()).map(|row| {
+                let Descriptor::Object(fields) = &row.row else { return false; };
+                matches!(fields.get("route"), Some(Descriptor::Text(route)) if route == "direct")
+            }).collect(),
+            batch_paths: std::array::from_fn(|i| value::at("$.batch", i)),
             artifact: Arc::new(artifact),
             bindings,
             classes,
@@ -605,13 +655,13 @@ impl Runtime {
         Ok(Handle::from_raw(ticket))
     }
 
-    pub(super) unsafe fn boundary(
+    pub(super) unsafe fn boundary<'a>(
         &self,
         owner: u64,
         out: *mut u64,
         err: *mut u64,
         stage: &str,
-        work: impl FnOnce(&mut Option<Credit>) -> Result<u64, Failure>,
+        work: impl FnOnce(&mut Option<owner::Reservation<'a>>) -> Result<u64, Failure>,
     ) -> u32 {
         self.counters.entries.fetch_add(1, Relaxed);
         if out.is_null() || err.is_null() || out == err {
@@ -687,15 +737,7 @@ impl Runtime {
         out: *mut u64,
         err: *mut u64,
     ) -> u32 {
-        let stage = if self
-            .artifact
-            .projection()
-            .rows
-            .get(index as usize)
-            .is_some_and(|row| {
-                matches!(&row.row, Descriptor::Object(fields)
-                if matches!(fields.get("mode"), Some(Descriptor::Text(mode)) if mode == "task"))
-            }) {
+        let stage = if self.task_routes.get(index as usize) == Some(&true) {
             "async.attach"
         } else {
             "sync.call"
@@ -705,13 +747,7 @@ impl Runtime {
         unsafe {
             self.boundary(owner, out, err, stage, |credit| {
                 *credit = Some(self.reserve_transient(owner, false, stage)?);
-                if self
-                    .artifact
-                    .projection()
-                    .rows
-                    .get(index as usize)
-                    .is_some_and(|row| row.class_index.is_some())
-                {
+                if (self.bindings.len()..self.task_routes.len()).contains(&(index as usize)) {
                     let frame = input(p, len, WIRE_BYTES, stage)?;
                     let target = ClassTarget { index, this };
                     return self.class_call(owner, target, frame, None, credit, stage);
@@ -741,7 +777,10 @@ impl Runtime {
                         credit,
                     );
                 }
-                let mut writer = self.result_writer(binding.result_bytes, stage, "$.result")?;
+                let mut writer = match self.spare_frame(binding.result_bytes) {
+                    Some(frame) => Writer::from_reserved(frame, binding.result_bytes),
+                    None => self.result_writer(binding.result_bytes, stage, "$.result")?,
+                };
                 let context = self.context(token);
                 if let Err(failure) = (binding.run)(
                     frame,
@@ -779,32 +818,33 @@ impl Runtime {
         credit: &mut Option<Credit>,
         stage: &str,
     ) -> Result<u64, Failure> {
-        use super::shape::word;
         let ClassTarget { index, this } = target;
         let projection = self.artifact.projection();
         let row = projection
             .rows
             .get(index as usize)
             .ok_or_else(|| reason(11, stage, "$.index"))?;
-        let class = row
-            .class_index
+        let route = (index as usize)
+            .checked_sub(self.bindings.len())
+            .and_then(|i| self.class_routes.get(i))
             .ok_or_else(|| reason(11, stage, "$.index"))?;
-        let first = projection
-            .rows
-            .partition_point(|row| row.class_index.is_none_or(|id| id < class));
-        let binding = &self.classes[class as usize].rows[index as usize - first];
-        let receiver = word(&row.row, "receiver");
+        let class = route.class;
+        let binding = &self.classes[class as usize].rows[route.offset];
+        let receiver = route.receiver;
         if row.entry == Entry::PoolAcquire
             || (row.entry == Entry::Exclusive) != admitted.is_some()
-            || (receiver == "none") != (this == 0)
+            || (receiver == ReceiverKind::None) != (this == 0)
         {
             return Err(reason(11, stage, "$.self"));
         }
         self.count_frame(frame.len());
         let shape = Shape::new(&self.artifact);
-        shape
-            .args(&row.row, frame)
-            .map_err(|invalid| error::invalid(&invalid, stage, None))?;
+        if route.empty {
+            Shape::empty_args(frame)
+        } else {
+            shape.args(&row.row, frame)
+        }
+        .map_err(|invalid| error::invalid(&invalid, stage, None))?;
         let context = self.context(owner_ticket(owner, stage)?);
         let codec = delivery::Codec {
             artifact: Arc::clone(&self.artifact),
@@ -817,7 +857,7 @@ impl Runtime {
         let fail = |code| reason(code, stage, "$.self");
         let token = context.owner;
         let _owner = OwnerScope::enter(token);
-        if word(&row.row, "mode") != "sync" {
+        if !route.sync {
             return self.start_delivery(
                 owner,
                 index as usize,
@@ -838,7 +878,7 @@ impl Runtime {
             );
         }
         let mut writer = self.result_writer(binding.result_bytes, stage, "$.result")?;
-        let instance_credit = if receiver == "none" {
+        let instance_credit = if receiver == ReceiverKind::None {
             Some(
                 self.participate(token, Participant::Instance)
                     .map_err(fail)?,
@@ -847,21 +887,26 @@ impl Runtime {
             None
         };
         let result = match (receiver, admitted) {
-            ("none", None) => prepared(instance::Receiver::None, codec, &mut writer),
-            ("read", None) => self
+            (ReceiverKind::None, None) => prepared(instance::Receiver::None, codec, &mut writer),
+            (ReceiverKind::Read, None) => self
                 .instance_read(token, class, this, |value| {
                     prepared(instance::Receiver::Read(value), codec, &mut writer)
                 })
                 .map_err(fail)?,
-            ("write" | "take" | "box", Some(admitted)) => self
-                .instance_exclusive(token, class, this, receiver != "write", admitted, |value| {
-                    prepared(value, codec, &mut writer)
-                })
+            (ReceiverKind::Write | ReceiverKind::Consume, Some(admitted)) => self
+                .instance_exclusive(
+                    token,
+                    class,
+                    this,
+                    receiver != ReceiverKind::Write,
+                    admitted,
+                    |value| prepared(value, codec, &mut writer),
+                )
                 .map_err(fail)?,
             _ => return Err(reason(11, stage, "$.self")),
         };
         match result {
-            Ok(instance::Output::Instance(value)) if receiver == "none" => {
+            Ok(instance::Output::Instance(value)) if receiver == ReceiverKind::None => {
                 if self.is_closing(token).map_err(fail)? {
                     return Err(fail(4));
                 }
@@ -873,10 +918,13 @@ impl Runtime {
                 )
                 .map_err(fail)
             }
-            Ok(instance::Output::Frame) if receiver != "none" => {
-                shape
-                    .result(&row.row, writer.bytes())
-                    .map_err(|e| error::encoding(&e, stage, None))?;
+            Ok(instance::Output::Frame) if receiver != ReceiverKind::None => {
+                if route.u32_result {
+                    Shape::u32_result(writer.bytes())
+                } else {
+                    shape.result(&row.row, writer.bytes())
+                }
+                .map_err(|e| error::encoding(&e, stage, None))?;
                 Ok(credit
                     .as_mut()
                     .ok_or_else(|| reason(19, stage, "$.result"))?
@@ -966,19 +1014,27 @@ impl Runtime {
             self.boundary(raw_owner, out, err, stage, |credit| {
                 let fail = |code| reason(code, stage, "$.instance");
                 let owner = Owner::from_parts(NonZeroU64::new(raw_owner).ok_or_else(|| fail(3))?);
+                if matches!(op, "pool_acquire" | "pool_return") {
+                    *credit = owner::pool(&self.ledger, &self.counters, owner, stage)?;
+                    let closing = credit.is_none();
+                    if op == "pool_acquire" {
+                        if closing {
+                            return Err(reason(4, stage, "$.pool"));
+                        }
+                        return self.acquire_pool(owner, mode);
+                    }
+                    if ticket == 0 {
+                        return Err(fail(3));
+                    }
+                    return self.return_pool(owner, ticket, closing).map(|()| 0);
+                }
                 let closing = self.is_closing(owner).map_err(fail)?;
                 if !closing && !matches!(op, "release" | "weak_release" | "instance_revoke_export")
                 {
                     *credit = Some(self.reserve_transient(raw_owner, false, stage)?);
                 }
-                if op == "pool_acquire" {
-                    return self.acquire_pool(owner, mode);
-                }
                 if ticket == 0 {
                     return Err(fail(3));
-                }
-                if op == "pool_return" {
-                    return self.return_pool(owner, ticket).map(|()| 0);
                 }
                 match op {
                     "release" => self.release_instance(owner, ticket).map(|()| 0),
@@ -1016,20 +1072,11 @@ impl Runtime {
         // SAFETY: The caller keeps the disjoint ABI slots writable across body execution.
         unsafe {
             self.boundary(owner, out, err, stage, |credit| {
-                *credit = Some(self.reserve_transient(owner, false, stage)?);
-                let row = self
-                    .artifact
-                    .projection()
-                    .rows
-                    .get(index as usize)
-                    .ok_or_else(|| reason(11, stage, "$.index"))?;
-                let Descriptor::Object(row) = &row.row else {
-                    return Err(reason(19, stage, "$.index"));
-                };
-                if !matches!(row.get("route"), Some(Descriptor::Text(route)) if route == "direct") {
+                let token = owner_ticket(owner, stage)?;
+                *credit = Some(owner::direct(&self.ledger, &self.counters, token, stage)?);
+                if self.direct_routes.get(index as usize) != Some(&true) {
                     return Err(reason(11, stage, "$.index"));
                 }
-                let token = owner_ticket(owner, stage)?;
                 let _owner = OwnerScope::enter(token);
                 body().map_err(|e| error::invalid(&e, stage, None))
             })
@@ -1090,6 +1137,19 @@ impl Runtime {
         result_writer(&self.counters, max, stage, path)
     }
 
+    fn spare_frame(&self, size: usize) -> Option<Vec<u8>> {
+        if size <= BATCH_IN {
+            return None;
+        }
+        let frame = self
+            .ledger()
+            .spare_frame
+            .take_if(|v| v.capacity() >= size)?;
+        // Logical reservation remains observable even when no storage grows.
+        self.counters.reserve_bytes.fetch_add(size as u64, Relaxed);
+        Some(frame)
+    }
+
     fn run_batch(
         &self,
         row: &Descriptor,
@@ -1109,7 +1169,7 @@ impl Runtime {
         let mut ranges = [(0, 0); 32];
         for (i, (start, end)) in ranges[..count].iter_mut().enumerate() {
             *start = frame.len() - reader.remaining().len();
-            (binding.preflight)(&mut reader, &value::at(path, i)).map_err(invalid)?;
+            (binding.preflight)(&mut reader, &self.batch_paths[i]).map_err(invalid)?;
             *end = frame.len() - reader.remaining().len();
         }
         reader.leave();
@@ -1123,15 +1183,20 @@ impl Runtime {
         if reserve > BATCH_OUT {
             return Err(reason(18, stage, path));
         }
-        let mut output = Vec::new();
-        output
-            .try_reserve_exact(reserve)
-            .map_err(|_| reason(18, stage, path))?;
-        super::allocations::growth(super::allocations::Kind::Frame, 0, output.capacity());
-        self.counters.storage_allocations.fetch_add(1, Relaxed);
-        self.counters
-            .reserve_bytes
-            .fetch_add(reserve as u64, Relaxed);
+        let mut output = if let Some(frame) = self.spare_frame(reserve) {
+            frame
+        } else {
+            let mut output = Vec::new();
+            output
+                .try_reserve_exact(reserve)
+                .map_err(|_| reason(18, stage, path))?;
+            super::allocations::growth(super::allocations::Kind::Frame, 0, output.capacity());
+            self.counters.storage_allocations.fetch_add(1, Relaxed);
+            self.counters
+                .reserve_bytes
+                .fetch_add(reserve as u64, Relaxed);
+            output
+        };
         let mut writer = self.result_writer(binding.result_bytes, stage, path)?;
         let mut short = self.result_writer(compact, stage, path)?;
         output.push(TAG_SEQ);
@@ -1139,20 +1204,20 @@ impl Runtime {
         let mut stopped = false;
         let shape = Shape::new(&self.artifact);
         for (i, &(start, end)) in ranges[..count].iter().enumerate() {
-            let path = value::at(path, i);
+            let path = self.batch_paths[i].as_str();
             let failure;
             let (kind, bytes) = if stopped {
                 (
                     1,
-                    error::compact(&mut short, 17, "batch.skipped", "skipped", &path),
+                    error::compact(&mut short, 17, "batch.skipped", "skipped", path),
                 )
             } else {
                 writer.reset();
-                let result = safe("batch.item", &path, || {
+                let result = safe("batch.item", path, || {
                     (binding.run)(
                         &frame[start..end],
                         "batch.item",
-                        Some(&path),
+                        Some(path),
                         self.has_stack(),
                         &self.families,
                         context,
@@ -1161,7 +1226,7 @@ impl Runtime {
                 })
                 .map_err(|failure| match shape.failure(row, &failure) {
                     Ok(()) => failure,
-                    Err(invalid) => error::encoding(&invalid, "batch.item", Some(&path)),
+                    Err(invalid) => error::encoding(&invalid, "batch.item", Some(path)),
                 });
                 match result {
                     Ok(()) if writer.bytes().len() <= width => (0, writer.bytes()),
@@ -1178,7 +1243,7 @@ impl Runtime {
                         stopped = true;
                         (
                             1,
-                            error::compact(&mut short, 18, "batch.item", "result storage", &path),
+                            error::compact(&mut short, 18, "batch.item", "result storage", path),
                         )
                     }
                 }
@@ -1481,6 +1546,11 @@ impl Runtime {
                     let ready = state.outstanding() == 0 && state.batches == 0;
                     if ready {
                         ledger.owners.remove(&owner);
+                        if ledger.owners.is_empty() {
+                            let spare = ledger.spare_frame.take();
+                            drop(ledger);
+                            drop(spare);
+                        }
                         owner::untrack_owner(owner);
                     }
                     return Ok(u64::from(ready));
@@ -1616,6 +1686,26 @@ impl Runtime {
             self.counters
                 .copy_bytes
                 .fetch_add(bytes.as_slice().len() as u64, Relaxed);
+            // Never retain an alias, a live ticket or a large used payload.
+            if bytes.len() <= 16 * 1024
+                && let Ok(unique) = Arc::try_unwrap(bytes)
+            {
+                let mut frame = unique.into_vec();
+                if (BATCH_IN + 1..=WIRE_BYTES).contains(&frame.capacity()) {
+                    frame.clear();
+                    let mut ledger = self.ledger();
+                    if !ledger.owners.is_empty()
+                        && ledger
+                            .spare_frame
+                            .as_ref()
+                            .is_none_or(|old| old.capacity() < frame.capacity())
+                    {
+                        let old = ledger.spare_frame.replace(frame);
+                        drop(ledger);
+                        drop(old);
+                    }
+                }
+            }
         }
         code.as_u32()
     }

@@ -448,6 +448,15 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
             // SAFETY: installed pages live until `Drop`.
             return &unsafe { &*existing }[offset];
         }
+        self.allocate_missing_page(index)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn allocate_missing_page(&self, index: u32) -> &SlotCell<T> {
+        let page_idx = index as usize / PAGE;
+        let offset = index as usize % PAGE;
+        let page_slot = &self.pages[page_idx];
         // SAFETY: `array::from_fn` fully initialises the page; cells hold
         // no `T` values yet, so nothing is leaked on the losing CAS path.
         let page = Box::into_raw(Box::new(std::array::from_fn::<_, PAGE, _>(|_| {

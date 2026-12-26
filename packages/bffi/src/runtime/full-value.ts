@@ -71,30 +71,49 @@ function range(path: string, reason: string, limit?: number): never {
 }
 const at = (path: string, position: number) => `${path}[${position}]`;
 
-export function fullScalar(repr: Repr, value: unknown, path: string): number | bigint | boolean {
+type ScalarCheck = (value: unknown, path: string) => number | bigint | boolean;
+function scalarCheck(repr: Repr): ScalarCheck {
   switch (repr) {
     case "bool":
-      if (typeof value !== "boolean") return invalid(path, "expected boolean");
-      return value;
+      return (value, path) => (typeof value === "boolean" ? value : invalid(path, "expected boolean"));
     case "i64":
     case "u64": {
-      if (typeof value !== "bigint") return invalid(path, "expected bigint");
       const min = repr === "i64" ? -(1n << 63n) : 0n;
       const max = repr === "i64" ? (1n << 63n) - 1n : U64_MAX;
-      if (value < min || value > max) return range(path, "integer range");
-      return value;
+      return (value, path) => {
+        if (typeof value !== "bigint") return invalid(path, "expected bigint");
+        if (value < min || value > max) return range(path, "integer range");
+        return value;
+      };
     }
     case "f32":
     case "f64":
-      if (typeof value !== "number") return invalid(path, "expected number");
-      return repr === "f32" ? Math.fround(value) : value;
+      return (value, path) => {
+        if (typeof value !== "number") return invalid(path, "expected number");
+        return repr === "f32" ? Math.fround(value) : value;
+      };
     default: {
-      if (typeof value !== "number") return invalid(path, "expected number");
       const [min, max] = limits[repr];
-      if (!Number.isInteger(value) || value < min || value > max) return range(path, "integer range");
-      return value === 0 ? 0 : value;
+      return (value, path) => {
+        if (typeof value !== "number") return invalid(path, "expected number");
+        if (!Number.isInteger(value) || value < min || value > max) return range(path, "integer range");
+        return value === 0 ? 0 : value;
+      };
     }
   }
+}
+const scalarChecks = Object.fromEntries(
+  [...Object.keys(widths), "bool"].map((repr) => [repr, scalarCheck(repr as Repr)]),
+) as Record<Repr, ScalarCheck>;
+export function fullScalar(repr: Repr, value: unknown, path: string) {
+  return scalarChecks[repr](value, path);
+}
+export function bindScalar(repr: Repr, path: string) {
+  const check = scalarChecks[repr];
+  return (value: unknown) => {
+    const result = check(value, path);
+    return typeof result === "boolean" ? Number(result) : result;
+  };
 }
 
 function nonzero<N extends Integer>(repr: N, value: unknown, path: string): Branded<N, Numeric<N>> {
@@ -300,6 +319,13 @@ function orderedKey(reader: Reader, start: number, previous: Uint8Array | undefi
   return bytes;
 }
 
+function canonicalFloat(view: DataView, offset: number, repr: "u32" | "f32" | "f64", path: string) {
+  const value = view.getFloat64(offset, true);
+  const canonical = fullScalar(repr, value, path);
+  if (Number.isNaN(value) ? view.getBigUint64(offset, true) !== NAN : !Object.is(value, canonical))
+    return invalid(path, "noncanonical scalar");
+  return value;
+}
 function readScalar(r: Reader, repr: Repr, path: string) {
   switch (repr) {
     case "i64":
@@ -319,11 +345,7 @@ function readScalar(r: Reader, repr: Repr, path: string) {
     case "u32": {
       r.tag(TAG.f64, path);
       const offset = r.take(8, path);
-      const value = r.view.getFloat64(offset, true);
-      const canonical = fullScalar(repr, value, path);
-      if (Number.isNaN(value) ? r.view.getBigUint64(offset, true) !== NAN : !Object.is(value, canonical))
-        return invalid(path, "noncanonical scalar");
-      return value;
+      return canonicalFloat(r.view, offset, repr, path);
     }
     default:
       r.tag(TAG.i32, path);
@@ -348,6 +370,18 @@ function textPlan(value: unknown, path: string, budget: Budget, cstring = false)
       budget.copies.writeBytes += size;
     }
   });
+}
+
+function snapshotBytes(value: unknown, path: string, b: Budget) {
+  if (!(value instanceof Uint8Array)) return invalid(path, "expected Uint8Array");
+  storage(value, path);
+  b.charge(5 + value.length, path);
+  const snapshot = new Uint8Array(value);
+  if (b.copies && snapshot.length) {
+    b.copies.snapshots++;
+    b.copies.snapshotBytes += snapshot.length;
+  }
+  return snapshot;
 }
 
 export function fullValueCodec(contract: Pick<FullContract, "types">, validateHandle?: ValidateHandle) {
@@ -476,15 +510,7 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
       case "utf8":
         return textPlan(value, path, b, cstring);
       case "bytes": {
-        if (!(value instanceof Uint8Array)) return invalid(path, "expected Uint8Array");
-        storage(value, path);
-        b.charge(5 + value.length, path);
-        const snapshot = new Uint8Array(value);
-        if (b.copies && snapshot.length) {
-          b.copies.snapshots++;
-          b.copies.snapshotBytes += snapshot.length;
-        }
-        return block(TAG.bytes, snapshot, b.copies);
+        return block(TAG.bytes, snapshotBytes(value, path, b), b.copies);
       }
       case "duration": {
         const fields = dictionary(value, path);
@@ -732,6 +758,7 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
 
   // Accept the readonly parameter rows held in the verified projection.
   type Params = FullContract["functions"][number]["params"];
+  const emptyRecord = container(TAG.record, 0, []);
   function argumentsPlan(params: Params, values: unknown, path: string, budget: Budget, depth: number) {
     const items = dense(values, path);
     if (items.length !== params.length) return invalid(path, "wrong argument count");
@@ -777,6 +804,14 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
       );
     },
     decode(type: Type, bytes: Uint8Array, parent?: Reader) {
+      if (
+        !parent &&
+        type.kind === "scalar" &&
+        type.repr === "u32" &&
+        bytes.length === 9 &&
+        bytes[0] === TAG.f64
+      )
+        return canonicalFloat(new DataView(bytes.buffer, bytes.byteOffset, 9), 1, type.repr, "$.result");
       const budget = parent?.budget ?? new Budget(fullLimits.wireBytes);
       if (!parent) budget.charge(bytes.length, "$.result");
       const r = new Reader(bytes, budget, parent ? 1 : 0);
@@ -794,11 +829,35 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
       use: (bytes: Uint8Array<ArrayBuffer>) => T,
       copies?: FullFrameCopies,
     ) {
-      return withPlan(
-        argumentsPlan(params, values, "$.args", new Budget(fullLimits.wireBytes, copies), 0),
-        rent,
-        use,
-      );
+      if (params.length === 0 && dense(values, "$.args").length === 0)
+        return withPlan(emptyRecord, rent, use);
+      const budget = new Budget(fullLimits.wireBytes, copies);
+      if (params.length === 1 && params[0]?.type.kind === "bytes") {
+        const path = "$.args";
+        const items = dense(values, path);
+        if (items.length !== 1) return invalid(path, "wrong argument count");
+        budget.node(path);
+        budget.container(1, 0, path);
+        budget.charge(5, path);
+        const value = item(items, 0, path);
+        budget.node("$.args[0]");
+        const bytes = snapshotBytes(value, "$.args[0]", budget);
+        return rent(10 + bytes.length, (frame) => {
+          if (frame.length !== 10 + bytes.length) throw new RangeError("Invalid frame size");
+          const view = new DataView(frame.buffer, frame.byteOffset, frame.length);
+          view.setUint8(0, TAG.record);
+          view.setUint32(1, 1, true);
+          view.setUint8(5, TAG.bytes);
+          view.setUint32(6, bytes.length, true);
+          frame.set(bytes, 10);
+          if (copies && bytes.length) {
+            copies.writes++;
+            copies.writeBytes += bytes.length;
+          }
+          return use(frame);
+        });
+      }
+      return withPlan(argumentsPlan(params, values, "$.args", budget, 0), rent, use);
     },
     batch(params: Params, values: readonly unknown[]) {
       return materialize(batchPlan(params, values));

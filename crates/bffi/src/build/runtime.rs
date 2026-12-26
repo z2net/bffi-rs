@@ -134,6 +134,12 @@ pub struct ReservedBuffer {
 }
 
 impl ReservedBuffer {
+    /// Release the physical slot immediately. Only the unpublished, empty
+    /// allocation can be retained for another admission.
+    pub(crate) fn cancel(self) -> Arc<CopiedBuf> {
+        self.bytes
+    }
+
     pub fn publish(mut self, bytes: Vec<u8>) -> Handle {
         // Only reserve_buffer constructs this private Arc and no reference escapes
         // before publication. Cancel the reservation if uniqueness is ever lost.
@@ -147,13 +153,19 @@ impl ReservedBuffer {
 
 #[doc(hidden)]
 pub fn reserve_buffer() -> Result<ReservedBuffer, BuildError> {
+    reserve_with_header(None)
+}
+
+pub(crate) fn reserve_with_header(
+    header: Option<Arc<CopiedBuf>>,
+) -> Result<ReservedBuffer, BuildError> {
     tables()?;
     let slot = Registry::global()
         .reserve_transient::<CopiedBuf>()
         .map_err(|_| BuildError::TableFull(BUFFER_TAG))?;
     Ok(ReservedBuffer {
         slot,
-        bytes: Arc::new(CopiedBuf::default()),
+        bytes: header.unwrap_or_default(),
     })
 }
 

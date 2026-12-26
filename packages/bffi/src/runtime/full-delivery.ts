@@ -102,13 +102,20 @@ export function openFullSession(
   let cleanup = 0;
   const errors = { taskErrors: 0n, streamItemErrors: 0n, streamProducerErrors: 0n };
 
-  function run<T>(start: () => T): T {
+  function enter() {
     if (phase !== "open") throw known(4, "sync.call", "owner is closing");
     active++;
+  }
+  function leave() {
+    active--;
+  }
+  const scope = { enter, leave };
+  function run<T>(start: () => T): T {
+    enter();
     try {
       return start();
     } finally {
-      active--;
+      leave();
     }
   }
   function defer(trampoline: FullTrampoline) {
@@ -536,6 +543,7 @@ export function openFullSession(
     bind(row: Row) {
       if (row.classIndex !== null || row.entry !== "call") throw new TypeError("expected a free row");
       if (row.row.mode === "sync") {
+        if (row.row.route === "direct") return sync.bind(row, false, scope);
         const call = sync.bind(row);
         return (...args: unknown[]) => run(() => call(...args));
       }

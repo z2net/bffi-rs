@@ -122,6 +122,13 @@ export function fullClasses(
     });
   }
 
+  const empty: readonly unknown[] = [];
+  const shapes = contract.classes.map((klass: Class, classIndex: number) => {
+    const members = rows.filter((row) => row.classIndex === classIndex && row.row.receiver !== "none");
+    const callable = members.find((row) => row.row.name === "invoke");
+    const getterIds = new Set(klass.getters.map((getter) => getter.id));
+    return { members, callable, getterIds };
+  });
   function wrap(classIndex: number, klass: Class, raw: bigint): Wrapper {
     const state = managed();
     const use = <T>(work: () => T) =>
@@ -142,8 +149,9 @@ export function fullClasses(
           throw error;
         }
       });
-    const members = rows.filter((row) => row.classIndex === classIndex && row.row.receiver !== "none");
-    const callable = members.find((row) => row.row.name === "invoke");
+    const shape = shapes[classIndex];
+    if (!shape) throw new TypeError("unknown class");
+    const { members, callable, getterIds } = shape;
     const wrapper = (
       klass.flavor === "callable" && callable
         ? (...args: unknown[]) => invoke(callable, args)
@@ -160,13 +168,12 @@ export function fullClasses(
       release: { value: drop, enumerable: true },
       [Symbol.dispose]: { value: drop },
     });
-    const getterIds = new Set(klass.getters.map((getter) => getter.id));
     for (const row of members) {
       Object.defineProperty(
         wrapper,
         row.row.name,
         getterIds.has(row.row.id)
-          ? { get: () => invoke(row, []) }
+          ? { get: () => invoke(row, empty) }
           : { value: (...args: unknown[]) => invoke(row, args) },
       );
     }

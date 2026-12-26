@@ -1,5 +1,5 @@
 import { fullLimits, type FullContract, type FullProjection } from "../codegen/full.ts";
-import { fullScalar, fullValueCodec, fullWireTags as tag } from "./full-value.ts";
+import { bindScalar, fullValueCodec, fullWireTags as tag } from "./full-value.ts";
 import { WireScratchPool } from "./wire-pool.ts";
 
 type IndexedRow = FullProjection["rows"][number];
@@ -252,19 +252,29 @@ export function makeFullSync(
   };
   const primary = allocate();
   let active = false;
-  function withSlots<T>(run: (slots: Pair) => T): T {
-    const nested = active;
-    const slots = nested ? allocate() : primary;
+  function acquireSlots() {
+    const slots = active ? allocate() : primary;
     active = true;
     stats.peakSlotDepth = Math.max(stats.peakSlotDepth, ++stats.slotDepth);
     slots.out[0] = 0n;
     slots.err[0] = 0n;
+    return slots;
+  }
+  function restoreSlots(slots: Pair) {
+    active = slots !== primary;
+    stats.slotDepth--;
+  }
+  function withSlots<T>(run: (slots: Pair) => T): T {
+    const slots = acquireSlots();
     try {
       return run(slots);
     } finally {
-      active = nested;
-      stats.slotDepth--;
+      restoreSlots(slots);
     }
+  }
+  function transportFailure(stage: string, cause: unknown): never {
+    uncertain();
+    throw fullTransportError(stage, cause, true);
   }
 
   function uncertain() {
@@ -277,8 +287,7 @@ export function makeFullSync(
     try {
       return call();
     } catch (cause) {
-      uncertain();
-      throw fullTransportError(stage, cause, true);
+      return transportFailure(stage, cause);
     }
   }
 
@@ -536,67 +545,82 @@ export function makeFullSync(
     );
   }
 
-  function directCall(
+  function bindDirect(
     row: IndexedRow,
     call: NonNullable<ReturnType<FullSyncTransport["direct"]>>,
-    args: readonly unknown[],
+    scope?: { enter(): void; leave(): void },
   ) {
     const stage = "sync.call";
-    const params = row.row.params;
-    if (args.length !== params.length) throw new TypeError("$.args wrong argument count");
-    const scalar = (index: number): number | bigint => {
-      const type = params[index]?.type;
-      if (type?.kind !== "scalar") throw new TypeError("invalid direct projection");
-      const value = fullScalar(type.repr, args[index], `$.args[${index}]`);
-      return typeof value === "boolean" ? Number(value) : value;
+    const type = row.row.result;
+    const checks = row.row.params.map(({ type: input }, index) => {
+      if (input.kind !== "scalar") throw new TypeError("invalid direct projection");
+      return bindScalar(input.repr, `$.args[${index}]`);
+    });
+    const invalidResult = (): never => {
+      throw fullTransportError(stage, "noncanonical direct result");
     };
-    return withSlots((slots) => {
-      const raw = (() => {
-        switch (params.length) {
-          case 0:
-            return entered(stage, () => call(owner, slots.out, slots.err));
-          case 1: {
-            const a = scalar(0);
-            return entered(stage, () => call(owner, a, slots.out, slots.err));
-          }
-          case 2: {
-            const a = scalar(0),
-              b = scalar(1);
-            return entered(stage, () => call(owner, a, b, slots.out, slots.err));
-          }
-          default:
-            throw new TypeError("invalid direct arity");
-        }
-      })();
-      const result = response(raw, null, slots, stage, false) as bigint;
-      const type = row.row.result;
-      if (type.kind === "unit" && result === 0n) return undefined;
+    function decoder(): (result: bigint) => unknown {
+      if (type.kind === "unit") return (result) => (result === 0n ? undefined : invalidResult());
       if (type.kind === "scalar") {
         switch (type.repr) {
           case "i64":
-            return BigInt.asIntN(64, result);
+            return (result) => BigInt.asIntN(64, result);
           case "u64":
-            return result;
+            return (result) => result;
           case "bool":
-            if (result <= 1n) return result === 1n;
-            break;
+            return (result) => (result <= 1n ? result === 1n : invalidResult());
           case "u32":
-            if (result <= 0xffffffffn) return Number(result);
-            break;
-          case "i32": {
-            const signed = BigInt.asIntN(32, result);
-            if (BigInt.asUintN(64, signed) === result) return Number(signed);
-          }
+            return (result) => (result <= 0xffffffffn ? Number(result) : invalidResult());
+          case "i32":
+            return (result) => {
+              const signed = BigInt.asIntN(32, result);
+              return BigInt.asUintN(64, signed) === result ? Number(signed) : invalidResult();
+            };
         }
       }
-      throw fullTransportError(stage, "noncanonical direct result");
-    });
+      return invalidResult;
+    }
+    const decode = decoder();
+    const [first, second] = checks;
+    if (checks.length > 2) throw new TypeError("invalid direct arity");
+    // An extracted method has no [[Construct]] and the first default keeps length zero.
+    return {
+      direct(a: unknown = undefined, b?: unknown) {
+        scope?.enter();
+        try {
+          if (arguments.length !== checks.length) throw new TypeError("$.args wrong argument count");
+          const slots = acquireSlots();
+          try {
+            const x = first?.(a),
+              y = second?.(b);
+            let status: number;
+            stats.ffiEntries++;
+            try {
+              status =
+                x === undefined
+                  ? call(owner, slots.out, slots.err)
+                  : y === undefined
+                    ? call(owner, x, slots.out, slots.err)
+                    : call(owner, x, y, slots.out, slots.err);
+            } catch (cause) {
+              return transportFailure(stage, cause);
+            }
+            return decode(response(status, null, slots, stage, false) as bigint);
+          } finally {
+            restoreSlots(slots);
+          }
+        } finally {
+          scope?.leave();
+        }
+      },
+    }.direct;
   }
 
+  const invokeBatch = ffi.batch?.bind(ffi);
   function batch(row: IndexedRow, args: readonly unknown[]) {
-    if (!row.row.batch || row.classIndex !== null || row.entry !== "call" || !ffi.batch)
+    if (!row.row.batch || row.classIndex !== null || row.entry !== "call" || !invokeBatch)
       throw new TypeError("invalid batch row");
-    const invokeBatch = ffi.batch.bind(ffi);
+
     const count = args.length;
     const stage = "sync.call";
     return codec.withBatch(
@@ -669,13 +693,17 @@ export function makeFullSync(
     frameCall,
     callbackFrame,
     dispose: () => scratch.close(),
-    bind(row: IndexedRow, forceFrame = false) {
+    bind(
+      row: IndexedRow,
+      forceFrame = false,
+      scope?: { enter(): void; leave(): void },
+    ): (...args: unknown[]) => unknown {
       if (row.entry !== "call" || row.classIndex !== null || row.row.mode !== "sync")
         throw new TypeError("expected free sync row");
       if (row.row.route === "direct" && !forceFrame) {
         const call = ffi.direct(row.index);
         if (!call) throw new TypeError("missing direct symbol");
-        return (...args: unknown[]) => directCall(row, call, args);
+        return bindDirect(row, call, scope);
       }
       return (...args: unknown[]) => frameCall(row, args);
     },

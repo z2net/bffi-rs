@@ -93,6 +93,13 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
           await cp(join(fixture, file), join(root, dir, file), { recursive: true });
         }
       }
+      // Keep Cargo intermediates separate for one crate. Its release alias
+      // has no adjacent deps directory on the next Bun.build.
+      await mkdir(join(root, "math/.cargo"));
+      await Bun.write(
+        join(root, "math/.cargo/config.toml"),
+        '[build]\nbuild-dir = "{workspace-root}/intermediates"\n',
+      );
       await cp(join(fixture, "mixed.rs"), join(root, "mixed/src/lib.rs"));
       await cp(join(fixture, "emit-legacy.rs"), join(root, "mixed/src/bin/emit.rs"));
       for (const file of ["registry", "worker"])

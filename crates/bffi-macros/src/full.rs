@@ -208,7 +208,7 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
             direct_conv.push(quote! {
                 let #slot = match #slot {
                     0 => false, 1 => true,
-                    _ => return Err(value::Invalid::shape(#path, "invalid ABI bool")),
+                    _ => return Err(::bffi::full::value::Invalid::shape(#path, "invalid ABI bool")),
                 };
             });
         } else {
@@ -297,6 +297,10 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
         quote! {
             macro_rules! #direct_macro {
                 ($symbol:ident, $index:literal, $runtime:path, $body:path) => {
+                    /// Invoke this binding directly on its owner thread.
+                    ///
+                    /// # Safety
+                    /// Output slots must be aligned, writable and mutually disjoint for the call.
                     #[unsafe(no_mangle)]
                     pub unsafe extern "C" fn $symbol(owner: u64, #(#direct_slots,)*
                         out: *mut u64, err: *mut u64) -> u32
@@ -304,7 +308,6 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
                         let Ok(runtime) = ($runtime)() else { return 19; };
                         // The ABI caller promises writable slots.
                         unsafe { runtime.direct(owner, $index, out, err, || {
-                            use ::bffi::full::value;
                             #(#direct_conv)*
                             ($body)(#(#names),*)
                         }) }
@@ -324,6 +327,11 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
         quote! {
             macro_rules! #batch_macro {
                 ($runtime:path; $($rest:tt)*) => {
+                    /// Execute a batch of calls on the owner thread.
+                    ///
+                    /// # Safety
+                    /// The input must remain readable and immutable for `len` bytes throughout the call.
+                    /// Output slots must be aligned, writable and disjoint from each other and the input.
                     #[unsafe(no_mangle)]
                     pub unsafe extern "C" fn bffi_full1_batch(owner: u64, index: u32,
                         input: *const u8, len: u64, out: *mut u64, err: *mut u64) -> u32
@@ -333,12 +341,10 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
                     }
                 };
             }
-            pub(crate) use #batch_macro;
         }
     } else {
         quote! {
             macro_rules! #batch_macro { ($runtime:path; $($rest:tt)*) => { $($rest)* }; }
-            pub(crate) use #batch_macro;
         }
     };
     let direct_body = direct.then(|| {
@@ -405,6 +411,8 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
         }
         #direct_export
         #batch_export
+        #[allow(unused_imports, reason = "an earlier batch selector can end the chain")]
+        pub(crate) use #batch_macro;
         #delivery_selectors
     })
 }
@@ -421,6 +429,7 @@ fn select_delivery(name: &Ident, task: bool, stream: bool) -> TokenStream {
             };
             quote! {
                 macro_rules! #name { ($emit:ident; $($rest:tt)*) => { #body }; }
+                #[allow(unused_imports, reason = "an earlier delivery selector can end the chain")]
                 pub(crate) use #name;
             }
         });
@@ -714,6 +723,7 @@ fn delivery_export(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         macro_rules! #direct { ($($ignore:tt)*) => {}; }
         pub(crate) use #direct;
         macro_rules! #batch { ($runtime:path; $($rest:tt)*) => { $($rest)* }; }
+        #[allow(unused_imports, reason = "an earlier batch selector can end the chain")]
         pub(crate) use #batch;
         #selectors
     })
@@ -872,7 +882,13 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
     let mut stream_selectors = Vec::new();
     for (index, Function { path, id }) in functions.into_iter().enumerate() {
         let mut binding = path.clone();
-        let mut emitter = path;
+        // Qualify local macro calls so they resolve through the re-export
+        // even when the macro_rules! definition is in textual scope.
+        let mut emitter = if path.get_ident().is_some() {
+            syn::parse_quote!(super::#path)
+        } else {
+            path
+        };
         let symbol = format_ident!("bffi_full1_direct_{index}");
         let index = index as u32;
         let last = binding
@@ -1000,6 +1016,10 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
         .map(|op| {
             let symbol = format_ident!("bffi_full1_{op}");
             quote! {
+                /// Run an owner control operation.
+                ///
+                /// # Safety
+                /// Output slots must be aligned, writable and mutually disjoint for the call.
                 #[unsafe(no_mangle)]
                 pub unsafe extern "C" fn #symbol(owner: u64, out: *mut u64, err: *mut u64) -> u32 {
                     let Ok(runtime) = runtime() else { return 19; };
@@ -1028,6 +1048,11 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
             _ => (quote!(), quote!(0), quote!(), quote!(::std::ptr::null_mut())),
         };
         quote! {
+            /// Control an asynchronous task.
+            ///
+            /// # Safety
+            /// Output slots must be aligned, writable and mutually disjoint for the call.
+            /// Any nonzero notify address must remain a valid owner-thread TaskNotify through retirement.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn #symbol(owner: u64, ticket: u64, #arg #out err: *mut u64) -> u32 {
                 let Ok(runtime) = runtime() else { return 19; };
@@ -1043,6 +1068,11 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
             _ => (quote!(), quote!(0), quote!(), quote!(::std::ptr::null_mut())),
         };
         quote! {
+            /// Control a stream.
+            ///
+            /// # Safety
+            /// Output slots must be aligned, writable and mutually disjoint for the call.
+            /// Any nonzero wake address must remain a valid owner-thread StreamNotify through retirement.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn #symbol(owner: u64, ticket: u64, #arg #out err: *mut u64) -> u32 {
                 let Ok(runtime) = runtime() else { return 19; };
@@ -1051,6 +1081,7 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
         }
     });
     Ok(quote! {
+        /// Full-1 descriptor emitter and native ABI entry points.
         pub mod module_def {
             use super::*;
             use ::bffi::full::{contract, error, schema, sync};
@@ -1073,7 +1104,6 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
                         classes: CLASSES.iter().map(|class| (class.descriptor)(&families)).collect(),
                         callbacks: vec![#(#callback_descriptors),*],
                         registry: #registry, activity: #activity, native_stack: #native_stack,
-                        ..Default::default()
                     }.artifact(#sha256).map_err(|error| error.to_string())?;
                     contract::require_features(&artifact).map_err(|error| error.to_string())?;
                     sync::Runtime::aggregate(artifact, BINDINGS, CLASSES, families, None).map_err(str::to_owned)
@@ -1085,11 +1115,17 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
                 runtime().map(|runtime| runtime.counters.as_ref())
             }
 
+            /// Write the canonical descriptor used by the native runtime.
             pub fn emit(path: impl AsRef<Path>) -> io::Result<()> {
                 let runtime = runtime().map_err(io::Error::other)?;
                 std::fs::write(path, runtime.artifact().source())
             }
 
+            /// Copy the 64-byte full-1 contract probe.
+            ///
+            /// # Safety
+            /// For capacity at least 64, a non-null output must be writable for 64 bytes
+            /// and must not overlap the runtime probe.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn bffi_contract_probe_v2(out: *mut u8, capacity: u32) -> u32 {
                 if capacity < 64 { return 10; }
@@ -1099,12 +1135,21 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
                 0
             }
 
+            /// Open a full-1 owner on the calling thread.
+            ///
+            /// # Safety
+            /// Output slots must be aligned, writable and mutually disjoint for the call.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn bffi_full1_open(limit: u32, out: *mut u64, err: *mut u64) -> u32 {
                 let Ok(runtime) = runtime() else { return 19; };
                 unsafe { runtime.open(limit, out, err) }
             }
 
+            /// Dispatch a framed call on the owner thread.
+            ///
+            /// # Safety
+            /// The input must remain readable and immutable for `len` bytes throughout the call.
+            /// Output slots must be aligned, writable and disjoint from each other and the input.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn bffi_full1_call(owner: u64, index: u32, this: u64,
                 input: *const u8, len: u64, out: *mut u64, err: *mut u64) -> u32
@@ -1113,18 +1158,28 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
                 unsafe { runtime.call(owner, index, this, input, len, out, err) }
             }
 
+            /// Read the length of a live buffer.
+            ///
+            /// # Safety
+            /// `out` must point to an aligned, writable u64 for the call.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn bffi_full1_buffer_length(owner: u64, ticket: u64, out: *mut u64) -> u32 {
                 let Ok(runtime) = runtime() else { return 19; };
                 unsafe { runtime.buffer_length(owner, ticket, out) }
             }
 
+            /// Copy a buffer and release its ticket.
+            ///
+            /// # Safety
+            /// For a fitting nonempty buffer, `dst` must be writable for the buffer length
+            /// and must not overlap the source.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn bffi_full1_buffer_copy_release(owner: u64, ticket: u64, dst: *mut u8, cap: u64) -> u32 {
                 let Ok(runtime) = runtime() else { return 19; };
                 unsafe { runtime.buffer_copy_release(owner, ticket, dst, cap) }
             }
 
+            /// Release a buffer without copying it.
             #[unsafe(no_mangle)]
             pub extern "C" fn bffi_full1_buffer_free(owner: u64, ticket: u64) -> u32 {
                 let Ok(runtime) = runtime() else { return 19; };
@@ -1150,6 +1205,12 @@ fn instance_export(operation: &str) -> TokenStream {
     let symbol = format_ident!("bffi_full1_{operation}");
     if operation == "exclusive_call" {
         return quote! {
+            /// Dispatch an exclusive instance call.
+            ///
+            /// # Safety
+            /// The input must remain readable and immutable for `len` bytes throughout the call.
+            /// Output slots must be aligned, writable and disjoint from each other and the input.
+            /// The admission slot must initially contain zero.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn #symbol(owner: u64, index: u32, this: u64, frame: *const u8, len: u64,
                 admitted: *mut u32, out: *mut u64, err: *mut u64) -> u32
@@ -1194,6 +1255,10 @@ fn instance_export(operation: &str) -> TokenStream {
         ),
     };
     quote! {
+        /// Run an instance control operation.
+        ///
+        /// # Safety
+        /// Output slots must be aligned, writable and mutually disjoint for the call.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn #symbol(owner: u64, #args #out err: *mut u64) -> u32 {
             let Ok(runtime) = runtime() else { return 19; };
@@ -1206,6 +1271,10 @@ fn callback_export(operation: &str) -> TokenStream {
     let symbol = format_ident!("bffi_full1_{operation}");
     if operation == "callback_fail" {
         return quote! {
+            /// Report a callback failure.
+            ///
+            /// # Safety
+            /// The frame must remain readable and immutable for `len` bytes throughout the call.
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn #symbol(owner: u64, ticket: u64, frame: *const u8, len: u64) -> u32 {
                 let Ok(runtime) = runtime() else { return 19; };
@@ -1242,6 +1311,13 @@ fn callback_export(operation: &str) -> TokenStream {
         ),
     };
     quote! {
+        /// Run a callback control operation.
+        ///
+        /// # Safety
+        /// Output slots must be aligned, writable and mutually disjoint for the call.
+        /// An input frame must remain readable, immutable and disjoint from the slots
+        /// for its declared length. A bound trampoline must match the declared ABI
+        /// and remain callable for the owner lifetime.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn #symbol(owner: u64, #args #slots err: *mut u64) -> u32 {
             let Ok(runtime) = runtime() else { return 19; };

@@ -174,25 +174,33 @@ test("full-1 inspection validates both inputs and reports positional and stable-
   const path = join(dir, "full.json");
   const changed = join(dir, "changed-full.json");
   const parsed = parseFullContract(fullSource);
-  const body: import("../src/codegen/full.ts").FullBody = structuredClone(parsed.contract) as never;
+  const body: import("../src/codegen/full.ts").FullBody = JSON.parse(parsed.canonicalBody);
   const task = body.functions.find((row) => row.id === "task");
   if (task?.result.kind !== "map" || task.result.value.kind !== "tuple") throw new Error("fixture changed");
   task.result.value.items.reverse();
   await Bun.write(path, fullSource);
-  await Bun.write(changed, sealFullContract(body).source);
+  const sealed = sealFullContract(body);
+  await Bun.write(changed, sealed.source);
   const mock = mockFullImage();
   const open = spyOn(ffi, "dlopen").mockImplementation(mock.dlopen as never);
   try {
     const report = await inspectContract(path, { compare: changed });
     expect(report.verification).toBe("unchecked");
+    expect(report.manifest.contractHash).toBe(parsed.contract.contractHash);
+    expect(report.comparison?.otherHash).toBe(sealed.contract.contractHash);
+    expect(sealed.contract.contractHash).not.toBe(parsed.contract.contractHash);
     expect(report.comparison?.changes).toContainEqual(
       expect.objectContaining({
         path: '$.functions["task"].result.value.items[0].kind',
+        before: "fixed",
+        after: "duration",
         classification: "incompatible",
       }),
     );
     expect(mock.counters.dlopen).toBe(0);
     const invalid = join(dir, "invalid-full.json");
+    await Bun.write(invalid, JSON.stringify({ ...parsed.contract, extra: true }));
+    await expect(inspectContract(invalid, { library: path })).rejects.toThrow("schema $.extra UNKNOWN_FIELD");
     await Bun.write(invalid, fullSource + "\n");
     await expect(inspectContract(path, { compare: invalid, library: path })).rejects.toThrow();
     expect(mock.counters.dlopen).toBe(0);

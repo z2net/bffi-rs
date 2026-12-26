@@ -26,6 +26,10 @@ export function current(item: Resolved) {
   return { id, declaration };
 }
 
+export function assetName(item: Resolved, id: string) {
+  return id.slice(0, 24) + "-" + basename(item.artifact);
+}
+
 export function filesFor(asset: string, dts: boolean) {
   return [
     "index.ts",
@@ -95,7 +99,7 @@ function validatedFiles(item: Resolved, dir: string, id: string, declaration?: s
   const expected: Resolved = { ...item, abi, assetBase: declaration ? assetBase : item.assetBase };
   if (declaration && declaration !== (dts ? "surface" : "index.ts"))
     throw new Error("successor declaration does not match its inventory");
-  const asset = id.slice(0, 24) + "-" + basename(item.artifact);
+  const asset = assetName(item, id);
   const names = [...filesFor(asset, dts), inventory];
   if (
     readdirSync(dir).length !== names.length ||
@@ -104,6 +108,16 @@ function validatedFiles(item: Resolved, dir: string, id: string, declaration?: s
     throw new Error("unowned or changed snapshot");
   }
   return names;
+}
+
+export function currentAsset(item: Resolved) {
+  const active = current(item);
+  if (!active) return;
+  const modules = join(item.target, "modules");
+  directory(modules);
+  const dir = join(modules, active.id);
+  validatedFiles(item, dir, active.id, active.declaration);
+  return join(dir, assetName(item, active.id));
 }
 
 function prune(item: Resolved, id: string) {

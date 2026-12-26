@@ -22,13 +22,27 @@ export async function codegen(argv: string[]): Promise<number> {
     return EXIT.usage;
   }
 
+  let stage: "config" | "read" | "generate" | "write" = "config";
   try {
     const { abi, config } = await projectAbi(input, abiFlag(args));
     const runtime = flagString(args, "runtime") ?? config?.generate.runtime;
+    stage = "read";
     const source = abi === 1 ? await Bun.file(input).text() : await readFullSource(input);
-    await Bun.write(out, generate(source, { abi, runtime, features: config?.features }));
+    stage = "generate";
+    const output = generate(source, { abi, runtime, features: config?.features });
+    stage = "write";
+    await Bun.write(out, output);
     return EXIT.ok;
   } catch (error) {
+    const parseError = error instanceof Error && "stage" in error && error.stage === "parse";
+    if (stage === "read" || (stage === "generate" && (error instanceof SyntaxError || parseError))) {
+      const detail =
+        parseError && "reason" in error && typeof error.reason === "string"
+          ? error.reason
+          : describeError(error);
+      writeErr(`codegen: cannot read or parse JSON: ${detail}`);
+      return EXIT.fail;
+    }
     if (isSchemaError(error)) {
       for (const issue of error.issues.slice(0, 8)) {
         writeErr(`codegen ${input} ${issue.path}: ${describeError(issue.message)}`);
@@ -36,7 +50,11 @@ export async function codegen(argv: string[]): Promise<number> {
       writeErr("codegen: fix the Rust descriptors and regenerate loader JSON");
       return EXIT.fail;
     }
-    writeErr(`codegen: ${input} -> ${out}: ${describeError(error)}. Check output permissions and ABI slots`);
+    if (stage === "write") {
+      writeErr(`codegen: ${input} -> ${out}: ${describeError(error)}. Check output permissions`);
+    } else {
+      writeErr(`codegen: ${describeError(error)}`);
+    }
     return EXIT.fail;
   }
 }

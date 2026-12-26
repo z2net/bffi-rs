@@ -3,7 +3,7 @@ import { mkdtemp, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { lstatSync } from "node:fs";
 import { basename, join } from "node:path";
 import { version } from "../../package.json";
-import { current, describe, filesFor, format, inventory, pointerPath } from "./cache.ts";
+import { assetName, current, describe, filesFor, format, inventory, pointerPath } from "./cache.ts";
 import { busy, directory, regular } from "./guard.ts";
 import { declarations, facade } from "./bindings.ts";
 import { failure, type Resolved, type Snapshot } from "./types.ts";
@@ -78,7 +78,7 @@ export function snapshotId(item: Resolved, snapshot: Snapshot) {
 async function commit(item: Resolved, snapshot: Snapshot, id: string) {
   const { alias, target } = item;
   const modules = join(target, "modules");
-  const asset = id.slice(0, 24) + "-" + basename(item.artifact);
+  const asset = assetName(item, id);
   const dir = join(modules, id);
   const entry = join(dir, "index.ts");
   const pointer = pointerPath(item);

@@ -5,6 +5,7 @@ import { directory, guarded, pin } from "./guard.ts";
 import { basename, dirname, join } from "node:path";
 import { buildCrate } from "#bffi/pipeline/build.ts";
 import { buildIdentity, nativeBytes, publish, snapshotId } from "./artifacts.ts";
+import { currentAsset } from "./cache.ts";
 import { generate } from "./bindings.ts";
 import { failure, type Resolved, type Snapshot } from "./types.ts";
 
@@ -31,22 +32,28 @@ export function coordinator<T>() {
 
 // Only remove a verified Cargo release alias, never an arbitrary file
 // placed at its expected path. Cargo may hard-link or copy its deps output.
-async function dropReleaseAlias(path: string) {
+async function dropReleaseAlias(item: Resolved) {
+  const path = item.artifact;
   const parent = dirname(path);
   if (!lstatSync(parent, { throwIfNoEntry: false })) return;
   directory(parent);
   const alias = lstatSync(path, { throwIfNoEntry: false });
   if (!alias) return;
   const deps = join(parent, "deps");
-  directory(deps);
   const source = join(deps, basename(path));
-  const original = lstatSync(source);
+  const hasDeps = lstatSync(deps, { throwIfNoEntry: false });
+  if (hasDeps) directory(deps);
+  const original = hasDeps && lstatSync(source, { throwIfNoEntry: false });
+  // Cargo can store intermediates outside the target directory. Only a
+  // byte-identical published asset can vouch for the alias in their absence.
+  const reference = original ? source : currentAsset(item);
   if (
     !alias.isFile() ||
-    !original.isFile() ||
+    !reference ||
+    (original && !original.isFile()) ||
     !(
-      (alias.ino && alias.ino === original.ino && alias.dev === original.dev) ||
-      readFileSync(source).equals(readFileSync(path))
+      (original && alias.ino && alias.ino === original.ino && alias.dev === original.dev) ||
+      readFileSync(reference).equals(readFileSync(path))
     )
   ) {
     throw new Error(`unrecognized Cargo release alias ${path}`);
@@ -55,13 +62,13 @@ async function dropReleaseAlias(path: string) {
 }
 
 async function compile(item: Resolved): Promise<Snapshot> {
-  const { crateDir, config, artifact } = item;
+  const { crateDir, config } = item;
   const input = join(crateDir, ".bffi", config.files[0] ?? "bffi.api.json");
   let started = false;
   try {
     directory(join(crateDir, ".bffi"), true);
     if (lstatSync(input, { throwIfNoEntry: false })) throw new Error("emitter scratch path already exists");
-    await dropReleaseAlias(artifact);
+    await dropReleaseAlias(item);
     started = true;
     await buildCrate(config, { root: crateDir });
     return { ...(await generate(item, input)), bytes: await nativeBytes(item) };

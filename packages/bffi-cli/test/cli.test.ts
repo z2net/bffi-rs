@@ -46,9 +46,13 @@ describe("bffi CLI exit codes", () => {
   test("unparsable JSON is an input failure (exit 2)", async () => {
     const input = `${dir}/bad.json`;
     await Bun.write(input, "{ not json");
-    const { code, stderr } = run(["codegen", input, "--abi", "1", "-o", `${dir}/out.gen.ts`]);
-    expect(code).toBe(2);
-    expect(stderr).toContain("cannot read or parse JSON");
+    for (const abi of ["1", "2"]) {
+      const { code, stderr } = run(["codegen", input, "--abi", abi, "-o", `${dir}/out.gen.ts`]);
+      expect(code).toBe(2);
+      expect(stderr).toContain("cannot read or parse JSON");
+      expect(stderr).not.toContain("output permissions");
+      expect(stderr).not.toContain("not json");
+    }
   });
 
   test("schema validation failures exit 2 with diagnostics", async () => {

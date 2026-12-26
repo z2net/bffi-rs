@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Compile-only checks for the literal descriptors emitted by v1 codegen.
-import type { ModuleJson, TsOf } from "#bffi";
+import type {
+  CallbackTicket,
+  Duration,
+  FullApi,
+  FullContract,
+  FullTypes,
+  ModuleJson,
+  Task,
+  TsOf,
+  WeakHandle,
+} from "#bffi";
 
 export const schema = {
   bffi: 1,
@@ -64,57 +74,147 @@ export type SequenceChecks = [
 ];
 
 // A sealed generated module uses the same mapped types as a literal IR.
-import type { CallbackTicket, Duration, FullApi, FullContract, FullTypes, Task, WeakHandle } from "#bffi";
 
 const scalar = { kind: "scalar", repr: "u32" } as const;
 const unit = { kind: "unit" } as const;
 const base = {
-  params: [], failure: null, itemFailure: null, mode: "sync", receiver: "none",
-  resource: "buffer", route: "frame", batch: false,
+  params: [],
+  failure: null,
+  itemFailure: null,
+  mode: "sync",
+  receiver: "none",
+  resource: "buffer",
+  route: "frame",
+  batch: false,
 } as const;
 const box = {
-  getters: [], methods: [], release: "release", ownership: "local", clone: false, pool: null,
+  getters: [],
+  methods: [],
+  release: "release",
+  ownership: "local",
+  clone: false,
+  pool: null,
   flavor: "instance",
 } as const;
 const pair = { kind: "tuple", items: [scalar, { kind: "tuple", items: [{ kind: "utf8" }] }] } as const;
 const descriptor = {
-  bffi: 3, abiVersion: 2, wireVersion: 3, errorVersion: 2, profile: "full-1",
-  module: "test", moduleId: "test", contractHash: "type-only", required: [], controls: [],
-  types: [{
-    id: "State", name: "State", kind: "enum", variants: [
-      { id: "Empty", name: "Empty", fields: [] },
-      { id: "Ready", name: "Ready", fields: [{ id: "_0", name: "_0", type: scalar }] },
-    ],
-  }],
+  bffi: 3,
+  abiVersion: 2,
+  wireVersion: 3,
+  errorVersion: 2,
+  profile: "full-1",
+  module: "test",
+  moduleId: "test",
+  contractHash: "type-only",
+  required: [],
+  controls: [],
+  types: [
+    {
+      id: "State",
+      name: "State",
+      kind: "enum",
+      variants: [
+        { id: "Empty", name: "Empty", fields: [] },
+        { id: "Ready", name: "Ready", fields: [{ id: "_0", name: "_0", type: scalar }] },
+      ],
+    },
+  ],
   functions: [
-    { ...base, id: "iter", name: "iter", mode: "iter", resource: "stream", result: { kind: "ref", id: "State" } },
-    { ...base, id: "task", name: "task", mode: "task", resource: "task", result: { kind: "scalar", repr: "u64" } },
+    {
+      ...base,
+      id: "iter",
+      name: "iter",
+      mode: "iter",
+      resource: "stream",
+      result: { kind: "ref", id: "State" },
+    },
+    {
+      ...base,
+      id: "task",
+      name: "task",
+      mode: "task",
+      resource: "task",
+      result: { kind: "scalar", repr: "u64" },
+    },
     { ...base, id: "push", name: "push", mode: "push", resource: "stream", result: { kind: "duration" } },
-    { ...base, id: "checked", name: "checked", batch: true, params: [{ id: "n", name: "n", type: scalar, access: "value" }], result: scalar },
-    { ...base, id: "data", name: "data", result: { kind: "tuple", items: [
-      { kind: "fixed", item: scalar, n: 3 },
-      { kind: "map", key: { kind: "utf8" }, value: { kind: "set", item: { kind: "nonzero", repr: "u64" } } },
-    ] } },
+    {
+      ...base,
+      id: "checked",
+      name: "checked",
+      batch: true,
+      params: [{ id: "n", name: "n", type: scalar, access: "value" }],
+      result: scalar,
+    },
+    {
+      ...base,
+      id: "data",
+      name: "data",
+      result: {
+        kind: "tuple",
+        items: [
+          { kind: "fixed", item: scalar, n: 3 },
+          {
+            kind: "map",
+            key: { kind: "utf8" },
+            value: { kind: "set", item: { kind: "nonzero", repr: "u64" } },
+          },
+        ],
+      },
+    },
   ],
   classes: [
-    { ...box, id: "Draft", name: "Draft", constructor: {
-      ...base, id: "constructor", name: "constructor", resource: "instance",
-      result: { kind: "handle", resource: "instance", targetId: "Draft" },
-    }, methods: [{ ...base, id: "finish", name: "finish", receiver: "box", result: { kind: "bytes" } }] },
-    { ...box, id: "Decoder", name: "Decoder", pool: { capacity: 2, maxBytes: 64 }, constructor: {
-      ...base, id: "constructor", name: "constructor", resource: "instance",
-      result: { kind: "handle", resource: "instance", targetId: "Decoder" },
-    } },
-    { ...box, id: "Shared", name: "Shared", ownership: "shared", clone: true, constructor: {
-      ...base, id: "constructor", name: "constructor", resource: "instance",
-      params: [{ id: "pair", name: "pair", type: pair, access: "value" }],
-      result: { kind: "handle", resource: "instance", targetId: "Shared" },
-    } },
+    {
+      ...box,
+      id: "Draft",
+      name: "Draft",
+      constructor: {
+        ...base,
+        id: "constructor",
+        name: "constructor",
+        resource: "instance",
+        result: { kind: "handle", resource: "instance", targetId: "Draft" },
+      },
+      methods: [{ ...base, id: "finish", name: "finish", receiver: "box", result: { kind: "bytes" } }],
+    },
+    {
+      ...box,
+      id: "Decoder",
+      name: "Decoder",
+      pool: { capacity: 2, maxBytes: 64 },
+      constructor: {
+        ...base,
+        id: "constructor",
+        name: "constructor",
+        resource: "instance",
+        result: { kind: "handle", resource: "instance", targetId: "Decoder" },
+      },
+    },
+    {
+      ...box,
+      id: "Shared",
+      name: "Shared",
+      ownership: "shared",
+      clone: true,
+      constructor: {
+        ...base,
+        id: "constructor",
+        name: "constructor",
+        resource: "instance",
+        params: [{ id: "pair", name: "pair", type: pair, access: "value" }],
+        result: { kind: "handle", resource: "instance", targetId: "Shared" },
+      },
+    },
   ],
   callbacks: [
     { id: "event", name: "onEvent", direction: "js", callKind: "once", result: scalar, params: [] },
-    { id: "native", name: "native", direction: "native", callKind: "mut", result: unit,
-      params: [{ id: "n", name: "n", type: scalar, access: "value" }] },
+    {
+      id: "native",
+      name: "native",
+      direction: "native",
+      callKind: "mut",
+      result: unit,
+      params: [{ id: "n", name: "n", type: scalar, access: "value" }],
+    },
   ],
 } as const satisfies FullContract;
 
@@ -127,7 +227,12 @@ export type FullChecks = [
   Assert<Same<ReturnType<Full["iter"]>, IterableIterator<State>>>,
   Assert<Same<ReturnType<Full["task"]>, Task<bigint>>>,
   Assert<Same<ReturnType<Full["push"]>, AsyncIterableIterator<Duration>>>,
-  Assert<Same<ReturnType<Full["data"]>, readonly [Uint32Array & { readonly length: 3 }, Map<string, Set<NonZeroU64>>]>>,
+  Assert<
+    Same<
+      ReturnType<Full["data"]>,
+      readonly [Uint32Array & { readonly length: 3 }, Map<string, Set<NonZeroU64>>]
+    >
+  >,
   Assert<Same<ReturnType<Shared["downgrade"]>, WeakHandle<Shared>>>,
 ];
 
@@ -138,17 +243,20 @@ export function negativeFullCases(api: Full) {
   api.callbacks.revoke(event);
   api.batch.checked([[2], [1]]);
   api.Draft().finish();
-  api.Shared([1, ["ok"]]).clone().retain();
-  new api.Shared([1, ["ok"]]);
+  api
+    .Shared([1, ["ok"]])
+    .clone()
+    .retain();
+  void new api.Shared([1, ["ok"]]);
   // @ts-expect-error The nested tuple contains a string.
-  new api.Shared([1, [2]]);
+  void new api.Shared([1, [2]]);
   // @ts-expect-error The callable constructor also requires the pair.
   api.Shared();
   // @ts-expect-error The native callback requires exactly one argument.
   api.callbacks.invoke(native, 1, 2);
   api.pools.Decoder.acquire().release();
   // @ts-expect-error A pooled class has no public constructor.
-  new api.Decoder();
+  void new api.Decoder();
   // @ts-expect-error A local class has no retain.
   api.Draft().retain();
   // @ts-expect-error Clone requires an explicit class declaration.

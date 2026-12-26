@@ -20,28 +20,46 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
     let mut options = Options::default();
     syn::meta::parser(|meta| {
         let key = &meta.path;
-        if key.is_ident("id") { options.id = Some(meta.value()?.parse::<syn::LitStr>()?.value()); }
-        else if key.is_ident("name") { options.name = Some(meta.value()?.parse::<syn::LitStr>()?.value()); }
-        else if key.is_ident("flavor") { options.flavor = Some(meta.value()?.parse::<syn::LitStr>()?.value()); }
-        else if key.is_ident("shared") { options.shared = true; }
-        else if key.is_ident("clone") { options.clone = true; }
-        else if key.is_ident("tag") { let _: syn::LitInt = meta.value()?.parse()?; }
-        else if key.is_ident("pool") {
+        if key.is_ident("id") {
+            options.id = Some(meta.value()?.parse::<syn::LitStr>()?.value());
+        } else if key.is_ident("name") {
+            options.name = Some(meta.value()?.parse::<syn::LitStr>()?.value());
+        } else if key.is_ident("flavor") {
+            options.flavor = Some(meta.value()?.parse::<syn::LitStr>()?.value());
+        } else if key.is_ident("shared") {
+            options.shared = true;
+        } else if key.is_ident("clone") {
+            options.clone = true;
+        } else if key.is_ident("tag") {
+            let _: syn::LitInt = meta.value()?.parse()?;
+        } else if key.is_ident("pool") {
             meta.parse_nested_meta(|meta| {
                 let value = meta.value()?.parse::<syn::LitInt>()?.base10_parse()?;
-                if meta.path.is_ident("capacity") { options.capacity = Some(value); }
-                else if meta.path.is_ident("max_bytes") { options.max_bytes = Some(value); }
-                else { return Err(meta.error("expected capacity or max_bytes")); }
+                if meta.path.is_ident("capacity") {
+                    options.capacity = Some(value);
+                } else if meta.path.is_ident("max_bytes") {
+                    options.max_bytes = Some(value);
+                } else {
+                    return Err(meta.error("expected capacity or max_bytes"));
+                }
                 Ok(())
             })?;
-        } else { return Err(meta.error("unsupported full-1 class option")); }
+        } else {
+            return Err(meta.error("unsupported full-1 class option"));
+        }
         Ok(())
-    }).parse2(attrs)?;
+    })
+    .parse2(attrs)?;
     let mut item: ItemImpl = syn::parse2(item)?;
     let ty = item.self_ty.clone();
     let fail = |message| syn::Error::new(ty.span(), message);
-    if item.trait_.is_some() || !item.generics.params.is_empty() || item.generics.where_clause.is_some() {
-        return Err(fail("expected an inherent implementation of a concrete class"));
+    if item.trait_.is_some()
+        || !item.generics.params.is_empty()
+        || item.generics.where_clause.is_some()
+    {
+        return Err(fail(
+            "expected an inherent implementation of a concrete class",
+        ));
     }
     let rust_name = source::name(&ty).ok_or_else(|| fail("expected a named class"))?;
     let name = options.name.take().unwrap_or(rust_name.clone());
@@ -52,20 +70,32 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
     }
     let pool = match (options.capacity, options.max_bytes) {
         (None, None) => None,
-        (Some(capacity), Some(bytes)) if (1..=1024).contains(&capacity)
-            && (capacity..=(64 << 20)).contains(&bytes) && !options.shared && !options.clone && flavor == "instance" =>
-            Some((capacity, bytes)),
+        (Some(capacity), Some(bytes))
+            if (1..=1024).contains(&capacity)
+                && (capacity..=(64 << 20)).contains(&bytes)
+                && !options.shared
+                && !options.clone
+                && flavor == "instance" =>
+        {
+            Some((capacity, bytes))
+        }
         _ => return Err(fail("invalid full-1 pool configuration")),
     };
     let arc = options.shared || flavor == "async_owned";
-    let storage = if arc { format_ident!("shared") } else { format_ident!("local") };
+    let storage = if arc {
+        format_ident!("shared")
+    } else {
+        format_ident!("local")
+    };
     let mut constructor = None;
     let mut getters = Vec::new();
     let mut methods = Vec::new();
     let mut declarations = Vec::new();
     let (mut task, mut streams, mut exclusive) = (false, false, false);
     for member in &mut item.items {
-        let ImplItem::Fn(method) = member else { continue; };
+        let ImplItem::Fn(method) = member else {
+            continue;
+        };
         let mut is_constructor = false;
         let mut is_getter = false;
         let mut receiver = None;
@@ -82,13 +112,22 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
             } else if attr.path().is_ident("bffi_export") {
                 if matches!(attr.meta, syn::Meta::List(_)) {
                     attr.parse_nested_meta(|meta| {
-                        if meta.path.is_ident("stream") { stream = true; return Ok(()); }
+                        if meta.path.is_ident("stream") {
+                            stream = true;
+                            return Ok(());
+                        }
                         let value = meta.value()?.parse::<syn::LitStr>()?.value();
-                        if meta.path.is_ident("receiver") { receiver = Some(value); }
-                        else if meta.path.is_ident("mode") { mode = Some(value); }
-                        else if meta.path.is_ident("name") { member_name = Some(value); }
-                        else if meta.path.is_ident("id") { member_id = Some(value); }
-                        else { return Err(meta.error("unsupported full-1 method option")); }
+                        if meta.path.is_ident("receiver") {
+                            receiver = Some(value);
+                        } else if meta.path.is_ident("mode") {
+                            mode = Some(value);
+                        } else if meta.path.is_ident("name") {
+                            member_name = Some(value);
+                        } else if meta.path.is_ident("id") {
+                            member_id = Some(value);
+                        } else {
+                            return Err(meta.error("unsupported full-1 method option"));
+                        }
                         Ok(())
                     })?;
                 }
@@ -99,19 +138,47 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
         method.attrs = attrs;
         let signature = &mut method.sig;
         let err = |message| syn::Error::new(signature.ident.span(), message);
-        if !is_constructor && !is_getter && !matches!(method.vis, syn::Visibility::Public(_)) { continue; }
-        if signature.unsafety.is_some() || signature.abi.is_some() || !signature.generics.params.is_empty() ||
-            signature.generics.where_clause.is_some() {
+        if !is_constructor && !is_getter && !matches!(method.vis, syn::Visibility::Public(_)) {
+            continue;
+        }
+        if signature.unsafety.is_some()
+            || signature.abi.is_some()
+            || !signature.generics.params.is_empty()
+            || signature.generics.where_clause.is_some()
+        {
             return Err(err("expected a concrete safe class member"));
         }
-        let mode = mode.unwrap_or_else(|| if stream { "pull" } else if signature.asyncness.is_some() { "task" } else { "sync" }.into());
-        let receiver = receiver.unwrap_or_else(|| if is_constructor { "none" } else { "read" }.into());
+        let mode = mode.unwrap_or_else(|| {
+            if stream {
+                "pull"
+            } else if signature.asyncness.is_some() {
+                "task"
+            } else {
+                "sync"
+            }
+            .into()
+        });
+        let receiver =
+            receiver.unwrap_or_else(|| if is_constructor { "none" } else { "read" }.into());
         let resource = match mode.as_str() {
-            "task" if flavor == "async_owned" && signature.asyncness.is_some() && receiver == "read" => "task",
+            "task"
+                if flavor == "async_owned"
+                    && signature.asyncness.is_some()
+                    && receiver == "read" =>
+            {
+                "task"
+            }
             "sync" if signature.asyncness.is_none() && is_constructor => "instance",
             "sync" if signature.asyncness.is_none() => "buffer",
-            "iter" | "pull" | "push" if !is_constructor && !is_getter && pool.is_none()
-                && (signature.asyncness.is_none() || mode == "push") && receiver == "read" => "stream",
+            "iter" | "pull" | "push"
+                if !is_constructor
+                    && !is_getter
+                    && pool.is_none()
+                    && (signature.asyncness.is_none() || mode == "push")
+                    && receiver == "read" =>
+            {
+                "stream"
+            }
             _ => return Err(err("invalid class delivery mode")),
         };
         task |= mode == "task";
@@ -120,31 +187,65 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
         let actual = signature.receiver();
         let receiver_ok = match (receiver.as_str(), actual) {
             ("none", None) => is_constructor,
-            ("read", Some(value)) if mode == "task" || signature.asyncness.is_some() =>
-                arc && value.colon_token.is_some() && source::name(&value.ty).as_deref() == Some("Arc"),
+            ("read", Some(value)) if mode == "task" || signature.asyncness.is_some() => {
+                arc && value.colon_token.is_some()
+                    && source::name(&value.ty).as_deref() == Some("Arc")
+            }
             ("read", Some(value)) => value.reference.is_some() && value.mutability.is_none(),
-            ("write", Some(value)) => !arc && flavor == "instance" && pool.is_none()
-                && value.reference.is_some() && value.mutability.is_some(),
-            ("take", Some(value)) => !arc && flavor == "instance" && pool.is_none()
-                && value.reference.is_none() && value.colon_token.is_none(),
-            ("box", Some(value)) => !arc && flavor == "instance" && pool.is_none()
-                && value.colon_token.is_some() && source::name(&value.ty).as_deref() == Some("Box"),
+            ("write", Some(value)) => {
+                !arc && flavor == "instance"
+                    && pool.is_none()
+                    && value.reference.is_some()
+                    && value.mutability.is_some()
+            }
+            ("take", Some(value)) => {
+                !arc && flavor == "instance"
+                    && pool.is_none()
+                    && value.reference.is_none()
+                    && value.colon_token.is_none()
+            }
+            ("box", Some(value)) => {
+                !arc && flavor == "instance"
+                    && pool.is_none()
+                    && value.colon_token.is_some()
+                    && source::name(&value.ty).as_deref() == Some("Box")
+            }
             _ => false,
         };
         if !receiver_ok || (pool.is_some() && receiver != "read" && !is_constructor) {
-            return Err(err("class receiver does not match its declared ownership and mode"));
+            return Err(err(
+                "class receiver does not match its declared ownership and mode",
+            ));
         }
         let fn_name = signature.ident.clone();
-        let js_name = member_name.unwrap_or_else(|| if is_constructor { "constructor".into() } else { fn_name.to_string() });
+        let js_name = member_name.unwrap_or_else(|| {
+            if is_constructor {
+                "constructor".into()
+            } else {
+                fn_name.to_string()
+            }
+        });
         let member_id = member_id.unwrap_or_else(|| js_name.clone());
         let unit_ty = syn::parse_quote!(());
-        let declared: &syn::Type = match &signature.output { ReturnType::Default => &unit_ty, ReturnType::Type(_, ty) => ty.as_ref() };
-        let (result, failure) = crate::typed::split(declared).map_or((declared, None), |(ok, err)| (ok, Some(err)));
-        if is_constructor && (source::name(result).as_deref() != Some("Self") || failure.is_some()) {
+        let declared: &syn::Type = match &signature.output {
+            ReturnType::Default => &unit_ty,
+            ReturnType::Type(_, ty) => ty.as_ref(),
+        };
+        let (result, failure) =
+            crate::typed::split(declared).map_or((declared, None), |(ok, err)| (ok, Some(err)));
+        if is_constructor && (source::name(result).as_deref() != Some("Self") || failure.is_some())
+        {
             return Err(err("constructor must return Self"));
         }
-        if is_getter && (mode != "sync" || failure.is_some() || source::scalar(result).is_none() || signature.inputs.len() != 1) {
-            return Err(err("getter must be an infallible, zero-argument primitive method"));
+        if is_getter
+            && (mode != "sync"
+                || failure.is_some()
+                || source::scalar(result).is_none()
+                || signature.inputs.len() != 1)
+        {
+            return Err(err(
+                "getter must be an infallible, zero-argument primitive method",
+            ));
         }
         let async_push = mode == "push" && signature.asyncness.is_some();
         let mut args = signature.inputs.iter_mut().filter_map(|arg| match arg {
@@ -154,23 +255,39 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
         let item = if resource == "stream" {
             if async_push {
                 let context = args.next().ok_or_else(|| err("push method needs Ctx<T>"))?;
-                crate::stream_fn::ctx_item_type(&context.ty).ok_or_else(|| err("push method needs Ctx<T>"))?
+                crate::stream_fn::ctx_item_type(&context.ty)
+                    .ok_or_else(|| err("push method needs Ctx<T>"))?
             } else {
                 crate::stream_fn::parse_impl_iterator(result)?
             }
-        } else { result };
+        } else {
+            result
+        };
         let (wire_ty, item_error) = if resource == "stream" {
             crate::typed::split(item).map_or((item, None), |(ok, err)| (ok, Some(err)))
-        } else { (item, None) };
-        let result_desc = if is_constructor { quote!(schema::handle("instance", #id)) }
-            else { source::descriptor(wire_ty, 0)? };
-        let error_desc = failure.map_or(quote!(Descriptor::Null), |ty| quote!(families.descriptor::<#ty>()));
-        let item_desc = item_error.map_or(quote!(Descriptor::Null), |ty| quote!(families.descriptor::<#ty>()));
+        } else {
+            (item, None)
+        };
+        let result_desc = if is_constructor {
+            quote!(schema::handle("instance", #id))
+        } else {
+            source::descriptor(wire_ty, 0)?
+        };
+        let error_desc = failure.map_or(
+            quote!(Descriptor::Null),
+            |ty| quote!(families.descriptor::<#ty>()),
+        );
+        let item_desc = item_error.map_or(
+            quote!(Descriptor::Null),
+            |ty| quote!(families.descriptor::<#ty>()),
+        );
         let mut params = Vec::new();
         let mut reads = Vec::new();
         let mut calls = Vec::new();
         for (index, arg) in args.enumerate() {
-            let Pat::Ident(param) = arg.pat.as_ref() else { return Err(err("expected a named parameter")); };
+            let Pat::Ident(param) = arg.pat.as_ref() else {
+                return Err(err("expected a named parameter"));
+            };
             let rust_ty = &*arg.ty;
             let name = param.ident.to_string();
             let value = format_ident!("arg_{index}");
@@ -179,31 +296,57 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
             let mut attrs = Vec::new();
             for attr in std::mem::take(&mut arg.attrs) {
                 if attr.path().is_ident("bffi_callback") {
-                    if callback.is_some() { return Err(err("duplicate callback slot")); }
+                    if callback.is_some() {
+                        return Err(err("duplicate callback slot"));
+                    }
                     callback = Some(attr.parse_args::<syn::LitStr>()?.value());
-                } else { attrs.push(attr); }
+                } else {
+                    attrs.push(attr);
+                }
             }
             arg.attrs = attrs;
             let (desc, read, borrowed) = if let Some(id) = callback {
-                if mode != "sync" || !matches!(receiver.as_str(), "none" | "read") || pool.is_some() {
+                if mode != "sync" || !matches!(receiver.as_str(), "none" | "read") || pool.is_some()
+                {
                     return Err(err("callback slot is incompatible with this member"));
                 }
                 let read = quote!(context.callback(#id, reader.callback_ticket(#path)?, #path)?);
-                let read = if source::scalar(rust_ty).as_deref() == Some("u64") { quote!((#read).raw()) } else { read };
+                let read = if source::scalar(rust_ty).as_deref() == Some("u64") {
+                    quote!((#read).raw())
+                } else {
+                    read
+                };
                 (quote!(schema::handle("callback", #id)), read, false)
-            } else { crate::full::read_param(rust_ty, quote!(reader), quote!(#path))? };
-            let (access, read, call) = match (borrowed, mode.as_str(), source::name(rust_ty).as_deref()) {
-                (true, "sync", _) => ("borrow-call", read, quote!(#value)),
-                (true, _, Some("Option")) => ("copy-before-return", quote!((#read).map(value::owned_view)), quote!(#value.as_deref())),
-                (true, _, _) => ("copy-before-return", quote!(value::owned_view(#read)), quote!(#value.as_ref())),
-                _ => ("value", quote!({ let arg: #rust_ty = #read; arg }), quote!(#value)),
+            } else {
+                crate::full::read_param(rust_ty, quote!(reader), quote!(#path))?
             };
+            let (access, read, call) =
+                match (borrowed, mode.as_str(), source::name(rust_ty).as_deref()) {
+                    (true, "sync", _) => ("borrow-call", read, quote!(#value)),
+                    (true, _, Some("Option")) => (
+                        "copy-before-return",
+                        quote!((#read).map(value::owned_view)),
+                        quote!(#value.as_deref()),
+                    ),
+                    (true, _, _) => (
+                        "copy-before-return",
+                        quote!(value::owned_view(#read)),
+                        quote!(#value.as_ref()),
+                    ),
+                    _ => (
+                        "value",
+                        quote!({ let arg: #rust_ty = #read; arg }),
+                        quote!(#value),
+                    ),
+                };
             params.push(quote!(schema::param(#name, #desc, #access)));
             reads.push(quote!(let #value = #read;));
             calls.push(call);
         }
         let count = params.len();
-        if is_constructor && pool.is_some() && count != 0 { return Err(err("pool factory cannot have arguments")); }
+        if is_constructor && pool.is_some() && count != 0 {
+            return Err(err("pool factory cannot have arguments"));
+        }
         let row_module = format_ident!("row_{fn_name}");
         let receiver_code = match receiver.as_str() {
             "none" => quote!(),
@@ -229,8 +372,11 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
             }
             _ => return Err(err("unknown receiver")),
         };
-        let call = if is_constructor { quote!(<#ty>::#fn_name(#(#calls),*)) }
-            else { quote!(value.#fn_name(#(#calls),*)) };
+        let call = if is_constructor {
+            quote!(<#ty>::#fn_name(#(#calls),*))
+        } else {
+            quote!(value.#fn_name(#(#calls),*))
+        };
         let width = match source::scalar(wire_ty).as_deref() {
             Some("bool") => 2usize,
             Some("i64" | "u64" | "u32" | "f32" | "f64") => 9,
@@ -240,14 +386,22 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
             None => 64 << 20,
         };
         let unit = source::unit(wire_ty);
-        let stage = if mode == "task" { "async.attach" } else { "sync.call" };
+        let stage = if mode == "task" {
+            "async.attach"
+        } else {
+            "sync.call"
+        };
         let item_map = if item_error.is_some() {
             quote!(match item {
                 Ok(item) => codec.item(&item, ::bffi::full::contract::WIRE_BYTES),
                 Err(error) => codec.item_error(error),
             })
-        } else { quote!(codec.item(&item, ::bffi::full::contract::WIRE_BYTES)) };
-        let convert = failure.map(|_| quote!(let output = output.map_err(|error| codec.stream_error(error, #stage))?;));
+        } else {
+            quote!(codec.item(&item, ::bffi::full::contract::WIRE_BYTES))
+        };
+        let convert = failure.map(
+            |_| quote!(let output = output.map_err(|error| codec.stream_error(error, #stage))?;),
+        );
         let body = match mode.as_str() {
             "sync" if is_constructor => quote!(Ok(Output::Instance(Value::#storage(#call)))),
             "sync" => quote! {
@@ -257,7 +411,9 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
                 Ok(Output::Frame)
             },
             "task" => {
-                let convert = failure.map(|_| quote!(let output = output.map_err(|error| codec.task_error(error))?;));
+                let convert = failure.map(
+                    |_| quote!(let output = output.map_err(|error| codec.task_error(error))?;),
+                );
                 quote! {
                     delivery::require_async_feature();
                     Ok(Output::Delivery(delivery::Start::Task(Box::pin(async move {
@@ -278,7 +434,11 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
                 }
             }
             "push" => {
-                let item_width = if item_error.is_some() { width.max(1 << 20) } else { width.min((64 << 20) - 10) };
+                let item_width = if item_error.is_some() {
+                    width.max(1 << 20)
+                } else {
+                    width.min((64 << 20) - 10)
+                };
                 let start = if async_push {
                     let convert = failure.map(|_| quote!(let output = output.map_err(|error| codec.stream_error(error, delivery::NEXT))?;));
                     quote! {
@@ -310,7 +470,11 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
             }
             _ => return Err(err("unknown delivery mode")),
         };
-        let width = if is_constructor || (mode == "task" && unit) { 0 } else { width };
+        let width = if is_constructor || (mode == "task" && unit) {
+            0
+        } else {
+            width
+        };
         declarations.push(quote! {
             mod #row_module {
                 use super::*;
@@ -348,22 +512,36 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
             }
         });
         if is_constructor {
-            if constructor.replace((row_module, fn_name)).is_some() { return Err(err("multiple class constructors")); }
-        } else if is_getter { getters.push((member_id, row_module)); }
-        else { methods.push((member_id, row_module)); }
+            if constructor.replace((row_module, fn_name)).is_some() {
+                return Err(err("multiple class constructors"));
+            }
+        } else if is_getter {
+            getters.push((member_id, row_module));
+        } else {
+            methods.push((member_id, row_module));
+        }
     }
-    let (ctor, factory) = constructor.ok_or_else(|| fail("a class requires one bffi_constructor"))?;
+    let (ctor, factory) =
+        constructor.ok_or_else(|| fail("a class requires one bffi_constructor"))?;
     getters.sort_by(|a, b| a.0.cmp(&b.0));
     methods.sort_by(|a, b| a.0.cmp(&b.0));
-    let getters = getters.into_iter().map(|(_, module)| module).collect::<Vec<_>>();
-    let methods = methods.into_iter().map(|(_, module)| module).collect::<Vec<_>>();
+    let getters = getters
+        .into_iter()
+        .map(|(_, module)| module)
+        .collect::<Vec<_>>();
+    let methods = methods
+        .into_iter()
+        .map(|(_, module)| module)
+        .collect::<Vec<_>>();
     let module = format_ident!("bffi_full_class_{rust_name}");
     let shared = options.shared;
     let ownership = if shared { "shared" } else { "local" };
     let clone = options.clone;
     let clone_fn = if clone {
         quote!(Some(|value| value.get::<#ty>().map(|value| Value::#storage(<#ty as Clone>::clone(value)))))
-    } else { quote!(None) };
+    } else {
+        quote!(None)
+    };
     let pool_desc = pool.map_or(quote!(Descriptor::Null), |(capacity, bytes)| {
         quote!(schema::object([("capacity", Descriptor::Number(#capacity)), ("maxBytes", Descriptor::Number(#bytes))]))
     });
@@ -379,10 +557,22 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
             weight: |value| value.get::<#ty>().map_or(u64::MAX, <#ty as instance::Poolable>::retained_bytes),
         }))
     });
-    let selectors = [("task", task), ("stream", streams), ("exclusive", exclusive),
-        ("clone", clone), ("shared", shared), ("pool", pool.is_some())].into_iter().map(|(kind, emit)| {
+    let selectors = [
+        ("task", task),
+        ("stream", streams),
+        ("exclusive", exclusive),
+        ("clone", clone),
+        ("shared", shared),
+        ("pool", pool.is_some()),
+    ]
+    .into_iter()
+    .map(|(kind, emit)| {
         let selector = format_ident!("__bffi_full_class_{kind}_{rust_name}");
-        let body = if emit { quote!($emit!();) } else { quote!($($rest)*) };
+        let body = if emit {
+            quote!($emit!();)
+        } else {
+            quote!($($rest)*)
+        };
         quote! {
             macro_rules! #selector { ($emit:ident; $($rest:tt)*) => { #body }; }
             pub(crate) use #selector;

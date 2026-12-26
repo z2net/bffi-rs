@@ -264,7 +264,12 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
             }
         };
         let cell = self.cell_create(index);
-        Ok(ReservedSlot { table: self, cell, index, published: false })
+        Ok(ReservedSlot {
+            table: self,
+            cell,
+            index,
+            published: false,
+        })
     }
 
     fn publish(&self, cell: &SlotCell<T>, index: u32, value: Arc<T>) -> Handle {

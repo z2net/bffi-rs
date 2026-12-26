@@ -19,14 +19,28 @@ const correlation = "w17-g5-0001";
 const expected = `pong:${correlation}`;
 
 function trace(event: string, detail: Record<string, unknown> = {}) {
-  console.log("G5_JS " + JSON.stringify({
-    event, cycle: Number(cycle), correlation, pid: process.pid, tid: threadId(), ...detail,
-  }));
+  process.stdout.write(
+    "G5_JS " +
+      JSON.stringify({
+        event,
+        cycle: Number(cycle),
+        correlation,
+        pid: process.pid,
+        tid: threadId(),
+        ...detail,
+      }) +
+      "\n",
+  );
 }
 
 interface Api extends Disposable {
   webview_open(config: {
-    url: string; html: null; title: string; width: number; height: number; devtools: boolean;
+    url: string;
+    html: null;
+    title: string;
+    width: number;
+    height: number;
+    devtools: boolean;
   }): bigint;
   webview_bind_ipc(handle: bigint, ticket: unknown): void;
   webview_ipc_reply(handle: bigint, reply: string): void;
@@ -49,9 +63,25 @@ const server = Bun.serve({
       return new Response(page, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     }
     if (request.method === "POST" && path === "/observe") {
-      const { correlation: id, phase, value } = await request.json();
-      if (id !== correlation || !["ready", "active", "revoked"].includes(phase) ||
-        typeof value !== "string" || observations.has(phase)) return new Response(null, { status: 400 });
+      const body: unknown = await request.json();
+      if (
+        !body ||
+        typeof body !== "object" ||
+        Array.isArray(body) ||
+        !("correlation" in body) ||
+        !("phase" in body) ||
+        !("value" in body)
+      )
+        return new Response(null, { status: 400 });
+      const { correlation: id, phase, value } = body;
+      if (
+        id !== correlation ||
+        typeof phase !== "string" ||
+        !["ready", "active", "revoked"].includes(phase) ||
+        typeof value !== "string" ||
+        observations.has(phase)
+      )
+        return new Response(null, { status: 400 });
       observations.set(phase, { value, userAgent: request.headers.get("user-agent") ?? "" });
       return new Response(null, { status: 204 });
     }
@@ -60,7 +90,13 @@ const server = Bun.serve({
 });
 
 type LegacySymbols = {
-  bffi_callback_bind: (ret: number, signature: Pointer, length: number, callback: bigint, out: BigUint64Array) => number;
+  bffi_callback_bind: (
+    ret: number,
+    signature: Pointer,
+    length: number,
+    callback: bigint,
+    out: BigUint64Array,
+  ) => number;
   bffi_callback_revoke: (ticket: bigint) => number;
 };
 
@@ -84,13 +120,16 @@ function onRequest(request: string): boolean {
 }
 
 function bindLegacy(raw: LegacySymbols) {
-  const trampoline = new JSCallback((pointer: Pointer) => {
-    try {
-      onRequest(new CString(pointer).toString());
-    } catch (error) {
-      callbackError = error;
-    }
-  }, { args: ["ptr"], returns: "void" });
+  const trampoline = new JSCallback(
+    (pointer: Pointer) => {
+      try {
+        onRequest(new CString(pointer).toString());
+      } catch (error) {
+        callbackError = error;
+      }
+    },
+    { args: ["ptr"], returns: "void" },
+  );
   const types = new Uint8Array([runtime.TAG_STR]);
   const out = new BigUint64Array(1);
   let ticket: bigint;
@@ -136,7 +175,7 @@ async function closeWindow() {
   const window = handle;
   handle = undefined;
   api.webview_close(window);
-  await waitFor("native window and event loop shutdown", () => api.webview_poll_exit() ? true : undefined);
+  await waitFor("native window and event loop shutdown", () => (api.webview_poll_exit() ? true : undefined));
 }
 
 try {
@@ -161,12 +200,20 @@ try {
   trace("owner_registered", { mode });
   try {
     binding = session.run(openBinding);
-    session.run((owner: Api) => {
+    assert(binding, "Missing IPC binding");
+    const activeBinding = binding;
+    const activeHandle: bigint = session.run((owner: Api) => {
       handle = owner.webview_open({
-        url: server.url.href, html: null, title: `W17 G5 ${mode} ${cycle}`,
-        width: 700, height: 420, devtools: false,
+        url: server.url.href,
+        html: null,
+        title: `W17 G5 ${mode} ${cycle}`,
+        width: 700,
+        height: 420,
+        devtools: false,
       });
-      owner.webview_bind_ipc(handle, binding!.ticket);
+      assert(typeof handle === "bigint" && handle > 0n, "Invalid webview handle");
+      owner.webview_bind_ipc(handle, activeBinding.ticket);
+      return handle;
     });
 
     const ready = await waitFor("page navigation", () => observations.get("ready"));
@@ -174,16 +221,16 @@ try {
     assert.match(ready.userAgent, /\bEdg\//);
     trace("page_ready", ready);
 
-    session.run((owner: Api) => owner.webview_eval(handle!, 'window.g5Probe("active")'));
+    session.run((owner: Api) => owner.webview_eval(activeHandle, 'window.g5Probe("active")'));
     const active = await waitFor("active DOM", () => observations.get("active"));
     assert.equal(active.value, expected);
     assert.equal(count, 1);
     trace("dom_active", active);
 
-    session.run(() => binding!.revoke());
+    session.run(() => activeBinding.revoke());
     binding = undefined;
     trace("revoked", { count });
-    session.run((owner: Api) => owner.webview_eval(handle!, 'window.g5Probe("revoked")'));
+    session.run((owner: Api) => owner.webview_eval(activeHandle, 'window.g5Probe("revoked")'));
     const revoked = await waitFor("revoked DOM", () => observations.get("revoked"));
     assert.match(revoked.value, mode === "legacy" ? /callback handle/i : /^full-1 status 4$/);
     assert.equal(count, 1);

@@ -36,9 +36,13 @@ export interface FullHandoff {
   readonly ticket: bigint;
 }
 
-function controlMissing(): never { throw new TypeError("missing full-1 class control"); }
+function controlMissing(): never {
+  throw new TypeError("missing full-1 class control");
+}
 function unknown(error: unknown) {
-  return typeof error === "object" && error !== null && "outcomeUnknown" in error && error.outcomeUnknown === true;
+  return (
+    typeof error === "object" && error !== null && "outcomeUnknown" in error && error.outcomeUnknown === true
+  );
 }
 function code(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
@@ -48,8 +52,12 @@ function positive(value: unknown): value is bigint {
 }
 
 export function fullClasses(
-  contract: FullContract, rows: readonly Row[], native: FullClassTransport | undefined,
-  owner: bigint, sync: Sync, run: <T>(work: () => T) => T,
+  contract: FullContract,
+  rows: readonly Row[],
+  native: FullClassTransport | undefined,
+  owner: bigint,
+  sync: Sync,
+  run: <T>(work: () => T) => T,
   deliver: (row: Row, args: readonly unknown[], self: bigint) => unknown,
 ) {
   type Wrapper = { [key: string]: unknown; [Symbol.dispose](): void };
@@ -61,7 +69,10 @@ export function fullClasses(
     return dto.process === process.pid && dto.contract === contract.contractHash && positive(dto.owner);
   };
   function destination(): FullDestination {
-    return run(() => Object.freeze({ process: process.pid, contract: contract.contractHash, owner }) as FullDestination);
+    return run(
+      () =>
+        Object.freeze({ process: process.pid, contract: contract.contractHash, owner }) as FullDestination,
+    );
   }
   function checkAlive(state: Resource) {
     if (!state.alive) throw fullStatusError(4, "sync.call", { message: "instance was released" });
@@ -91,85 +102,131 @@ export function fullClasses(
     if (!state.alive) return;
     run(() => {
       try {
-        sync.control(pool ? "pool.admit" : "sync.call", (_out, err) => control(owner, raw, err),
-          pool ? { alternateStage: "pool.reset", failure: { kind: "converted" } } : undefined);
+        sync.control(
+          pool ? "pool.admit" : "sync.call",
+          (_out, err) => control(owner, raw, err),
+          pool ? { alternateStage: "pool.reset", failure: { kind: "converted" } } : undefined,
+        );
         retire(state);
       } catch (error) {
-        if (unknown(error) || code(error) === 4 || (pool && ((error as { stage?: string })?.stage === "pool.reset" ||
-            (error as { detailUnavailable?: boolean })?.detailUnavailable === true))) retire(state);
+        if (
+          unknown(error) ||
+          code(error) === 4 ||
+          (pool &&
+            ((error as { stage?: string })?.stage === "pool.reset" ||
+              (error as { detailUnavailable?: boolean })?.detailUnavailable === true))
+        )
+          retire(state);
         throw error;
       }
     });
   }
 
-  function wrap(classIndex: number, raw: bigint): Wrapper {
-    const klass = contract.classes[classIndex]!;
+  function wrap(classIndex: number, klass: Class, raw: bigint): Wrapper {
     const state = managed();
-    const use = <T>(work: () => T) => run(() => { checkAlive(state); return work(); });
-    const invoke = (row: Row, args: readonly unknown[]) => use(() => {
-      try {
-        return row.row.mode === "sync"
-          ? sync.frameCall(row, args, raw, () => {
-            if (row.row.receiver === "take" || row.row.receiver === "box") retire(state);
-          })
-          : deliver(row, args, raw);
-      } catch (error) {
-        if (unknown(error)) retire(state);
-        throw error;
-      }
-    });
-    const members = rows.filter(row => row.classIndex === classIndex && row.row.receiver !== "none");
-    const callable = members.find(row => row.row.name === "invoke");
-    const wrapper = (klass.flavor === "callable" && callable
-      ? (...args: unknown[]) => invoke(callable, args) : Object.create(null)) as Wrapper;
-    const drop = () => release(state, raw, klass.pool ? controls().return ?? controlMissing() : controls().release, !!klass.pool);
+    const use = <T>(work: () => T) =>
+      run(() => {
+        checkAlive(state);
+        return work();
+      });
+    const invoke = (row: Row, args: readonly unknown[]) =>
+      use(() => {
+        try {
+          return row.row.mode === "sync"
+            ? sync.frameCall(row, args, raw, () => {
+                if (row.row.receiver === "take" || row.row.receiver === "box") retire(state);
+              })
+            : deliver(row, args, raw);
+        } catch (error) {
+          if (unknown(error)) retire(state);
+          throw error;
+        }
+      });
+    const members = rows.filter((row) => row.classIndex === classIndex && row.row.receiver !== "none");
+    const callable = members.find((row) => row.row.name === "invoke");
+    const wrapper = (
+      klass.flavor === "callable" && callable
+        ? (...args: unknown[]) => invoke(callable, args)
+        : Object.create(null)
+    ) as Wrapper;
+    const drop = () =>
+      release(
+        state,
+        raw,
+        klass.pool ? (controls().return ?? controlMissing()) : controls().release,
+        !!klass.pool,
+      );
     Object.defineProperties(wrapper, {
       release: { value: drop, enumerable: true },
       [Symbol.dispose]: { value: drop },
     });
-    const getterIds = new Set(klass.getters.map(getter => getter.id));
+    const getterIds = new Set(klass.getters.map((getter) => getter.id));
     for (const row of members) {
-      Object.defineProperty(wrapper, row.row.name, getterIds.has(row.row.id)
-        ? { get: () => invoke(row, []) }
-        : { value: (...args: unknown[]) => invoke(row, args) });
+      Object.defineProperty(
+        wrapper,
+        row.row.name,
+        getterIds.has(row.row.id)
+          ? { get: () => invoke(row, []) }
+          : { value: (...args: unknown[]) => invoke(row, args) },
+      );
     }
     const other = (op: TicketResult | undefined) =>
-      wrap(classIndex, ticket((out, err) => (op ?? controlMissing())(owner, raw, out, err)));
-    if (klass.clone) Object.defineProperty(wrapper, "clone", { value: () => use(() => other(controls().clone)) });
+      wrap(
+        classIndex,
+        klass,
+        ticket((out, err) => (op ?? controlMissing())(owner, raw, out, err)),
+      );
+    if (klass.clone)
+      Object.defineProperty(wrapper, "clone", { value: () => use(() => other(controls().clone)) });
     if (klass.ownership === "shared") {
-      const exportTo = (target: FullDestination, move: boolean) => use(() => {
-        if (!wanted(target) || target.owner === owner) throw new TypeError("invalid Worker destination");
-        try {
-          const pending = ticket((out, err) =>
-            (controls().export ?? controlMissing())(owner, raw, target.owner, Number(move), out, err));
-          if (move) retire(state);
-          return Object.freeze({
-            destination: Object.freeze({ process: target.process, contract: target.contract, owner: target.owner }),
-            classId: klass.id, ticket: pending,
-          }) as FullHandoff;
-        } catch (error) {
-          if (move && unknown(error)) retire(state);
-          throw error;
-        }
-      });
+      const exportTo = (target: FullDestination, move: boolean) =>
+        use(() => {
+          if (!wanted(target) || target.owner === owner) throw new TypeError("invalid Worker destination");
+          try {
+            const pending = ticket((out, err) =>
+              (controls().export ?? controlMissing())(owner, raw, target.owner, Number(move), out, err),
+            );
+            if (move) retire(state);
+            return Object.freeze({
+              destination: Object.freeze({
+                process: target.process,
+                contract: target.contract,
+                owner: target.owner,
+              }),
+              classId: klass.id,
+              ticket: pending,
+            }) as FullHandoff;
+          } catch (error) {
+            if (move && unknown(error)) retire(state);
+            throw error;
+          }
+        });
       Object.defineProperties(wrapper, {
         retain: { value: () => use(() => other(controls().retain)) },
         shareTo: { value: (target: FullDestination) => exportTo(target, false) },
         transferTo: { value: (target: FullDestination) => exportTo(target, true) },
-        downgrade: { value: () => use(() => {
-          const weak = ticket((out, err) => (controls().downgrade ?? controlMissing())(owner, raw, out, err));
-          const weakState = managed();
-          const drop = () => release(weakState, weak, controls().weakRelease ?? controlMissing());
-          return Object.freeze({
-            upgrade: () => run(() => {
-              checkAlive(weakState);
-              const upgraded = result((out, err) => (controls().upgrade ?? controlMissing())(owner, weak, out, err));
-              return upgraded === 0n ? null : wrap(classIndex, upgraded);
+        downgrade: {
+          value: () =>
+            use(() => {
+              const weak = ticket((out, err) =>
+                (controls().downgrade ?? controlMissing())(owner, raw, out, err),
+              );
+              const weakState = managed();
+              const dropWeak = () => release(weakState, weak, controls().weakRelease ?? controlMissing());
+              return Object.freeze({
+                upgrade: () =>
+                  run(() => {
+                    checkAlive(weakState);
+                    const upgraded = result((out, err) =>
+                      (controls().upgrade ?? controlMissing())(owner, weak, out, err),
+                    );
+                    return upgraded === 0n ? null : wrap(classIndex, klass, upgraded);
+                  }),
+                release: dropWeak,
+                [Symbol.dispose]: dropWeak,
+              });
             }),
-            release: drop,
-            [Symbol.dispose]: drop,
-          });
-        }) },
+        },
       });
     }
     return Object.freeze(wrapper);
@@ -180,14 +237,25 @@ export function fullClasses(
   contract.classes.forEach((klass: Class, index) => {
     if (klass.pool) {
       pools[klass.name] = Object.freeze({
-        acquire: () => run(() => wrap(index, ticket((out, err) =>
-          (controls().acquire ?? controlMissing())(owner, index, out, err), "pool.admit"))),
+        acquire: () =>
+          run(() =>
+            wrap(
+              index,
+              klass,
+              ticket(
+                (out, err) => (controls().acquire ?? controlMissing())(owner, index, out, err),
+                "pool.admit",
+              ),
+            ),
+          ),
       });
     } else {
-      const row = rows.find(row => row.classIndex === index && row.row.receiver === "none");
+      const row = rows.find(
+        (candidate) => candidate.classIndex === index && candidate.row.receiver === "none",
+      );
       if (!row) throw new TypeError("missing class constructor");
       constructors[klass.name] = function (...args: unknown[]) {
-        return run(() => wrap(index, sync.start(row, args)));
+        return run(() => wrap(index, klass, sync.start(row, args)));
       };
     }
   });
@@ -197,11 +265,24 @@ export function fullClasses(
     destination,
     claim(handoff: FullHandoff) {
       return run(() => {
-        if (!handoff || !wanted(handoff.destination) || handoff.destination.owner !== owner || !positive(handoff.ticket))
+        if (
+          !handoff ||
+          !wanted(handoff.destination) ||
+          handoff.destination.owner !== owner ||
+          !positive(handoff.ticket)
+        )
           throw new TypeError("invalid handoff destination");
-        const index = contract.classes.findIndex(klass => klass.id === handoff.classId && klass.ownership === "shared");
-        if (index < 0 || handoff.ticket >> 48n !== BigInt(index + 1)) throw new TypeError("invalid handoff class");
-        return wrap(index, ticket((out, err) => (controls().import ?? controlMissing())(owner, handoff.ticket, out, err)));
+        const index = contract.classes.findIndex(
+          (candidate) => candidate.id === handoff.classId && candidate.ownership === "shared",
+        );
+        const klass = contract.classes[index];
+        if (!klass || handoff.ticket >> 48n !== BigInt(index + 1))
+          throw new TypeError("invalid handoff class");
+        return wrap(
+          index,
+          klass,
+          ticket((out, err) => (controls().import ?? controlMissing())(owner, handoff.ticket, out, err)),
+        );
       });
     },
     revokeExport(handoff: FullHandoff) {

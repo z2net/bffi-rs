@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { StagedConsumerContext } from "./staged-platform.ts";
+import type { StagedConsumerContext } from "./staged-types.ts";
 import { checkNativeJUnit, nativeJUnitCases } from "../../scripts/test-native-v2.ts";
 
 const commit = "b85cb214d787a5a5f322cfa4106092e23727870f";
@@ -73,7 +73,10 @@ async function projectFullExamples(examples: string) {
     const modulePath = join(directory, "src/module_def.rs");
     const emitterPath = join(directory, "src/bin/emit_json.rs");
     const moduleSource = await Bun.file(modulePath).text();
-    const names = [...moduleSource.matchAll(/crate::bffi_meta_(\w+)::FUNCTION/g)].map(match => match[1]!);
+    const names = [...moduleSource.matchAll(/crate::bffi_meta_(\w+)::FUNCTION/g)].map(([, registration]) => {
+      assert(registration, "Missing function registration in " + name);
+      return registration;
+    });
     assert(names.length > 0, name + " has no original function registrations");
     const label = name === "event-loop" ? "eventLoop" : name;
     const original = await Bun.file(libraryPath).text();
@@ -223,17 +226,19 @@ await runStagedExampleMatrix(${JSON.stringify({ matrix, evidence, cli, version, 
   return "67 legacy and 67 full-1 cases, no skips, exact staged package pins";
 }
 
+const runMatrixCommand: Run = async (cwd, ...args) => {
+  const child = Bun.spawn(args, { cwd, stdout: "pipe", stderr: "inherit", stdin: "ignore" });
+  const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  assert.equal(code, 0, args.join(" "));
+  return output.trim();
+};
+
 export async function runStagedExampleMatrix(options: {
   matrix: string; evidence: string; cli: string; version: string; sha: string; abi: 1 | 2;
 }) {
   const { matrix, evidence, cli, version, sha, abi } = options;
+  const run = runMatrixCommand;
   const target = join(matrix, "target");
-  const run: Run = async (cwd, ...args) => {
-    const child = Bun.spawn(args, { cwd, stdout: "pipe", stderr: "inherit", stdin: "ignore" });
-    const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-    assert.equal(code, 0, args.join(" "));
-    return output.trim();
-  };
   await run(matrix, "cargo", "update", "-p", "bffi", "--precise", version);
   await run(matrix, "cargo", "update", "-p", "bffi-macros", "--precise", version);
   const metadata = await exampleResolution(matrix, run, version, sha);

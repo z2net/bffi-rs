@@ -10,13 +10,40 @@ export type FullSlot = BigUint64Array<ArrayBuffer>;
 export type FullPointer = number | bigint | null;
 
 type Slot = FullSlot;
+type OutputSlot = Slot & { 0: bigint };
+
+function checkSlot(slot: Slot): asserts slot is OutputSlot {
+  if (slot[0] === undefined) throw new TypeError("missing output slot");
+}
+
+function outputSlot() {
+  const slot = new BigUint64Array(1);
+  checkSlot(slot);
+  return slot;
+}
 type Pointer = FullPointer;
 
 export interface FullSyncTransport {
   pointer(bytes: Uint8Array): Pointer;
-  call(owner: bigint, index: number, self: bigint, frame: Pointer, size: bigint, out: Slot, err: Slot): number;
-  exclusiveCall?(owner: bigint, index: number, self: bigint, frame: Pointer, size: bigint,
-    admitted: Uint32Array<ArrayBuffer>, out: Slot, err: Slot): number;
+  call(
+    owner: bigint,
+    index: number,
+    self: bigint,
+    frame: Pointer,
+    size: bigint,
+    out: Slot,
+    err: Slot,
+  ): number;
+  exclusiveCall?(
+    owner: bigint,
+    index: number,
+    self: bigint,
+    frame: Pointer,
+    size: bigint,
+    admitted: Uint32Array<ArrayBuffer>,
+    out: Slot,
+    err: Slot,
+  ): number;
   batch?(owner: bigint, index: number, frame: Pointer, size: bigint, out: Slot, err: Slot): number;
   direct(index: number): ((owner: bigint, ...args: (bigint | number | Slot)[]) => number) | undefined;
   bufferLength(owner: bigint, ticket: bigint, length: Slot): number;
@@ -25,18 +52,27 @@ export interface FullSyncTransport {
   uncertainOutcome(): void;
 }
 
-const constructors = (status: number) => [7, 9, 11].includes(status)
-  ? TypeError : [8, 10].includes(status) ? RangeError : Error;
+const constructors = (status: number) =>
+  [7, 9, 11].includes(status) ? TypeError : [8, 10].includes(status) ? RangeError : Error;
 
 export function fullStatusError<D extends Record<string, unknown> = Record<never, never>>(
-  status: number, stage: string, details?: D,
+  status: number,
+  stage: string,
+  details?: D,
 ) {
   const Constructor = constructors(status);
   const message = typeof details?.message === "string" ? details.message : `Native status ${status}`;
-  return Object.assign(new Constructor(message), {
-    code: status, stage, category: "framework", detailLevel: details ? "full" : "status",
-    detailUnavailable: details === undefined,
-  }, details);
+  return Object.assign(
+    new Constructor(message),
+    {
+      code: status,
+      stage,
+      category: "framework",
+      detailLevel: details ? "full" : "status",
+      detailUnavailable: details === undefined,
+    },
+    details,
+  );
 }
 
 export function fullTransportError(stage: string, cause: unknown, outcomeUnknown = false): Error {
@@ -50,34 +86,47 @@ function optional<T>(reader: Reader, path: string, read: () => T): T | undefined
 }
 
 function dynamic(reader: Reader, path: string, depth: number): unknown {
-  switch (reader.peek()) {
-    case tag.unit: reader.tag(tag.unit, path); return undefined;
-    case tag.utf8: return reader.text(path);
-    case tag.bytes: return reader.block(tag.bytes, path);
+  const kind = reader.peek();
+  switch (kind) {
+    case tag.unit:
+      reader.tag(tag.unit, path);
+      return undefined;
+    case tag.utf8:
+      return reader.text(path);
+    case tag.bytes:
+      return reader.block(tag.bytes, path);
     case tag.bool: {
       reader.tag(tag.bool, path);
       const value = reader.byte(path);
       if (value !== 0 && value !== 1) throw new TypeError(path);
       return value === 1;
     }
-    case tag.i32: reader.tag(tag.i32, path); return reader.view.getInt32(reader.take(4, path), true);
-    case tag.i64: reader.tag(tag.i64, path); return reader.view.getBigInt64(reader.take(8, path), true);
-    case tag.u64: reader.tag(tag.u64, path); return reader.view.getBigUint64(reader.take(8, path), true);
+    case tag.i32:
+      reader.tag(tag.i32, path);
+      return reader.view.getInt32(reader.take(4, path), true);
+    case tag.i64:
+      reader.tag(tag.i64, path);
+      return reader.view.getBigInt64(reader.take(8, path), true);
+    case tag.u64:
+      reader.tag(tag.u64, path);
+      return reader.view.getBigUint64(reader.take(8, path), true);
     case tag.f64: {
       reader.tag(tag.f64, path);
       const at = reader.take(8, path);
       const value = reader.view.getFloat64(at, true);
-      if (Number.isNaN(value) && reader.view.getBigUint64(at, true) !== 0x7ff8000000000000n) throw new TypeError(path);
+      if (Number.isNaN(value) && reader.view.getBigUint64(at, true) !== 0x7ff8000000000000n)
+        throw new TypeError(path);
       return value;
     }
     case tag.record:
     case tag.seq: {
-      const count = reader.count(reader.peek()!, depth, path);
+      const count = reader.count(kind, depth, path);
       const children: unknown[] = [];
       for (let i = 0; i < count; i++) children.push(dynamic(reader, `${path}[${i}]`, depth + 1));
       return children;
     }
-    default: throw new TypeError(path);
+    default:
+      throw new TypeError(path);
   }
 }
 
@@ -95,11 +144,16 @@ export function readFullError(
   try {
     const r = codec.reader(bytes, fullLimits.errorBytes, parent);
     const p = "$.error";
-    if (r.u32(p) !== 0x52454642 || r.u32(p) !== 2 || r.u32(p) !== bytes.length - 12
-        || r.count(tag.record, 0, p) !== 10) throw new TypeError("Invalid E2 envelope");
+    if (
+      r.u32(p) !== 0x52454642 ||
+      r.u32(p) !== 2 ||
+      r.u32(p) !== bytes.length - 12 ||
+      r.count(tag.record, 0, p) !== 10
+    )
+      throw new TypeError("Invalid E2 envelope");
     r.tag(tag.u64, p + ".code");
     const rawCode = r.view.getBigUint64(r.take(8, p + ".code"), true);
-    if (rawCode < 1n || rawCode > 65535n || status !== undefined && rawCode !== BigInt(status))
+    if (rawCode < 1n || rawCode > 65535n || (status !== undefined && rawCode !== BigInt(status)))
       throw new TypeError("Invalid E2 status");
     const code = Number(rawCode);
     if (code === 14) throw new TypeError("Unexpected pending in E2");
@@ -109,9 +163,13 @@ export function readFullError(
     const message = r.text(p + ".message");
     let payload: unknown;
     if (category === "typed") {
-      if (failure?.kind !== "family" || failure.id !== errorId || code < 4096) throw new TypeError("Invalid E2 family");
-      const family = contract.types.find(type => type.kind === "error" && type.id === errorId);
-      const variant = family?.kind === "error" ? family.variants.find(v => v.code === code && v.name === name) : undefined;
+      if (failure?.kind !== "family" || failure.id !== errorId || code < 4096)
+        throw new TypeError("Invalid E2 family");
+      const family = contract.types.find((type) => type.kind === "error" && type.id === errorId);
+      const variant =
+        family?.kind === "error"
+          ? family.variants.find((v) => v.code === code && v.name === name)
+          : undefined;
       if (!variant || r.count(tag.record, 1, p + ".payload") !== variant.fields.length)
         throw new TypeError("Invalid E2 variant");
       payload = codec.readFields(variant.fields, r, p + ".payload", 2);
@@ -142,7 +200,14 @@ export function readFullError(
     });
     r.done(p);
     return fullStatusError(code, nativeStage, {
-      category, message, errorId, nativeName: name, payload, cause, nativeStack: nativeStack ? stack : undefined, diagnostic,
+      category,
+      message,
+      errorId,
+      nativeName: name,
+      payload,
+      cause,
+      nativeStack: nativeStack ? stack : undefined,
+      diagnostic,
       ...(category === "typed" ? { moduleId: contract.moduleId, variant: name } : {}),
     });
   } catch (cause) {
@@ -157,21 +222,33 @@ export function makeFullSync(
   codec = fullValueCodec(contract),
   nativeStack = false,
 ) {
-  type Pair = { out: Slot; err: Slot; admitted?: Uint32Array<ArrayBuffer> };
+  type Pair = { out: OutputSlot; err: OutputSlot; admitted?: Uint32Array<ArrayBuffer> };
   const scratch = new WireScratchPool();
   const scratchStats = scratch.observe();
-  const rent = <T>(size: number, consume: (bytes: Uint8Array<ArrayBuffer>) => T) => scratch.withBytes(size, consume);
+  const rent = <T>(size: number, consume: (bytes: Uint8Array<ArrayBuffer>) => T) =>
+    scratch.withBytes(size, consume);
   const frameCopies = { snapshots: 0, snapshotBytes: 0, writes: 0, writeBytes: 0 };
   const stats = {
-    slots: 0, slotBytes: 0, slotDepth: 0, peakSlotDepth: 0,
-    ffiEntries: 0, frames: 0, frameBytes: 0, copies: 0, copyBytes: 0, releases: 0,
-    bufferAllocations: 0, bufferBytes: 0, copyReleaseEntries: 0, uncertain: 0,
+    slots: 0,
+    slotBytes: 0,
+    slotDepth: 0,
+    peakSlotDepth: 0,
+    ffiEntries: 0,
+    frames: 0,
+    frameBytes: 0,
+    copies: 0,
+    copyBytes: 0,
+    releases: 0,
+    bufferAllocations: 0,
+    bufferBytes: 0,
+    copyReleaseEntries: 0,
+    uncertain: 0,
     frameCopies,
   };
   const allocate = (): Pair => {
     stats.slots += 2;
     stats.slotBytes += 16;
-    return { out: new BigUint64Array(1), err: new BigUint64Array(1) };
+    return { out: outputSlot(), err: outputSlot() };
   };
   const primary = allocate();
   let active = false;
@@ -182,7 +259,12 @@ export function makeFullSync(
     stats.peakSlotDepth = Math.max(stats.peakSlotDepth, ++stats.slotDepth);
     slots.out[0] = 0n;
     slots.err[0] = 0n;
-    try { return run(slots); } finally { active = nested; stats.slotDepth--; }
+    try {
+      return run(slots);
+    } finally {
+      active = nested;
+      stats.slotDepth--;
+    }
   }
 
   function uncertain() {
@@ -192,18 +274,20 @@ export function makeFullSync(
 
   function entered(stage: string, call: () => number) {
     stats.ffiEntries++;
-    try { return call(); } catch (cause) {
+    try {
+      return call();
+    } catch (cause) {
       uncertain();
       throw fullTransportError(stage, cause, true);
     }
   }
 
-  function readBuffer(ticket: bigint, stage: string, maximum: number, slot: Slot) {
+  function readBuffer(ticket: bigint, stage: string, maximum: number, slot: OutputSlot) {
     let release = true;
     try {
       const status = entered(stage, () => ffi.bufferLength(owner, ticket, slot));
       if (status !== 0) throw fullTransportError(stage, fullStatusError(status, stage));
-      const length = slot[0]!;
+      const length = slot[0];
       if (length > BigInt(maximum)) throw fullTransportError(stage, "invalid native buffer length");
       const bytes = new Uint8Array(Number(length));
       stats.bufferAllocations++;
@@ -226,20 +310,36 @@ export function makeFullSync(
     }
   }
 
-  function response(status: number, failure: Failure, slots: Pair, stage: string, transient: boolean,
-                    maximum: number = fullLimits.wireBytes, alternateStage?: string): bigint | Uint8Array {
-    const result = slots.out[0]!;
-    const error = slots.err[0]!;
+  function response(
+    status: number,
+    failure: Failure,
+    slots: Pair,
+    stage: string,
+    transient: boolean,
+    maximum: number = fullLimits.wireBytes,
+    alternateStage?: string,
+  ): bigint | Uint8Array {
+    const result = slots.out[0];
+    const error = slots.err[0];
     if (status !== 0) {
       if (result !== 0n) {
         uncertain();
         throw fullTransportError(stage, "result on failed call", true);
       }
       if (!error) throw fullStatusError(status, stage);
-      throw readFullError(contract, codec, readBuffer(error, stage, fullLimits.errorBytes, slots.out),
-        status, stage, failure, nativeStack, undefined, alternateStage);
+      throw readFullError(
+        contract,
+        codec,
+        readBuffer(error, stage, fullLimits.errorBytes, slots.out),
+        status,
+        stage,
+        failure,
+        nativeStack,
+        undefined,
+        alternateStage,
+      );
     }
-    if (error || transient && !result) {
+    if (error || (transient && !result)) {
       uncertain();
       throw fullTransportError(stage, "invalid success slots", true);
     }
@@ -248,43 +348,67 @@ export function makeFullSync(
 
   function start(row: IndexedRow, args: readonly unknown[], self = 0n) {
     const stage = row.row.mode === "task" ? "async.attach" : "sync.call";
-    return codec.withArguments(row.row.params, args, rent, input => {
-      const pointer = ffi.pointer(input);
-      stats.frames++;
-      stats.frameBytes += input.length;
-      return withSlots(slots => {
-        const status = entered(stage, () => ffi.call(owner, row.index, self, pointer,
-          BigInt(input.length), slots.out, slots.err));
-        const ticket = response(status, row.row.mode === "task" ? null : row.row.failure, slots, stage, false) as bigint;
-        if (!ticket) throw fullTransportError(stage, "missing delivery ticket");
-        return ticket;
-      });
-    }, frameCopies);
+    return codec.withArguments(
+      row.row.params,
+      args,
+      rent,
+      (input) => {
+        const pointer = ffi.pointer(input);
+        stats.frames++;
+        stats.frameBytes += input.length;
+        return withSlots((slots) => {
+          const status = entered(stage, () =>
+            ffi.call(owner, row.index, self, pointer, BigInt(input.length), slots.out, slots.err),
+          );
+          const ticket = response(
+            status,
+            row.row.mode === "task" ? null : row.row.failure,
+            slots,
+            stage,
+            false,
+          ) as bigint;
+          if (!ticket) throw fullTransportError(stage, "missing delivery ticket");
+          return ticket;
+        });
+      },
+      frameCopies,
+    );
   }
 
-  function control(stage: string, invoke: (out: Slot, err: Slot) => number, settings?: {
-    pending?: boolean;
-    buffer?: boolean;
-    failure?: Failure;
-    alternateStage?: string;
-  }) {
-    return withSlots(slots => {
+  function control(
+    stage: string,
+    invoke: (out: Slot, err: Slot) => number,
+    settings?: {
+      pending?: boolean;
+      buffer?: boolean;
+      failure?: Failure;
+      alternateStage?: string;
+    },
+  ) {
+    return withSlots((slots) => {
       const status = entered(stage, () => invoke(slots.out, slots.err));
       if (settings?.pending && status === 14) {
         if (slots.out[0] || slots.err[0]) throw fullTransportError(stage, "invalid pending slots", true);
         return { kind: "pending" } as const;
       }
-      const result = response(status, settings?.failure ?? null, slots, stage, false,
-        fullLimits.wireBytes, settings?.alternateStage) as bigint;
+      const result = response(
+        status,
+        settings?.failure ?? null,
+        slots,
+        stage,
+        false,
+        fullLimits.wireBytes,
+        settings?.alternateStage,
+      ) as bigint;
       return settings?.buffer && result !== 0n
-        ? { kind: "buffer", bytes: readBuffer(result, stage, fullLimits.wireBytes, slots.out) } as const
-        : { kind: "value", value: result } as const;
+        ? ({ kind: "buffer", bytes: readBuffer(result, stage, fullLimits.wireBytes, slots.out) } as const)
+        : ({ kind: "value", value: result } as const);
     });
   }
 
   function completion(row: IndexedRow, status: number, value: bigint, error: bigint) {
     const stage = "async.reject";
-    return withSlots(slots => {
+    return withSlots((slots) => {
       slots.out[0] = value;
       slots.err[0] = error;
       const unit = row.row.result.kind === "unit";
@@ -293,8 +417,11 @@ export function makeFullSync(
         if (bytes !== 0n) throw fullTransportError(stage, "nonzero unit task result");
         return undefined;
       }
-      try { return codec.decode(row.row.result, bytes as Uint8Array); }
-      catch (cause) { throw fullTransportError(stage, cause); }
+      try {
+        return codec.decode(row.row.result, bytes as Uint8Array);
+      } catch (cause) {
+        throw fullTransportError(stage, cause);
+      }
     });
   }
 
@@ -313,80 +440,132 @@ export function makeFullSync(
         const frame = bytes.subarray(at, at + size);
         if (kind === 0) items.push(codec.decode(row.row.result, frame, reader));
         else if (kind === 1 && row.row.itemFailure) {
-          items.push(readFullError(contract, codec, frame, undefined, "stream.item", row.row.itemFailure, nativeStack, reader));
+          items.push(
+            readFullError(
+              contract,
+              codec,
+              frame,
+              undefined,
+              "stream.item",
+              row.row.itemFailure,
+              nativeStack,
+              reader,
+            ),
+          );
         } else throw new TypeError("stream item kind");
       }
       reader.done(path);
       return items;
-    } catch (cause) { throw fullTransportError(stage, cause); }
+    } catch (cause) {
+      throw fullTransportError(stage, cause);
+    }
   }
 
   function frameCall(row: IndexedRow, args: readonly unknown[], self = 0n, onCommit?: () => void) {
     const stage = "sync.call";
-    return codec.withArguments(row.row.params, args, rent, input => {
-      const pointer = ffi.pointer(input);
-      stats.frames++;
-      stats.frameBytes += input.length;
-      return withSlots(slots => {
-        let status: number;
-        if (row.entry === "exclusive_call") {
-          const exclusive = ffi.exclusiveCall;
-          if (!exclusive) throw new TypeError("missing exclusive call control");
-          if (!slots.admitted) {
-            slots.admitted = new Uint32Array(1);
-            stats.slots++;
-            stats.slotBytes += slots.admitted.byteLength;
+    return codec.withArguments(
+      row.row.params,
+      args,
+      rent,
+      (input) => {
+        const pointer = ffi.pointer(input);
+        stats.frames++;
+        stats.frameBytes += input.length;
+        return withSlots((slots) => {
+          let status: number;
+          if (row.entry === "exclusive_call") {
+            const exclusive = ffi.exclusiveCall;
+            if (!exclusive) throw new TypeError("missing exclusive call control");
+            if (!slots.admitted) {
+              slots.admitted = new Uint32Array(1);
+              stats.slots++;
+              stats.slotBytes += slots.admitted.byteLength;
+            }
+            const admitted = slots.admitted;
+            admitted[0] = 0;
+            status = entered(stage, () =>
+              exclusive.call(
+                ffi,
+                owner,
+                row.index,
+                self,
+                pointer,
+                BigInt(input.length),
+                admitted,
+                slots.out,
+                slots.err,
+              ),
+            );
+            if (admitted[0] === 1) onCommit?.();
+            else if (admitted[0] !== 0 || status === 0) {
+              uncertain();
+              throw fullTransportError(stage, "invalid exclusive admission", true);
+            }
+          } else {
+            status = entered(stage, () =>
+              ffi.call(owner, row.index, self, pointer, BigInt(input.length), slots.out, slots.err),
+            );
           }
-          const admitted = slots.admitted;
-          admitted[0] = 0;
-          status = entered(stage, () => exclusive.call(ffi, owner, row.index, self, pointer,
-            BigInt(input.length), admitted, slots.out, slots.err));
-          if (admitted[0] === 1) onCommit?.();
-          else if (admitted[0] !== 0 || status === 0) {
-            uncertain();
-            throw fullTransportError(stage, "invalid exclusive admission", true);
+          const bytes = response(status, row.row.failure, slots, stage, true) as Uint8Array;
+          try {
+            return codec.decode(row.row.result, bytes);
+          } catch (cause) {
+            throw fullTransportError(stage, cause);
           }
-        } else {
-          status = entered(stage, () => ffi.call(owner, row.index, self, pointer,
-            BigInt(input.length), slots.out, slots.err));
-        }
-        const bytes = response(status, row.row.failure, slots, stage, true) as Uint8Array;
-        try { return codec.decode(row.row.result, bytes); } catch (cause) { throw fullTransportError(stage, cause); }
-      });
-    }, frameCopies);
+        });
+      },
+      frameCopies,
+    );
   }
 
-  function callbackFrame<T>(params: IndexedRow["row"]["params"], args: readonly unknown[], use: (bytes: Uint8Array) => T) {
-    return codec.withArguments(params, args, rent, bytes => {
-      stats.frames++;
-      stats.frameBytes += bytes.length;
-      return use(bytes);
-    }, frameCopies);
+  function callbackFrame<T>(
+    params: IndexedRow["row"]["params"],
+    args: readonly unknown[],
+    use: (bytes: Uint8Array) => T,
+  ) {
+    return codec.withArguments(
+      params,
+      args,
+      rent,
+      (bytes) => {
+        stats.frames++;
+        stats.frameBytes += bytes.length;
+        return use(bytes);
+      },
+      frameCopies,
+    );
   }
 
-  function directCall(row: IndexedRow, call: NonNullable<ReturnType<FullSyncTransport["direct"]>>, args: readonly unknown[]) {
+  function directCall(
+    row: IndexedRow,
+    call: NonNullable<ReturnType<FullSyncTransport["direct"]>>,
+    args: readonly unknown[],
+  ) {
     const stage = "sync.call";
     const params = row.row.params;
     if (args.length !== params.length) throw new TypeError("$.args wrong argument count");
     const scalar = (index: number): number | bigint => {
-      const type = params[index]!.type;
-      if (type.kind !== "scalar") throw new TypeError("invalid direct projection");
+      const type = params[index]?.type;
+      if (type?.kind !== "scalar") throw new TypeError("invalid direct projection");
       const value = fullScalar(type.repr, args[index], `$.args[${index}]`);
       return typeof value === "boolean" ? Number(value) : value;
     };
-    return withSlots(slots => {
+    return withSlots((slots) => {
       const raw = (() => {
         switch (params.length) {
-          case 0: return entered(stage, () => call(owner, slots.out, slots.err));
+          case 0:
+            return entered(stage, () => call(owner, slots.out, slots.err));
           case 1: {
             const a = scalar(0);
             return entered(stage, () => call(owner, a, slots.out, slots.err));
           }
           case 2: {
-            const a = scalar(0), b = scalar(1);
+            const a = scalar(0),
+              b = scalar(1);
             return entered(stage, () => call(owner, a, b, slots.out, slots.err));
           }
-          default: throw new TypeError("invalid direct arity");
+          default:
+            throw new TypeError("invalid direct arity");
         }
       })();
       const result = response(raw, null, slots, stage, false) as bigint;
@@ -394,10 +573,16 @@ export function makeFullSync(
       if (type.kind === "unit" && result === 0n) return undefined;
       if (type.kind === "scalar") {
         switch (type.repr) {
-          case "i64": return BigInt.asIntN(64, result);
-          case "u64": return result;
-          case "bool": if (result <= 1n) return result === 1n; break;
-          case "u32": if (result <= 0xffffffffn) return Number(result); break;
+          case "i64":
+            return BigInt.asIntN(64, result);
+          case "u64":
+            return result;
+          case "bool":
+            if (result <= 1n) return result === 1n;
+            break;
+          case "u32":
+            if (result <= 0xffffffffn) return Number(result);
+            break;
           case "i32": {
             const signed = BigInt.asIntN(32, result);
             if (BigInt.asUintN(64, signed) === result) return Number(signed);
@@ -414,55 +599,75 @@ export function makeFullSync(
     const invokeBatch = ffi.batch.bind(ffi);
     const count = args.length;
     const stage = "sync.call";
-    return codec.withBatch(row.row.params, args, rent, input => {
-      const pointer = ffi.pointer(input);
-      stats.frames++;
-      stats.frameBytes += input.length;
-      return withSlots(slots => {
-        const status = entered(stage, () => invokeBatch(owner, row.index, pointer, BigInt(input.length), slots.out, slots.err));
-        const bytes = response(status, null, slots, stage, true, 34 << 20) as Uint8Array;
-        try {
-          const r = codec.reader(bytes, 34 << 20);
-          const p = "$.batch";
-          if (r.count(tag.seq, 0, p) !== count) throw new TypeError("batch response count");
-          const result: ({ ok: true; value: unknown } | { ok: false; error: Error })[] = [];
-          let stopped = false;
-          for (let i = 0; i < count; i++) {
-            const kind = r.byte(p);
-            const length = r.u32(p);
-            const offset = r.take(length, p);
-            const frame = bytes.subarray(offset, offset + length);
-            if (kind === 0 && !stopped) {
-              result.push({ ok: true, value: codec.decode(row.row.result, frame) });
-            } else if (kind === 1) {
-              const error = readFullError(contract, codec, frame, stopped ? 17 : undefined,
-                stopped ? "batch.skipped" : "batch.item", row.row.failure, nativeStack);
-              if (error.diagnostic?.path !== `$.batch[${i}]`) throw new TypeError("batch row path");
-              if (stopped && error.category !== "framework") throw new TypeError("invalid skipped row");
-              if (error.category === "framework") {
-                const code = error.code;
-                const valid = stopped ? code === 17 : code === 2 || code === 18 || code === 19;
-                if (length > 4096 || !valid) throw new TypeError("invalid compact batch error");
-                stopped = true;
+    return codec.withBatch(
+      row.row.params,
+      args,
+      rent,
+      (input) => {
+        const pointer = ffi.pointer(input);
+        stats.frames++;
+        stats.frameBytes += input.length;
+        return withSlots((slots) => {
+          const status = entered(stage, () =>
+            invokeBatch(owner, row.index, pointer, BigInt(input.length), slots.out, slots.err),
+          );
+          const bytes = response(status, null, slots, stage, true, 34 << 20) as Uint8Array;
+          try {
+            const r = codec.reader(bytes, 34 << 20);
+            const p = "$.batch";
+            if (r.count(tag.seq, 0, p) !== count) throw new TypeError("batch response count");
+            const result: ({ ok: true; value: unknown } | { ok: false; error: Error })[] = [];
+            let stopped = false;
+            for (let i = 0; i < count; i++) {
+              const kind = r.byte(p);
+              const length = r.u32(p);
+              const offset = r.take(length, p);
+              const frame = bytes.subarray(offset, offset + length);
+              if (kind === 0 && !stopped) {
+                result.push({ ok: true, value: codec.decode(row.row.result, frame) });
+              } else if (kind === 1) {
+                const error = readFullError(
+                  contract,
+                  codec,
+                  frame,
+                  stopped ? 17 : undefined,
+                  stopped ? "batch.skipped" : "batch.item",
+                  row.row.failure,
+                  nativeStack,
+                );
+                if (error.diagnostic?.path !== `$.batch[${i}]`) throw new TypeError("batch row path");
+                if (stopped && error.category !== "framework") throw new TypeError("invalid skipped row");
+                if (error.category === "framework") {
+                  const code = error.code;
+                  const valid = stopped ? code === 17 : code === 2 || code === 18 || code === 19;
+                  if (length > 4096 || !valid) throw new TypeError("invalid compact batch error");
+                  stopped = true;
+                }
+                result.push({ ok: false, error });
+              } else {
+                throw new TypeError("invalid batch item kind");
               }
-              result.push({ ok: false, error });
-            } else {
-              throw new TypeError("invalid batch item kind");
             }
+            r.done(p);
+            return result;
+          } catch (cause) {
+            throw fullTransportError(stage, cause);
           }
-          r.done(p);
-          return result;
-        } catch (cause) {
-          throw fullTransportError(stage, cause);
-        }
-      });
-    }, frameCopies);
+        });
+      },
+      frameCopies,
+    );
   }
 
   return {
     stats,
     scratchStats,
-    start, control, completion, chunk, frameCall, callbackFrame,
+    start,
+    control,
+    completion,
+    chunk,
+    frameCall,
+    callbackFrame,
     dispose: () => scratch.close(),
     bind(row: IndexedRow, forceFrame = false) {
       if (row.entry !== "call" || row.classIndex !== null || row.row.mode !== "sync")

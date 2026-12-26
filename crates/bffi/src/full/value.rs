@@ -6,9 +6,9 @@ use std::hash::Hash;
 use std::num::*;
 use std::time::Duration;
 
+use super::contract::{DEPTH, WIRE_BYTES, WIRE_CHILDREN, WIRE_NODES};
 use crate::types::CopiedBuf;
 use crate::types::wire::*;
-use super::contract::{DEPTH, WIRE_BYTES, WIRE_CHILDREN, WIRE_NODES};
 
 use super::allocations::{self, Kind};
 
@@ -30,15 +30,30 @@ pub struct Invalid {
 
 impl Invalid {
     pub(crate) fn status(code: u32, path: &str, reason: &'static str) -> Self {
-        Self { code, reason, path: path.into(), limit: None }
+        Self {
+            code,
+            reason,
+            path: path.into(),
+            limit: None,
+        }
     }
 
     pub fn shape(path: &str, reason: &'static str) -> Self {
-        Self { code: 11, reason, path: path.into(), limit: None }
+        Self {
+            code: 11,
+            reason,
+            path: path.into(),
+            limit: None,
+        }
     }
 
     pub fn bound(path: &str, reason: &'static str, max: usize) -> Self {
-        Self { code: 8, reason, path: path.into(), limit: Some(max) }
+        Self {
+            code: 8,
+            reason,
+            path: path.into(),
+            limit: Some(max),
+        }
     }
 }
 
@@ -84,12 +99,19 @@ impl<'a> Reader<'a> {
         if input.len() > max {
             return Err(Invalid::bound(path, "bytes", max));
         }
-        Ok(Self { input, budget: Budget::default() })
+        Ok(Self {
+            input,
+            budget: Budget::default(),
+        })
     }
 
-    pub(crate) fn nodes(&self) -> usize { self.budget.nodes }
+    pub(crate) fn nodes(&self) -> usize {
+        self.budget.nodes
+    }
 
-    pub(crate) fn in_chunk(&mut self) { self.budget.depth = 1; }
+    pub(crate) fn in_chunk(&mut self) {
+        self.budget.depth = 1;
+    }
 
     pub fn finish(self, path: &str) -> Checked<()> {
         if !self.input.is_empty() {
@@ -107,14 +129,18 @@ impl<'a> Reader<'a> {
     }
 
     pub fn take(&mut self, count: usize, path: &str) -> Checked<&'a [u8]> {
-        let (part, rest) = self.input.split_at_checked(count)
+        let (part, rest) = self
+            .input
+            .split_at_checked(count)
             .ok_or_else(|| Invalid::shape(path, "truncated frame"))?;
         self.input = rest;
         Ok(part)
     }
 
     fn word<const N: usize>(&mut self, path: &str) -> Checked<[u8; N]> {
-        self.take(N, path)?.try_into().map_err(|_| Invalid::shape(path, "truncated word"))
+        self.take(N, path)?
+            .try_into()
+            .map_err(|_| Invalid::shape(path, "truncated word"))
     }
 
     pub fn tag(&mut self, tag: u8, path: &str) -> Checked<()> {
@@ -128,7 +154,8 @@ impl<'a> Reader<'a> {
     pub fn container(&mut self, tag: u8, stride: usize, path: &str) -> Checked<usize> {
         self.tag(tag, path)?;
         let count = u32::from_le_bytes(self.word(path)?) as usize;
-        let children = count.checked_mul(stride)
+        let children = count
+            .checked_mul(stride)
             .ok_or_else(|| Invalid::bound(path, "children", WIRE_CHILDREN))?;
         self.budget.enter(children, path)?;
         if children > self.input.len() {
@@ -157,7 +184,10 @@ impl<'a> Reader<'a> {
             return Err(Invalid::shape(path, "interior NUL"));
         }
         std::str::from_utf8(bytes).map_err(|_| Invalid {
-            code: 7, reason: "invalid UTF-8", path: path.into(), limit: None,
+            code: 7,
+            reason: "invalid UTF-8",
+            path: path.into(),
+            limit: None,
         })
     }
 
@@ -182,18 +212,31 @@ impl Writer {
     }
 
     pub(crate) fn with_kind(max: usize, kind: Kind) -> Self {
-        Self { output: Vec::new(), max, temporary: 0, kind, budget: Budget::default() }
+        Self {
+            output: Vec::new(),
+            max,
+            temporary: 0,
+            kind,
+            budget: Budget::default(),
+        }
     }
 
     #[doc(hidden)]
-    pub fn error_payload(max: usize) -> Self { Self::with_kind(max, Kind::ErrorPayload) }
+    pub fn error_payload(max: usize) -> Self {
+        Self::with_kind(max, Kind::ErrorPayload)
+    }
 
-    pub fn finish(self) -> Vec<u8> { self.output }
+    pub fn finish(self) -> Vec<u8> {
+        self.output
+    }
 
     /// Reserve the bounded frame destination before admitting application code.
     pub fn reserve(max: usize, path: &str) -> Checked<Self> {
         let mut writer = Self::new(max);
-        writer.output.try_reserve_exact(max).map_err(|_| allocation(path))?;
+        writer
+            .output
+            .try_reserve_exact(max)
+            .map_err(|_| allocation(path))?;
         allocations::growth(writer.kind, 0, writer.output.capacity());
         Ok(writer)
     }
@@ -204,7 +247,9 @@ impl Writer {
         self.budget = Budget::default();
     }
 
-    pub(crate) fn bytes(&self) -> &[u8] { &self.output }
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.output
+    }
 
     pub(crate) fn patch_error_length(&mut self, length: u32) {
         self.output[8..12].copy_from_slice(&length.to_le_bytes());
@@ -215,7 +260,9 @@ impl Writer {
             return Err(Invalid::bound(path, "bytes", self.max));
         }
         let before = self.output.capacity();
-        self.output.try_reserve(bytes.len()).map_err(|_| allocation(path))?;
+        self.output
+            .try_reserve(bytes.len())
+            .map_err(|_| allocation(path))?;
         allocations::growth(self.kind, before, self.output.capacity());
         self.output.extend_from_slice(bytes);
         Ok(())
@@ -233,7 +280,8 @@ impl Writer {
     }
 
     pub fn container(&mut self, tag: u8, count: usize, stride: usize, path: &str) -> Checked<()> {
-        let children = count.checked_mul(stride)
+        let children = count
+            .checked_mul(stride)
             .ok_or_else(|| Invalid::bound(path, "children", WIRE_CHILDREN))?;
         self.budget.enter(children, path)?;
         self.header(tag, count, path)
@@ -243,7 +291,9 @@ impl Writer {
         self.container(TAG_RECORD, count, 1, path)
     }
 
-    pub fn leave(&mut self) { self.budget.depth -= 1 }
+    pub fn leave(&mut self) {
+        self.budget.depth -= 1
+    }
 
     pub fn block(&mut self, tag: u8, bytes: &[u8], path: &str) -> Checked<()> {
         self.header(tag, bytes.len(), path)?;
@@ -255,7 +305,10 @@ impl Writer {
     }
 
     fn key<K: Key>(&mut self, value: &K, path: &str) -> Checked<Vec<u8>> {
-        let mut key = Self::with_kind(self.max - self.output.len() - self.temporary, Kind::CanonicalKey);
+        let mut key = Self::with_kind(
+            self.max - self.output.len() - self.temporary,
+            Kind::CanonicalKey,
+        );
         value.write(&mut key, path)?;
         let n = key.budget.nodes;
         if n > WIRE_NODES - self.budget.nodes {
@@ -269,7 +322,12 @@ impl Writer {
 }
 
 fn allocation(path: &str) -> Invalid {
-    Invalid { code: 18, reason: "allocation", path: path.into(), limit: None }
+    Invalid {
+        code: 18,
+        reason: "allocation",
+        path: path.into(),
+        limit: None,
+    }
 }
 
 pub fn exact(got: usize, want: usize, path: &str) -> Checked<()> {
@@ -279,7 +337,9 @@ pub fn exact(got: usize, want: usize, path: &str) -> Checked<()> {
     Ok(())
 }
 
-pub fn at(path: &str, index: usize) -> String { format!("{path}[{index}]") }
+pub fn at(path: &str, index: usize) -> String {
+    format!("{path}[{index}]")
+}
 
 pub trait Wire: Sized {
     fn read(reader: &mut Reader<'_>, path: &str) -> Checked<Self>;
@@ -300,7 +360,10 @@ pub fn owned_view<T: ToOwned + ?Sized>(value: &T) -> T::Owned {
     owned
 }
 
-pub fn write_item<T: crate::BffiStreamItem<StreamItem>>(value: &T, writer: &mut Writer) -> Checked<()> {
+pub fn write_item<T: crate::BffiStreamItem<StreamItem>>(
+    value: &T,
+    writer: &mut Writer,
+) -> Checked<()> {
     value.encode_into(writer)
 }
 
@@ -314,22 +377,51 @@ macro_rules! stream_item {
     )+};
 }
 
-stream_item!(i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool, String,
-    CopiedBuf, Vec<u8>, Duration, std::num::NonZeroI8, std::num::NonZeroI16,
-    std::num::NonZeroI32, std::num::NonZeroI64, std::num::NonZeroU8,
-    std::num::NonZeroU16, std::num::NonZeroU32, std::num::NonZeroU64);
+stream_item!(
+    i8,
+    i16,
+    i32,
+    i64,
+    u8,
+    u16,
+    u32,
+    u64,
+    f32,
+    f64,
+    bool,
+    String,
+    CopiedBuf,
+    Vec<u8>,
+    Duration,
+    std::num::NonZeroI8,
+    std::num::NonZeroI16,
+    std::num::NonZeroI32,
+    std::num::NonZeroI64,
+    std::num::NonZeroU8,
+    std::num::NonZeroU16,
+    std::num::NonZeroU32,
+    std::num::NonZeroU64
+);
 
 impl<T: Element> crate::BffiStreamItem<StreamItem> for Vec<T> {
-    fn encode_into(&self, writer: &mut Writer) -> Checked<()> { self.write(writer, "$.item") }
+    fn encode_into(&self, writer: &mut Writer) -> Checked<()> {
+        self.write(writer, "$.item")
+    }
 }
 impl<T: Wire, const N: usize> crate::BffiStreamItem<StreamItem> for [T; N] {
-    fn encode_into(&self, writer: &mut Writer) -> Checked<()> { self.write(writer, "$.item") }
+    fn encode_into(&self, writer: &mut Writer) -> Checked<()> {
+        self.write(writer, "$.item")
+    }
 }
 impl<K: Key, V: Wire> crate::BffiStreamItem<StreamItem> for HashMap<K, V> {
-    fn encode_into(&self, writer: &mut Writer) -> Checked<()> { self.write(writer, "$.item") }
+    fn encode_into(&self, writer: &mut Writer) -> Checked<()> {
+        self.write(writer, "$.item")
+    }
 }
 impl<K: Key> crate::BffiStreamItem<StreamItem> for HashSet<K> {
-    fn encode_into(&self, writer: &mut Writer) -> Checked<()> { self.write(writer, "$.item") }
+    fn encode_into(&self, writer: &mut Writer) -> Checked<()> {
+        self.write(writer, "$.item")
+    }
 }
 
 pub fn encode<T: Wire>(value: &T, max: usize, path: &str) -> Checked<Vec<u8>> {
@@ -350,8 +442,12 @@ macro_rules! int {
         impl Wire for $ty {
             fn read(r: &mut Reader<'_>, p: &str) -> Checked<Self> {
                 r.tag($tag, p)?;
-                Self::try_from(<$wide>::from_le_bytes(r.word(p)?))
-                    .map_err(|_| Invalid { code: 8, reason: "integer range", path: p.into(), limit: None })
+                Self::try_from(<$wide>::from_le_bytes(r.word(p)?)).map_err(|_| Invalid {
+                    code: 8,
+                    reason: "integer range",
+                    path: p.into(),
+                    limit: None,
+                })
             }
             fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
                 w.tag($tag, p)?;
@@ -369,8 +465,12 @@ int!(i64, i64, TAG_I64);
 int!(u64, u64, TAG_U64);
 
 impl Wire for () {
-    fn read(r: &mut Reader<'_>, p: &str) -> Checked<Self> { r.tag(TAG_UNIT, p) }
-    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> { w.tag(TAG_UNIT, p) }
+    fn read(r: &mut Reader<'_>, p: &str) -> Checked<Self> {
+        r.tag(TAG_UNIT, p)
+    }
+    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
+        w.tag(TAG_UNIT, p)
+    }
 }
 
 impl Wire for bool {
@@ -418,7 +518,9 @@ macro_rules! widened {
                 }
                 Ok(value)
             }
-            fn write(&self, w: &mut Writer, p: &str) -> Checked<()> { f64::from(*self).write(w, p) }
+            fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
+                f64::from(*self).write(w, p)
+            }
         }
     };
 }
@@ -426,10 +528,14 @@ widened!(f32, true);
 widened!(u32, false);
 
 impl Wire for String {
-    fn read(r: &mut Reader<'_>, p: &str) -> Checked<Self> { let text = r.text(false, p)?.to_owned();
+    fn read(r: &mut Reader<'_>, p: &str) -> Checked<Self> {
+        let text = r.text(false, p)?.to_owned();
         allocations::growth(Kind::DecodedValue, 0, text.capacity());
-        Ok(text) }
-    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> { w.text(self, p) }
+        Ok(text)
+    }
+    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
+        w.text(self, p)
+    }
 }
 
 impl Wire for CopiedBuf {
@@ -443,7 +549,22 @@ impl Wire for CopiedBuf {
 
 pub trait Element: Wire {}
 macro_rules! elements { ($($ty:ty),+) => { $(impl Element for $ty {})+ }; }
-elements!(i8, i16, i32, i64, u16, u32, u64, f32, f64, bool, String, CopiedBuf, Vec<u8>, Duration);
+elements!(
+    i8,
+    i16,
+    i32,
+    i64,
+    u16,
+    u32,
+    u64,
+    f32,
+    f64,
+    bool,
+    String,
+    CopiedBuf,
+    Vec<u8>,
+    Duration
+);
 
 impl Wire for Vec<u8> {
     fn read(r: &mut Reader<'_>, p: &str) -> Checked<Self> {
@@ -451,7 +572,9 @@ impl Wire for Vec<u8> {
         allocations::growth(Kind::DecodedValue, 0, bytes.capacity());
         Ok(bytes)
     }
-    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> { w.block(TAG_BYTES, self, p) }
+    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
+        w.block(TAG_BYTES, self, p)
+    }
 }
 
 impl<T: Element> Wire for Vec<T> {
@@ -461,7 +584,9 @@ impl<T: Element> Wire for Vec<T> {
         r.leave();
         Ok(values)
     }
-    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> { write_many(w, TAG_SEQ, self, p) }
+    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
+        write_many(w, TAG_SEQ, self, p)
+    }
 }
 impl<T: Element> Element for Vec<T> {}
 
@@ -475,16 +600,25 @@ impl<T: Wire> Wire for Option<T> {
         }
     }
     fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
-        match self { Some(value) => value.write(w, p), None => w.tag(TAG_UNIT, p) }
+        match self {
+            Some(value) => value.write(w, p),
+            None => w.tag(TAG_UNIT, p),
+        }
     }
 }
 impl<T: Wire> Element for Option<T> {}
 
 fn read_many<T: Wire>(r: &mut Reader<'_>, count: usize, path: &str) -> Checked<Vec<T>> {
     let mut values = Vec::new();
-    values.try_reserve_exact(count).map_err(|_| allocation(path))?;
+    values
+        .try_reserve_exact(count)
+        .map_err(|_| allocation(path))?;
     if std::mem::size_of::<T>() != 0 {
-        allocations::growth(Kind::DecodedValue, 0, values.capacity() * std::mem::size_of::<T>());
+        allocations::growth(
+            Kind::DecodedValue,
+            0,
+            values.capacity() * std::mem::size_of::<T>(),
+        );
     }
     for i in 0..count {
         values.push(T::read(r, &at(path, i))?);
@@ -507,9 +641,13 @@ impl<T: Wire, const N: usize> Wire for [T; N] {
         exact(count, N, p)?;
         let values = read_many(r, count, p)?;
         r.leave();
-        values.try_into().map_err(|_| Invalid::shape(p, "wrong fixed length"))
+        values
+            .try_into()
+            .map_err(|_| Invalid::shape(p, "wrong fixed length"))
     }
-    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> { write_many(w, FIXED, self, p) }
+    fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
+        write_many(w, FIXED, self, p)
+    }
 }
 impl<T: Wire, const N: usize> Element for [T; N] {}
 
@@ -545,7 +683,9 @@ macro_rules! tuples {
 tuples!([] A:0 B:1 C:2 D:3 E:4 F:5 G:6 H:7 I:8 J:9 K:10 L:11 M:12 N:13 O:14 P:15
     Q:16 R:17 S:18 T:19 U:20 V:21 W:22 X:23 Y:24 Z:25 Aa:26 Ab:27 Ac:28 Ad:29 Ae:30 Af:31);
 
-mod sealed { pub trait Key {} }
+mod sealed {
+    pub trait Key {}
+}
 pub trait Key: Wire + Eq + Hash + sealed::Key {}
 macro_rules! keys { ($($ty:ty),+) => { $(impl sealed::Key for $ty {} impl Key for $ty {})+ }; }
 keys!(String, bool, i8, i16, i32, i64, u8, u16, u32, u64);
@@ -587,7 +727,11 @@ impl Wire for Duration {
     }
 }
 
-fn read_key<'a, K: Key>(r: &mut Reader<'a>, previous: &mut Option<&'a [u8]>, p: &str) -> Checked<K> {
+fn read_key<'a, K: Key>(
+    r: &mut Reader<'a>,
+    previous: &mut Option<&'a [u8]>,
+    p: &str,
+) -> Checked<K> {
     let tail = r.remaining();
     let key = K::read(r, p)?;
     let bytes = &tail[..tail.len() - r.remaining().len()];
@@ -604,8 +748,13 @@ fn sorted_keys<'a, K: Key + 'a, V>(
     path: &str,
 ) -> Checked<Vec<(Vec<u8>, V)>> {
     let mut keys = Vec::new();
-    keys.try_reserve_exact(entries.len()).map_err(|_| allocation(path))?;
-    allocations::growth(Kind::CanonicalKey, 0, keys.capacity() * std::mem::size_of::<(Vec<u8>, V)>());
+    keys.try_reserve_exact(entries.len())
+        .map_err(|_| allocation(path))?;
+    allocations::growth(
+        Kind::CanonicalKey,
+        0,
+        keys.capacity() * std::mem::size_of::<(Vec<u8>, V)>(),
+    );
     for (key, value) in entries {
         keys.push((w.key(key, path)?, value));
     }
@@ -662,7 +811,10 @@ impl<K: Key> Wire for HashSet<K> {
     }
     fn write(&self, w: &mut Writer, p: &str) -> Checked<()> {
         w.container(SET, self.len(), 1, p)?;
-        for (index, (key, ())) in sorted_keys(self.iter().map(|key| (key, ())), w, p)?.into_iter().enumerate() {
+        for (index, (key, ())) in sorted_keys(self.iter().map(|key| (key, ())), w, p)?
+            .into_iter()
+            .enumerate()
+        {
             w.put(&key, &at(p, index))?;
         }
         w.leave();
@@ -676,7 +828,12 @@ pub(crate) fn validate_structural_record(bytes: &[u8]) -> Checked<()> {
 }
 
 pub(crate) fn error_nodes(bytes: &[u8]) -> Checked<usize> {
-    structural_record_nodes(bytes.get(12..).ok_or_else(|| Invalid::shape("$.error", "missing E2 body"))?, true)
+    structural_record_nodes(
+        bytes
+            .get(12..)
+            .ok_or_else(|| Invalid::shape("$.error", "missing E2 body"))?,
+        true,
+    )
 }
 
 pub(super) fn structural(r: &mut Reader<'_>, p: &str, extended: bool) -> Checked<()> {
@@ -684,14 +841,18 @@ pub(super) fn structural(r: &mut Reader<'_>, p: &str, extended: bool) -> Checked
         Some(TAG_RECORD | TAG_SEQ) => {
             let tag = r.peek().ok_or_else(|| Invalid::shape(p, "missing tag"))?;
             let count = r.container(tag, 1, p)?;
-            for _ in 0..count { structural(r, p, extended)?; }
+            for _ in 0..count {
+                structural(r, p, extended)?;
+            }
             r.leave();
             Ok(())
         }
         Some(tag @ (FIXED | TUPLE | MAP | SET)) if extended => {
             let stride = if tag == MAP { 2 } else { 1 };
             let count = r.container(tag, stride, p)?;
-            for _ in 0..count * stride { structural(r, p, true)?; }
+            for _ in 0..count * stride {
+                structural(r, p, true)?;
+            }
             r.leave();
             Ok(())
         }
@@ -717,7 +878,9 @@ fn structural_record_nodes(bytes: &[u8], extended: bool) -> Checked<usize> {
     if reader.peek() != Some(TAG_RECORD) {
         return Err(Invalid::shape(path, "expected structural record"));
     }
-    if extended { reader.in_chunk(); }
+    if extended {
+        reader.in_chunk();
+    }
     structural(&mut reader, path, extended)?;
     let nodes = reader.nodes();
     reader.finish(path)?;

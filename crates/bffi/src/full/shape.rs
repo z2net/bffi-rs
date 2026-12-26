@@ -16,11 +16,19 @@ pub(super) fn member<'a>(value: &'a Descriptor, key: &str) -> &'a Descriptor {
 }
 
 pub(super) fn text(value: &Descriptor) -> &str {
-    if let Descriptor::Text(text) = value { text } else { unreachable!("sealed text") }
+    if let Descriptor::Text(text) = value {
+        text
+    } else {
+        unreachable!("sealed text")
+    }
 }
 
 pub(super) fn list(value: &Descriptor) -> &[Descriptor] {
-    if let Descriptor::Array(list) = value { list } else { unreachable!("sealed array") }
+    if let Descriptor::Array(list) = value {
+        list
+    } else {
+        unreachable!("sealed array")
+    }
 }
 
 pub(super) fn word<'a>(value: &'a Descriptor, key: &str) -> &'a str {
@@ -29,7 +37,9 @@ pub(super) fn word<'a>(value: &'a Descriptor, key: &str) -> &'a str {
 
 impl<'a> Shape<'a> {
     pub(crate) fn new(artifact: &'a Artifact) -> Self {
-        Self { types: list(member(artifact.body(), "types")) }
+        Self {
+            types: list(member(artifact.body(), "types")),
+        }
     }
 
     pub(crate) fn args(&self, row: &Descriptor, frame: &[u8]) -> Checked<()> {
@@ -52,7 +62,12 @@ impl<'a> Shape<'a> {
         let params = list(member(row, "params"));
         reader.record(params.len(), path)?;
         for (index, param) in params.iter().enumerate() {
-            self.value(member(param, "type"), &mut reader, &value::at(path, index), js)?;
+            self.value(
+                member(param, "type"),
+                &mut reader,
+                &value::at(path, index),
+                js,
+            )?;
         }
         reader.leave();
         reader.finish(path)
@@ -69,10 +84,17 @@ impl<'a> Shape<'a> {
         self.result_nodes(row, frame, false).map(drop)
     }
 
-    pub(crate) fn result_nodes(&self, row: &Descriptor, frame: &[u8], chunk: bool) -> Checked<usize> {
+    pub(crate) fn result_nodes(
+        &self,
+        row: &Descriptor,
+        frame: &[u8],
+        chunk: bool,
+    ) -> Checked<usize> {
         let path = "$.result";
         let mut reader = Reader::new(frame, WIRE_BYTES, path)?;
-        if chunk { reader.in_chunk(); }
+        if chunk {
+            reader.in_chunk();
+        }
         self.value(member(row, "result"), &mut reader, path, false)?;
         let nodes = reader.nodes();
         reader.finish(path)?;
@@ -83,25 +105,40 @@ impl<'a> Shape<'a> {
         self.check_failure(row, failure, "failure")
     }
 
-    pub(crate) fn item_failure(&self, row: &Descriptor, failure: &super::error::Failure) -> Checked<()> {
+    pub(crate) fn item_failure(
+        &self,
+        row: &Descriptor,
+        failure: &super::error::Failure,
+    ) -> Checked<()> {
         self.check_failure(row, failure, "itemFailure")
     }
 
-    fn check_failure(&self, row: &Descriptor, failure: &super::error::Failure, field: &str) -> Checked<()> {
-        if failure.bytes.is_empty() { return Ok(()); }
+    fn check_failure(
+        &self,
+        row: &Descriptor,
+        failure: &super::error::Failure,
+        field: &str,
+    ) -> Checked<()> {
+        if failure.bytes.is_empty() {
+            return Ok(());
+        }
         let path = "$.error";
         let mut reader = Reader::new(&failure.bytes, super::error::MAX_ERROR, path)?;
         reader.take(12, path)?;
         reader.record(10, path)?;
         let code = u64::read(&mut reader, path)?;
-        if reader.text(false, path)? != "typed" { return Ok(()); }
+        if reader.text(false, path)? != "typed" {
+            return Ok(());
+        }
 
         let binding = member(row, field);
         let family = reader.text(false, path)?;
         let name = reader.text(false, path)?;
         reader.text(false, path)?;
-        if matches!(binding, Descriptor::Null) || word(binding, "kind") != "family"
-            || word(binding, "id") != family || code != u64::from(failure.code)
+        if matches!(binding, Descriptor::Null)
+            || word(binding, "kind") != "family"
+            || word(binding, "id") != family
+            || code != u64::from(failure.code)
         {
             return Err(Invalid::shape(path, "wrong typed E2 family or status"));
         }
@@ -117,7 +154,9 @@ impl<'a> Shape<'a> {
     }
 
     fn declaration(&self, id: &str, path: &str) -> Checked<&'a Descriptor> {
-        let index = self.types.binary_search_by(|ty| word(ty, "id").cmp(id))
+        let index = self
+            .types
+            .binary_search_by(|ty| word(ty, "id").cmp(id))
             .map_err(|_| Invalid::shape(path, "unknown declaration"))?;
         Ok(&self.types[index])
     }
@@ -139,10 +178,18 @@ impl<'a> Shape<'a> {
             reader.leave();
         } else {
             let variants = list(member(ty, "variants"));
-            let payload = variants.iter().any(|variant| !list(member(variant, "fields")).is_empty());
-            let count = if payload { reader.container(7, 1, path)? } else { 0 };
+            let payload = variants
+                .iter()
+                .any(|variant| !list(member(variant, "fields")).is_empty());
+            let count = if payload {
+                reader.container(7, 1, path)?
+            } else {
+                0
+            };
             let name = reader.text(false, path)?;
-            let variant = variants.iter().find(|variant| word(variant, "name") == name)
+            let variant = variants
+                .iter()
+                .find(|variant| word(variant, "name") == name)
                 .ok_or_else(|| Invalid::shape(path, "unknown enum variant"))?;
             if payload {
                 let fields = list(member(variant, "fields"));
@@ -154,7 +201,13 @@ impl<'a> Shape<'a> {
         Ok(())
     }
 
-    fn value(&self, ty: &Descriptor, reader: &mut Reader<'_>, path: &str, cstring: bool) -> Checked<()> {
+    fn value(
+        &self,
+        ty: &Descriptor,
+        reader: &mut Reader<'_>,
+        path: &str,
+        cstring: bool,
+    ) -> Checked<()> {
         match word(ty, "kind") {
             "unit" => <()>::read(reader, path),
             "wire" => value::structural(reader, path, false),

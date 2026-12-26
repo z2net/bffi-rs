@@ -169,9 +169,11 @@ function fullCounts(report: () => FullReport) {
     if (!row) return { status: "unavailable" } as const;
     return {
       status: "available",
-      counters: Object.fromEntries(Object.entries(row)
-        .filter(([key]) => key !== "owner")
-        .map(([key, value]) => [key, value.toString()])),
+      counters: Object.fromEntries(
+        Object.entries(row)
+          .filter(([key]) => key !== "owner")
+          .map(([key, value]) => [key, value.toString()]),
+      ),
     } as const;
   } catch {
     return { status: "read-failed" } as const;

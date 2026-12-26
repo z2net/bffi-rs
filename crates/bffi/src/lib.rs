@@ -97,11 +97,11 @@ pub mod bffi_stream;
 #[cfg(feature = "types")]
 #[path = "types/mod.rs"]
 pub mod bffi_types;
-#[cfg(feature = "async")]
-pub mod v2;
 #[cfg(feature = "build")]
 #[doc(hidden)]
 pub mod full;
+#[cfg(feature = "async")]
+pub mod v2;
 
 // Every re-export below is gated on the feature that owns the
 // module: a minimal build (`--no-default-features` plus the slices
@@ -147,24 +147,24 @@ pub use crate::bffi_event_loop::{
 pub use crate::bffi_object::{ObjectError, ObjectWrap, TAG_MAX, TAG_MIN, tag_in_range};
 #[cfg(feature = "stream")]
 pub use crate::bffi_stream::{
-    Chunk, Ctx, StreamError, drop_stream, is_live, next_chunk,
-    spawn as spawn_stream, spawn_push,
+    Chunk, Ctx, StreamError, drop_stream, is_live, next_chunk, spawn as spawn_stream, spawn_push,
 };
-#[cfg(feature = "types")]
-pub use crate::types::stream_item::BffiStreamItem;
 #[cfg(feature = "types")]
 pub use crate::bffi_types::{
     BffiWire, ConversionError, CopiedBuf, JsNumber, buf_view, bytes_to_string, str_view,
     string_to_bytes,
 };
+#[cfg(feature = "types")]
+pub use crate::types::stream_item::BffiStreamItem;
 // The attribute macros come with the optional `bffi-macros`
 // dependency; the `#[bffi_async]` expansion additionally resolves
 // `::bffi::r#async`, so enable the `async` feature to use it.
 #[cfg(feature = "macros")]
 pub use bffi_macros::{
     BffiEnum, BffiError, BffiErrorV2, BffiRecord, BffiTyped, bffi, bffi_async, bffi_class,
-    bffi_class_v2, bffi_constructor, bffi_export, bffi_export_class, bffi_module, bffi_impl, bffi_impl_v2, bffi_impl_wire, bffi_pull_v2,
-    bffi_push_v2, bffi_stream, bffi_sync_v2, bffi_task_v2,
+    bffi_class_v2, bffi_constructor, bffi_export, bffi_export_class, bffi_impl, bffi_impl_v2,
+    bffi_impl_wire, bffi_module, bffi_pull_v2, bffi_push_v2, bffi_stream, bffi_sync_v2,
+    bffi_task_v2,
 };
 
 /// THE single zero-copy door (DESIGN §6.3). Zero-copy is allowed only

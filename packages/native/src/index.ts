@@ -23,11 +23,13 @@ interface NativeOptions {
 export async function createNative(libraryPath?: string, options: NativeOptions = {}): Promise<Api> {
   // The platform package is our optional dependency, even when the
   // application starts outside the project that installed us.
-  const path = libraryPath ?? await resolvePlatformBinary("@z2net/bffi-native", {
-    abi: 2,
-    binary: "bffi_native",
-    from: import.meta.dir,
-    ...(options.libc === undefined ? {} : { libc: options.libc }),
-  });
+  const path =
+    libraryPath ??
+    (await resolvePlatformBinary("@z2net/bffi-native", {
+      abi: 2,
+      binary: "bffi_native",
+      from: import.meta.dir,
+      ...(options.libc === undefined ? {} : { libc: options.libc }),
+    }));
   return load(path);
 }

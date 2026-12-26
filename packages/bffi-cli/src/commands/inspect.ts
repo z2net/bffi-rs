@@ -68,24 +68,43 @@ function render(report: Inspection): string {
     : output;
 }
 
-function renderFull({ manifest: m, rows, callbacks, operations, limits, verification, comparison }: FullInspection) {
+function renderFull({
+  manifest: m,
+  rows,
+  callbacks,
+  operations,
+  limits,
+  verification,
+  comparison,
+}: FullInspection) {
   const lines = [
     `${m.module} | ${m.profile} | ABI ${m.abiVersion} | schema ${m.bffi} | Wire ${m.wireVersion} | E${m.errorVersion}`,
     `Contract ${m.contractHash} | verification ${verification}`,
     `Capabilities: ${m.required.join(", ")}`,
     `Limits: ${JSON.stringify(limits)}`,
-    ...m.types.map(type => `${type.kind} ${type.id} ${JSON.stringify(type)}`),
-    ...m.classes.map(klass => `class ${klass.id} ${klass.ownership}/${klass.flavor} clone=${klass.clone} pool=${JSON.stringify(klass.pool)}`),
-    ...rows.map(({ index, classIndex, row, entry }) =>
-      `[${index}] ${classIndex === null ? "" : m.classes[classIndex]!.id + "."}${row.id} ${row.mode}/${row.receiver}/${row.resource} ${row.route} via ${entry} batch=${row.batch} ${JSON.stringify(row.params)} -> ${JSON.stringify(row.result)}`),
-    ...callbacks.map(({ callback }) => `callback ${callback.id} ${callback.direction}/${callback.callKind} ${JSON.stringify(callback.params)} -> ${JSON.stringify(callback.result)}`),
-    ...operations.map(op => `${op.symbol} ${JSON.stringify(op.bun)}`),
-    ...(comparison?.changes.map(change => `${change.classification} ${change.kind} ${change.path}`) ?? []),
+    ...m.types.map((type) => `${type.kind} ${type.id} ${JSON.stringify(type)}`),
+    ...m.classes.map(
+      (klass) =>
+        `class ${klass.id} ${klass.ownership}/${klass.flavor} clone=${klass.clone} pool=${JSON.stringify(klass.pool)}`,
+    ),
+    ...rows.map(({ index, classIndex, row, entry }) => {
+      const klass = classIndex === null ? undefined : m.classes[classIndex];
+      if (classIndex !== null && !klass) throw new TypeError("invalid projected class index");
+      return `[${index}] ${klass ? klass.id + "." : ""}${row.id} ${row.mode}/${row.receiver}/${row.resource} ${row.route} via ${entry} batch=${row.batch} ${JSON.stringify(row.params)} -> ${JSON.stringify(row.result)}`;
+    }),
+    ...callbacks.map(
+      ({ callback }) =>
+        `callback ${callback.id} ${callback.direction}/${callback.callKind} ${JSON.stringify(callback.params)} -> ${JSON.stringify(callback.result)}`,
+    ),
+    ...operations.map((op) => `${op.symbol} ${JSON.stringify(op.bun)}`),
+    ...(comparison?.changes.map((change) => `${change.classification} ${change.kind} ${change.path}`) ?? []),
   ];
   const output = Bun.stripANSI(lines.join("\n"));
   const limit = 64 * 1024;
-  return output.length <= limit ? output
-    : output.slice(0, limit) + "\nWarning: display truncated at 64 Ki characters. Use --json for full metadata.";
+  return output.length <= limit
+    ? output
+    : output.slice(0, limit) +
+        "\nWarning: display truncated at 64 Ki characters. Use --json for full metadata.";
 }
 
 // Parse strictly: a misspelled or repeated flag must never opt into dlopen.
@@ -94,7 +113,12 @@ export async function inspectCmd(argv: string[]): Promise<number> {
   const v2 = argv.includes("--v2");
   const fail = (code: number, error: string, stage = "usage") => {
     if (v2) return failV2(json);
-    const verification = stage === "mismatch" || stage === "negotiate" ? "mismatch" : ["library", "load", "probe"].includes(stage) ? "error" : "unchecked";
+    const verification =
+      stage === "mismatch" || stage === "negotiate"
+        ? "mismatch"
+        : ["library", "load", "probe"].includes(stage)
+          ? "error"
+          : "unchecked";
     if (json)
       writeOut(JSON.stringify({ version: 1, command: "inspect", ok: false, error, stage, verification }));
     else writeErr(error);
@@ -150,7 +174,9 @@ export async function inspectCmd(argv: string[]): Promise<number> {
     writeOut(
       json
         ? JSON.stringify({ command: "inspect", ok, ...report, verification })
-        : report.version === 1 ? render(report) : renderFull(report),
+        : report.version === 1
+          ? render(report)
+          : renderFull(report),
     );
     return ok ? EXIT.ok : EXIT.fail;
   } catch (error) {

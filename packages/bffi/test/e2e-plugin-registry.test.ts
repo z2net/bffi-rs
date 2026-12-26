@@ -101,7 +101,7 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       await Bun.write(join(root, "unused/build.rs"), 'compile_error!("unused module was built");');
       const modules = {
         "bffi:math": math,
-        "bffi:mixed": { ...math, crateDir: "./mixed", abi: 1 },
+        "bffi:mixed": { ...math, crateDir: "./mixed", abi: 1 } satisfies BffiModule,
         "bffi:unused": { ...math, crateDir: "unused" },
       };
       const reports: BffiBuildManifest[] = [];
@@ -211,7 +211,8 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       );
       if (Bun.semver.satisfies(Bun.version, ">=1.5.0")) {
         const typedKind = await check(updatedKind, ["callback-kind.ts"]);
-        if (typedKind.exitCode !== 0) throw new Error(typedKind.stdout.toString() + typedKind.stderr.toString());
+        if (typedKind.exitCode !== 0)
+          throw new Error(typedKind.stdout.toString() + typedKind.stderr.toString());
       }
       const parked = successor.asset + ".parked";
       await rename(successor.asset, parked);

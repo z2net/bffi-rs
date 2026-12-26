@@ -1,10 +1,15 @@
-import type { FullContract, FullProjection } from "../codegen/full.ts";
+import { fullReportFields, type FullContract, type FullProjection } from "../codegen/full.ts";
 import { registerFullSession, type SessionCloseOptions, type SessionCloseResult } from "./dispose.ts";
-import { fullStatusError, fullTransportError, makeFullSync, type FullSlot, type FullSyncTransport } from "./full-sync.ts";
+import {
+  fullStatusError,
+  fullTransportError,
+  makeFullSync,
+  type FullSlot,
+  type FullSyncTransport,
+} from "./full-sync.ts";
 import { fullValueCodec } from "./full-value.ts";
 import { fullClasses, type FullClassTransport } from "./full-classes.ts";
 import { fullCallbackState, fullCallbacks, type FullCallbackTransport } from "./full-callbacks.ts";
-import { fullReportFields } from "../codegen/full.ts";
 
 type Row = FullProjection["rows"][number];
 type OwnerControl = (owner: bigint, out: FullSlot, error: FullSlot) => number;
@@ -51,26 +56,34 @@ function known(code: number, stage: string, message: string) {
   return fullStatusError(code, stage, { message });
 }
 function uncertain(error: unknown) {
-  return typeof error === "object" && error !== null && "outcomeUnknown" in error && error.outcomeUnknown === true;
+  return (
+    typeof error === "object" && error !== null && "outcomeUnknown" in error && error.outcomeUnknown === true
+  );
 }
 
 /** Own one verified full-1 image session. H supplies the negotiated symbols. */
 export function openFullSession(
-  contract: FullContract, ffi: FullDeliveryTransport, limit = 64,
-  codecOverride?: ReturnType<typeof fullValueCodec>, nativeStack = false,
+  contract: FullContract,
+  ffi: FullDeliveryTransport,
+  limit = 64,
+  codecOverride?: ReturnType<typeof fullValueCodec>,
+  nativeStack = false,
   projection?: Pick<FullProjection, "rows" | "callbacks">,
 ) {
-  if (!Number.isInteger(limit) || limit < 1 || limit > 0xffffffff) throw new RangeError("invalid owner limit");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 0xffffffff)
+    throw new RangeError("invalid owner limit");
   if ((contract.classes.length || contract.callbacks.length) && !projection)
     throw new TypeError("class and callback sessions require the sealed projection");
   const brands = fullCallbackState();
-  const codec = contract.callbacks.length ? fullValueCodec(contract, brands.validate)
-    : codecOverride ?? fullValueCodec(contract);
+  const codec = contract.callbacks.length
+    ? fullValueCodec(contract, brands.validate)
+    : (codecOverride ?? fullValueCodec(contract));
   const bootstrap = makeFullSync(contract, ffi, 0n, codec, nativeStack);
   let owner: bigint;
   try {
     const opened = bootstrap.control("sync.call", (out, err) => ffi.open(limit, out, err));
-    if (opened.kind !== "value" || opened.value === 0n) throw fullTransportError("sync.call", "invalid owner");
+    if (opened.kind !== "value" || opened.value === 0n)
+      throw fullTransportError("sync.call", "invalid owner");
     owner = opened.value;
   } finally {
     bootstrap.dispose();
@@ -92,39 +105,68 @@ export function openFullSession(
   function run<T>(start: () => T): T {
     if (phase !== "open") throw known(4, "sync.call", "owner is closing");
     active++;
-    try { return start(); }
-    finally { active--; }
+    try {
+      return start();
+    } finally {
+      active--;
+    }
   }
   function defer(trampoline: FullTrampoline) {
     cleanup++;
     queueMicrotask(() => {
-      try { trampoline.close(); }
-      catch { quarantined.add(trampoline); }
-      finally { cleanup--; }
+      try {
+        trampoline.close();
+      } catch {
+        quarantined.add(trampoline);
+      } finally {
+        cleanup--;
+      }
     });
   }
-  const classes = fullClasses(contract, projection?.rows ?? [], ffi.classes, owner, sync, run,
-    (row, args, self) => row.row.mode === "task" ? task(row, args, self) : stream(row, args, self));
-  const callbacks = fullCallbacks(projection?.callbacks ?? [], ffi.callbacks, owner, sync, codec,
-    bytes => ffi.pointer(bytes), run, defer, trampoline => {
+  const classes = fullClasses(
+    contract,
+    projection?.rows ?? [],
+    ffi.classes,
+    owner,
+    sync,
+    run,
+    (row, args, self) => (row.row.mode === "task" ? task(row, args, self) : stream(row, args, self)),
+  );
+  const callbacks = fullCallbacks(
+    projection?.callbacks ?? [],
+    ffi.callbacks,
+    owner,
+    sync,
+    codec,
+    (bytes) => ffi.pointer(bytes),
+    run,
+    defer,
+    (trampoline) => {
       quarantined.add(trampoline);
       phase = "closing";
-    }, brands, limit);
+    },
+    brands,
+    limit,
+  );
 
   function report<K extends string>(control: OwnerControl | undefined, keys: readonly K[]) {
     if (!control || retired) return null;
-    const result = sync.control("sync.call", (out, err) => control.call(ffi, owner, out, err), { buffer: true });
+    const result = sync.control("sync.call", (out, err) => control.call(ffi, owner, out, err), {
+      buffer: true,
+    });
     if (result.kind !== "buffer") throw fullTransportError("sync.call", "missing diagnostics");
     const reader = codec.reader(result.bytes, 1024);
     const path = "$.diagnostics";
-    if (reader.count(7, 0, path) !== keys.length) throw fullTransportError("sync.call", "invalid diagnostics width");
+    if (reader.count(7, 0, path) !== keys.length)
+      throw fullTransportError("sync.call", "invalid diagnostics width");
     const row = Object.create(null) as Record<K, bigint>;
     for (const key of keys) {
       reader.tag(10, path);
       row[key] = reader.view.getBigUint64(reader.take(8, path), true);
     }
     reader.done(path);
-    if ((row as Record<string, bigint>).owner !== owner) throw fullTransportError("sync.call", "invalid diagnostics owner");
+    if ((row as Record<string, bigint>).owner !== owner)
+      throw fullTransportError("sync.call", "invalid diagnostics owner");
     return Object.freeze(row);
   }
 
@@ -157,8 +199,8 @@ export function openFullSession(
       retired = true;
       classes.retire();
       callbacks.retire();
-      for (const task of tasks.values()) task.lost();
-      for (const stream of streams.values()) stream.retired();
+      for (const pending of tasks.values()) pending.lost();
+      for (const pending of streams.values()) pending.retired();
       for (const trampoline of quarantined) defer(trampoline);
       quarantined.clear();
       sync.dispose();
@@ -198,11 +240,18 @@ export function openFullSession(
       draining = false;
     }
   }
-  registerFullSession(dispose, { get state() { return phase; }, run, close });
+  registerFullSession(dispose, {
+    get state() {
+      return phase;
+    },
+    run,
+    close,
+  });
 
   function task(row: Row, args: readonly unknown[], self = 0n): Task<unknown> {
     const { taskTrampoline, taskAttach, taskCancel, taskDiscard } = ffi;
-    if (!taskTrampoline || !taskAttach || !taskCancel || !taskDiscard) throw new TypeError("missing task controls");
+    if (!taskTrampoline || !taskAttach || !taskCancel || !taskDiscard)
+      throw new TypeError("missing task controls");
     const stage = "async.attach";
     let ticket = 0n;
     let target: FullTrampoline | undefined;
@@ -221,20 +270,31 @@ export function openFullSession(
         try {
           if (raw !== ticket) throw fullTransportError("async.reject", "wrong task notification ticket");
           resolve(sync.completion(row, status, value, error));
-        } catch (error) { errors.taskErrors++; reject(error); }
-        finally { finish(); }
+        } catch (cause) {
+          errors.taskErrors++;
+          reject(cause);
+        } finally {
+          finish();
+        }
       });
       ticket = sync.start(row, args, self);
-      tasks.set(ticket, { lost() {
-        if (settled) return;
-        reject(fullTransportError("async.reject", "lost task delivery"));
-        finish();
-      } });
-      sync.control(stage, (_, err) => taskAttach.call(ffi, owner, ticket, target!.pointer, err));
+      tasks.set(ticket, {
+        lost() {
+          if (settled) return;
+          reject(fullTransportError("async.reject", "lost task delivery"));
+          finish();
+        },
+      });
+      const attached = target;
+      sync.control(stage, (_, err) => taskAttach.call(ffi, owner, ticket, attached.pointer, err));
     } catch (error) {
       if (ticket && !uncertain(error)) {
-        try { sync.control(stage, (_, err) => taskDiscard.call(ffi, owner, ticket, err)); }
-        catch { if (target) quarantined.add(target); target = undefined; }
+        try {
+          sync.control(stage, (_, err) => taskDiscard.call(ffi, owner, ticket, err));
+        } catch {
+          if (target) quarantined.add(target);
+          target = undefined;
+        }
       } else if (ticket && target) {
         quarantined.add(target);
         target = undefined;
@@ -249,7 +309,8 @@ export function openFullSession(
         if (settled || cancellation || cancelUnknown) return false;
         try {
           const result = sync.control(stage, (out, err) => taskCancel.call(ffi, owner, ticket, out, err));
-          if (result.kind !== "value" || result.value > 1n) throw fullTransportError(stage, "invalid cancellation result");
+          if (result.kind !== "value" || result.value > 1n)
+            throw fullTransportError(stage, "invalid cancellation result");
           cancellation = result.value === 1n;
           return cancellation;
         } catch (error) {
@@ -263,11 +324,10 @@ export function openFullSession(
   function stream(row: Row, args: readonly unknown[], self = 0n) {
     const { streamNext, streamWake, streamDrop, streamTrampoline } = ffi;
     const iter = row.row.mode === "iter";
-    if (!streamNext || !streamDrop || (!iter && (!streamWake || !streamTrampoline))) {
+    if (!streamNext || !streamDrop) {
       throw new TypeError("missing stream controls");
     }
     const stage = "stream.next";
-    const ticket = sync.start(row, args, self);
     let ended = false;
     let ambiguous = false;
     let terminal = false;
@@ -289,24 +349,26 @@ export function openFullSession(
         target = undefined;
       }
     }
-    streams.set(ticket, { retired: finish });
 
-    function nextNative() {
-      return sync.control(stage, (out, err) => streamNext!.call(ffi, owner, ticket, 1, out, err),
-        { pending: true, buffer: true, failure: row.row.failure });
-    }
+    const nextNative = () => {
+      return sync.control(stage, (out, err) => streamNext.call(ffi, owner, ticket, 1, out, err), {
+        pending: true,
+        buffer: true,
+        failure: row.row.failure,
+      });
+    };
 
-    function drop() {
+    const drop = () => {
       if (ended || ambiguous) return done();
       try {
-        sync.control(stage, (_, err) => streamDrop!.call(ffi, owner, ticket, err));
+        sync.control(stage, (_, err) => streamDrop.call(ffi, owner, ticket, err));
         finish();
         return done();
       } catch (error) {
         if (uncertain(error)) ambiguous = true;
         throw error;
       }
-    }
+    };
 
     function read(result: ReturnType<typeof nextNative>): IteratorResult<unknown> {
       if (result.kind === "buffer") {
@@ -328,17 +390,54 @@ export function openFullSession(
       if (uncertain(error)) ambiguous = true;
       terminal = true;
       if (!ambiguous && !ended) {
-        try { drop(); }
-        catch (failure) {
-          if (typeof failure === "object" && failure !== null && "code" in failure && failure.code === 4) finish();
+        try {
+          drop();
+        } catch (failure) {
+          if (typeof failure === "object" && failure !== null && "code" in failure && failure.code === 4)
+            finish();
         }
       }
       throw error;
     }
 
-    if (iter) {
+    const step =
+      !iter && streamTrampoline && streamWake
+        ? async (): Promise<IteratorResult<unknown>> => {
+            for (;;) {
+              if (ended || ambiguous || terminal) return done();
+              try {
+                const result = nextNative();
+                if (result.kind !== "pending") return read(result);
+                target ??= streamTrampoline.call(ffi, (raw) => {
+                  if (raw === ticket) {
+                    const notify = signal;
+                    signal = undefined;
+                    notify?.();
+                  }
+                });
+                const wake = Promise.withResolvers<void>();
+                signal = wake.resolve;
+                const registered = target;
+                sync.control(stage, (_, err) => streamWake.call(ffi, owner, ticket, registered.pointer, err));
+                // Native wake registration and the readiness check are atomic with
+                // the producer's queue transition. Only a notification resumes next.
+                await wake.promise;
+              } catch (error) {
+                return fail(error);
+              }
+            }
+          }
+        : undefined;
+
+    if (!iter && !step) throw new TypeError("missing stream controls");
+    const ticket = sync.start(row, args, self);
+    streams.set(ticket, { retired: finish });
+
+    if (!step) {
       const iterator: IterableIterator<unknown> = {
-        [Symbol.iterator]() { return this; },
+        [Symbol.iterator]() {
+          return this;
+        },
         next() {
           if (ended || ambiguous || terminal) return done();
           try {
@@ -348,47 +447,35 @@ export function openFullSession(
               throw fullTransportError(stage, "iterator returned Pending");
             }
             return read(result);
-          } catch (error) { return fail(error); }
+          } catch (error) {
+            return fail(error);
+          }
         },
         return: drop,
       };
       return iterator;
     }
 
-    async function step(): Promise<IteratorResult<unknown>> {
-      while (!ended && !ambiguous && !terminal) {
-        try {
-          const result = nextNative();
-          if (result.kind !== "pending") return read(result);
-          target ??= streamTrampoline!.call(ffi, raw => {
-            if (raw === ticket) {
-              const notify = signal;
-              signal = undefined;
-              notify?.();
-            }
-          });
-          const wake = Promise.withResolvers<void>();
-          signal = wake.resolve;
-          sync.control(stage, (_, err) => streamWake!.call(ffi, owner, ticket, target!.pointer, err));
-          // Native wake registration and the readiness check are atomic with
-          // the producer's queue transition. Only a notification resumes next.
-          await wake.promise;
-        } catch (error) { return fail(error); }
-      }
-      return done();
-    }
-
     const iterator: AsyncIterableIterator<unknown> = {
-      [Symbol.asyncIterator]() { return this; },
+      [Symbol.asyncIterator]() {
+        return this;
+      },
       next() {
         if (ended || ambiguous || terminal) return Promise.resolve(done());
         if (queued >= limit) return Promise.reject(known(5, stage, "stream request limit"));
         queued++;
-        const next = chain.then(step).finally(() => { queued--; });
-        chain = next.then(() => undefined, () => undefined);
+        const next = chain.then(step).finally(() => {
+          queued--;
+        });
+        chain = next.then(
+          () => undefined,
+          () => undefined,
+        );
         return next;
       },
-      async return() { return drop(); },
+      async return() {
+        return drop();
+      },
     };
     return iterator;
   }
@@ -404,18 +491,28 @@ export function openFullSession(
     registry: () => report(ffi.registry, fullReportFields.registry),
     activity: () => {
       const native = report(ffi.activity, fullReportFields.activity);
-      return native && Object.freeze({ ...native, ...errors,
-        registeredHandlers: BigInt(tasks.size + streams.size + callbacks.registeredHandlers) });
+      return (
+        native &&
+        Object.freeze({
+          ...native,
+          ...errors,
+          registeredHandlers: BigInt(tasks.size + streams.size + callbacks.registeredHandlers),
+        })
+      );
     },
     pump,
     close,
     [Symbol.dispose]: dispose,
-    get state() { return phase; },
-    get activeHandlers() { return tasks.size + streams.size + callbacks.registeredHandlers + quarantined.size + cleanup; },
-    participate(close: () => void) {
+    get state() {
+      return phase;
+    },
+    get activeHandlers() {
+      return tasks.size + streams.size + callbacks.registeredHandlers + quarantined.size + cleanup;
+    },
+    participate(onClose: () => void) {
       return run(() => {
-        participants.add(close);
-        return () => participants.delete(close);
+        participants.add(onClose);
+        return () => participants.delete(onClose);
       });
     },
     snapshot() {
@@ -428,7 +525,8 @@ export function openFullSession(
         reader.tag(10, path);
         return reader.view.getBigUint64(reader.take(8, path), true);
       };
-      const outstanding = u64(), lost = u64();
+      const outstanding = u64(),
+        lost = u64();
       reader.tag(4, path);
       const closing = reader.byte(path);
       if (closing > 1) throw fullTransportError("sync.call", "invalid snapshot closing flag");
@@ -441,7 +539,8 @@ export function openFullSession(
         const call = sync.bind(row);
         return (...args: unknown[]) => run(() => call(...args));
       }
-      return (...args: unknown[]) => run(() => row.row.mode === "task" ? task(row, args) : stream(row, args));
+      return (...args: unknown[]) =>
+        run(() => (row.row.mode === "task" ? task(row, args) : stream(row, args)));
     },
     batch: (row: Row, args: readonly unknown[]) => run(() => sync.batch(row, args)),
   };

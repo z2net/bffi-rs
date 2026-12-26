@@ -11,7 +11,7 @@ export function mockFullImage(mode: "valid" | "mismatch" | "missing-direct" = "v
     counters,
     dlopen(_path: unknown, declarations: Record<string, unknown>) {
       counters.dlopen++;
-      const symbols = Object.fromEntries(Object.keys(declarations).map(symbol => [symbol, () => 0]));
+      const symbols = Object.fromEntries(Object.keys(declarations).map((symbol) => [symbol, () => 0]));
       Object.assign(symbols, {
         bffi_contract_probe_v2(pointer: Parameters<typeof toArrayBuffer>[0], length: number) {
           counters.probe++;
@@ -38,7 +38,12 @@ export function mockFullImage(mode: "valid" | "mismatch" | "missing-direct" = "v
         },
       });
       if (mode === "missing-direct") delete symbols.bffi_full1_direct_0;
-      return { symbols, close() { counters.imageClose++; } };
+      return {
+        symbols,
+        close() {
+          counters.imageClose++;
+        },
+      };
     },
   };
 }

@@ -109,7 +109,9 @@ fn expand_input(input: &Input) -> syn::Result<TokenStream2> {
     let profile = full::derive_profile(&input.docs)?;
     let full_only = profile == DeriveProfile::Full;
     for (ident, ty, attrs) in &input.fields {
-        if full_only { break; }
+        if full_only {
+            break;
+        }
         let kind = FieldKind::classify(ty, ident)?;
         fields.push((
             ident.clone(),
@@ -123,9 +125,16 @@ fn expand_input(input: &Input) -> syn::Result<TokenStream2> {
     let self_ty = &input.self_ty;
     let docs = extract_docs(&input.docs);
     let js_name = alias.to_string();
-    let impls = (!full_only).then(|| record_shape_tokens(&quote! { #self_ty }, &js_name, &docs, &fields));
-    let fields = input.fields.iter().map(|(ident, ty, _)| (ident, ty)).collect::<Vec<_>>();
-    let full = if profile != DeriveProfile::Auto || fields.iter().all(|(_, ty)| full::legacy_compatible(ty)) {
+    let impls =
+        (!full_only).then(|| record_shape_tokens(&quote! { #self_ty }, &js_name, &docs, &fields));
+    let fields = input
+        .fields
+        .iter()
+        .map(|(ident, ty, _)| (ident, ty))
+        .collect::<Vec<_>>();
+    let full = if profile != DeriveProfile::Auto
+        || fields.iter().all(|(_, ty)| full::legacy_compatible(ty))
+    {
         full::record(&quote!(#self_ty), &js_name, &fields)?
     } else {
         TokenStream2::new()

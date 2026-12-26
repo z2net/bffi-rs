@@ -46,11 +46,20 @@ pub(crate) fn record(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
     let result = (|| {
         use crate::support::full::{self, DeriveProfile};
         let profile = full::derive_profile(&item.attrs)?;
-        if profile == DeriveProfile::Full { return full_record(&item); }
+        if profile == DeriveProfile::Full {
+            return full_record(&item);
+        }
         let legacy = expand_record(&item)?;
         let full = match &item.data {
             syn::Data::Struct(_) if profile == DeriveProfile::Compat => full_record(&item)?,
-            syn::Data::Struct(data) if data.fields.iter().all(|field| full::legacy_compatible(&field.ty)) => full_record(&item)?,
+            syn::Data::Struct(data)
+                if data
+                    .fields
+                    .iter()
+                    .all(|field| full::legacy_compatible(&field.ty)) =>
+            {
+                full_record(&item)?
+            }
             _ => TokenStream2::new(),
         };
         Ok(quote!(#legacy #full))
@@ -67,13 +76,27 @@ pub(crate) fn enumeration(input: proc_macro::TokenStream) -> proc_macro::TokenSt
     let result = (|| {
         use crate::support::full::{self, DeriveProfile};
         let profile = full::derive_profile(&item.attrs)?;
-        let legacy = if profile == DeriveProfile::Full { quote!() } else { expand_enum(&item)? };
+        let legacy = if profile == DeriveProfile::Full {
+            quote!()
+        } else {
+            expand_enum(&item)?
+        };
         let full = match &item.data {
-            syn::Data::Enum(data) if profile != DeriveProfile::Auto ||
-                data.variants.iter().all(|variant| variant.fields.iter()
-                    .all(|field| full::legacy_compatible(&field.ty))) => {
+            syn::Data::Enum(data)
+                if profile != DeriveProfile::Auto
+                    || data.variants.iter().all(|variant| {
+                        variant
+                            .fields
+                            .iter()
+                            .all(|field| full::legacy_compatible(&field.ty))
+                    }) =>
+            {
                 let generated = full::enumeration(&item, data);
-                if profile == DeriveProfile::Auto { generated.unwrap_or_default() } else { generated? }
+                if profile == DeriveProfile::Auto {
+                    generated.unwrap_or_default()
+                } else {
+                    generated?
+                }
             }
             syn::Data::Enum(_) => quote!(),
             _ => return Err(syn::Error::new_spanned(&item.ident, "expected enum")),
@@ -88,12 +111,20 @@ pub(crate) fn enumeration(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 
 fn full_record(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
     let name = &item.ident;
-    let syn::Data::Struct(syn::DataStruct { fields: syn::Fields::Named(fields), .. }) = &item.data
-    else { return Err(syn::Error::new_spanned(name, "expected named record")); };
+    let syn::Data::Struct(syn::DataStruct {
+        fields: syn::Fields::Named(fields),
+        ..
+    }) = &item.data
+    else {
+        return Err(syn::Error::new_spanned(name, "expected named record"));
+    };
     if !item.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(name, "expected concrete record"));
     }
-    let fields = fields.named.iter().filter_map(|field| field.ident.as_ref().map(|id| (id, &field.ty)))
+    let fields = fields
+        .named
+        .iter()
+        .filter_map(|field| field.ident.as_ref().map(|id| (id, &field.ty)))
         .collect::<Vec<_>>();
     crate::support::full::record(&quote!(#name), &name.to_string(), &fields)
 }

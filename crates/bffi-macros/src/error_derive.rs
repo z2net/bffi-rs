@@ -115,13 +115,21 @@ fn expand(item: &syn::DeriveInput, typed: bool) -> syn::Result<TokenStream2> {
     use crate::support::full::{self, DeriveProfile};
     let profile = full::derive_profile(&item.attrs)?;
     let full_only = profile == DeriveProfile::Full;
-    let full = if profile != DeriveProfile::Auto || (!typed && defs.iter().all(|def| def.fields.iter().all(|field| {
-        crate::support::full::scalar(&field.ty).is_some()
-            || crate::support::full::name(&field.ty).as_deref() == Some("String")
-    }))) {
+    let full = if profile != DeriveProfile::Auto
+        || (!typed
+            && defs.iter().all(|def| {
+                def.fields.iter().all(|field| {
+                    crate::support::full::scalar(&field.ty).is_some()
+                        || crate::support::full::name(&field.ty).as_deref() == Some("String")
+                })
+            })) {
         full_family(item, &defs, full_only)?
-    } else { quote!() };
-    if full_only { return Ok(full); }
+    } else {
+        quote!()
+    };
+    if full_only {
+        return Ok(full);
+    }
     let js_name = name.to_string();
     let enum_docs = extract_docs(&item.attrs);
 
@@ -305,8 +313,12 @@ fn full_family(
 ) -> syn::Result<TokenStream2> {
     let name = &item.ident;
     let display = name.to_string();
-    let id = item.attrs.iter().find(|attr| attr.path().is_ident("bffi_family"))
-        .map(|attr| attr.parse_args::<syn::LitStr>().map(|lit| lit.value())).transpose()?
+    let id = item
+        .attrs
+        .iter()
+        .find(|attr| attr.path().is_ident("bffi_family"))
+        .map(|attr| attr.parse_args::<syn::LitStr>().map(|lit| lit.value()))
+        .transpose()?
         .unwrap_or_else(|| display.clone());
     let mut variants = Vec::new();
     let mut arms = Vec::new();
@@ -316,7 +328,11 @@ fn full_family(
         let vname = ident.to_string();
         let code = variant.code;
         let count = variant.fields.len();
-        let members = variant.fields.iter().map(|field| &field.ident).collect::<Vec<_>>();
+        let members = variant
+            .fields
+            .iter()
+            .map(|field| &field.ident)
+            .collect::<Vec<_>>();
         let mut fields = Vec::new();
         let mut encodes = Vec::new();
         for field in &variant.fields {
@@ -327,9 +343,11 @@ fn full_family(
             if crate::support::full::scalar(ty).is_none()
                 && crate::support::full::name(ty).as_deref() != Some("String")
             {
-                let legacy = (!full_only).then(|| quote! {
-                    const _: fn() = assert_legacy_item::<#ty>;
-                    fn assert_legacy_item<T: ::bffi::BffiStreamItem>() {}
+                let legacy = (!full_only).then(|| {
+                    quote! {
+                        const _: fn() = assert_legacy_item::<#ty>;
+                        fn assert_legacy_item<T: ::bffi::BffiStreamItem>() {}
+                    }
                 });
                 encodes.push(quote::quote_spanned! {ty.span()=>
                     {
@@ -358,9 +376,11 @@ fn full_family(
                 .with_user_code(#code).with_variant(#vname),
         });
     }
-    let legacy = full_only.then(|| quote! {
-        impl From<#name> for ::bffi::BffiError {
-            fn from(value: #name) -> Self { match value { #(#converted)* } }
+    let legacy = full_only.then(|| {
+        quote! {
+            impl From<#name> for ::bffi::BffiError {
+                fn from(value: #name) -> Self { match value { #(#converted)* } }
+            }
         }
     });
     Ok(quote! {

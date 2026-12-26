@@ -105,8 +105,12 @@ export function manageSession<T extends Disposable>(api: T) {
   const full = FULL_SESSIONS.get(api[Symbol.dispose]);
   if (full) {
     return {
-      get state() { return full.state; },
-      run<R>(start: (api: T) => R): R { return full.run(() => start(api)); },
+      get state() {
+        return full.state;
+      },
+      run<R>(start: (api: T) => R): R {
+        return full.run(() => start(api));
+      },
       close: (options: SessionCloseOptions) => full.close(options),
     };
   }

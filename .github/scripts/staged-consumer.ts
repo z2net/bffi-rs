@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdir, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { StagedConsumerContext } from "./staged-platform.ts";
+import type { StagedConsumerContext } from "./staged-types.ts";
 import { base, bun, root, sha } from "./staged-npm.ts";
 import { checkStagedExamples } from "./published-examples.ts";
 
@@ -99,7 +99,7 @@ async function checkSource(
   assert.equal(pack.version, version);
   assert.equal(pack.sha, checkoutSha);
   assert.equal(pack.tree, report.tree);
-  assert.deepEqual(pack.packages.map((item: { name: string }) => item.name).sort(), ["bffi", "bffi-macros"]);
+  assert.deepEqual(pack.packages.map((item: { name: string }) => item.name).toSorted(), ["bffi", "bffi-macros"]);
   for (const { name, cksum } of pack.packages) {
     const archive = name + "-" + version + ".crate";
     assert.equal(sha(await Bun.file(join(mirror, archive)).bytes()), cksum);

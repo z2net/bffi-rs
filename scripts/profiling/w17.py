@@ -157,23 +157,9 @@ def scenarios():
 
 
 def verify_w16(path, evidence_sha, run_id):
-    sources = path / "sources.json"
-    compare = path / "comparisons.json"
-    gates = path / "gates.tsv"
-    ensure(run_id.isdecimal() and int(run_id) > 0 and all(p.is_file() for p in (sources, compare, gates)),
-           "Archived W16 paired evidence is missing")
-    ensure(digest(compare) == evidence_sha, "W16 comparisons checksum differs")
-    metadata = json.loads(sources.read_text())
-    ensure((metadata["candidateCommit"], metadata["candidateTree"]) == (BASE, BASE_TREE),
-           "W16 archive was collected from another source")
-    results = json.loads(compare.read_text())["pairs"]
-    ensure(results and all(rows and all(o["status"] == "PASS" for o in rows.values())
-                           for rows in results.values()), "W16 paired observations are incomplete")
-    entries = [line.split("\t") for line in gates.read_text().splitlines()[1:] if line.strip()]
-    ensure(entries and all(len(row) >= 2 and row[1] == "PASS" for row in entries),
-           "W16 execution gates are incomplete")
-    return {"runId": run_id, "sha": BASE, "tree": BASE_TREE,
-            "artifacts": {p.name: digest(p) for p in (sources, compare, gates)}}
+    from w17_evidence import verify
+
+    return verify(path, run_id, os.environ.get("W16_ATTEMPT"), evidence_sha)
 
 
 class Driver:
@@ -419,7 +405,10 @@ if __name__ == "__main__":
                and os.getenv("GITHUB_REF") == "refs/heads/review/w17-rc1"
                and os.getenv("GITHUB_SHA") == args.candidate, "Expected approved isolated W17 workflow push")
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-        ensure(event.get("deleted") is False and event.get("after") == args.candidate, "Invalid push candidate")
+        ensure(event.get("deleted") is False and event.get("after") == args.candidate
+               and event.get("ref") == os.environ["GITHUB_REF"]
+               and os.environ.get("GITHUB_WORKFLOW_SHA") == args.candidate
+               and os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "Invalid push candidate")
         status = Driver(args).measure(args)
     except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as error:
         save(args.out / "gate.json", {"status": "NOT RUN", "reason": str(error), "sha": args.candidate})

@@ -1,7 +1,10 @@
 //! Opt-in full-1 exports use the same Rust function for frame and direct.
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{FnArg, Ident, ItemFn, LitStr, Pat, ReturnType, Token, Type, parse::{Parse, ParseStream}};
+use syn::{
+    FnArg, Ident, ItemFn, LitStr, Pat, ReturnType, Token, Type,
+    parse::{Parse, ParseStream},
+};
 
 use crate::support::full as source;
 
@@ -34,15 +37,26 @@ impl Parse for Options {
                     input.parse::<Token![=]>()?;
                     options.id = Some(input.parse()?);
                 }
-                _ => return Err(syn::Error::new_spanned(option, "unsupported full-1 export option")),
+                _ => {
+                    return Err(syn::Error::new_spanned(
+                        option,
+                        "unsupported full-1 export option",
+                    ));
+                }
             }
-            if !input.is_empty() { input.parse::<Token![,]>()?; }
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
         }
         Ok(options)
     }
 }
 
-pub(crate) fn read_param(ty: &Type, reader: TokenStream, path: TokenStream) -> syn::Result<(TokenStream, TokenStream, bool)> {
+pub(crate) fn read_param(
+    ty: &Type,
+    reader: TokenStream,
+    path: TokenStream,
+) -> syn::Result<(TokenStream, TokenStream, bool)> {
     if source::name(ty).as_deref() == Some("Option") {
         let args = crate::support::classify::generic_args(ty);
         if let [item] = args.as_slice() {
@@ -50,28 +64,44 @@ pub(crate) fn read_param(ty: &Type, reader: TokenStream, path: TokenStream) -> s
                 return Err(syn::Error::new_spanned(item, "nested Option"));
             }
             let (desc, read, borrowed) = read_param(item, reader.clone(), path.clone())?;
-            return Ok((quote!(schema::item("option", #desc)), quote! {
-                if #reader.peek() == Some(0) {
-                    #reader.tag(0, #path)?;
-                    None
-                } else { Some(#read) }
-            }, borrowed));
+            return Ok((
+                quote!(schema::item("option", #desc)),
+                quote! {
+                    if #reader.peek() == Some(0) {
+                        #reader.tag(0, #path)?;
+                        None
+                    } else { Some(#read) }
+                },
+                borrowed,
+            ));
         }
     }
     if let Type::Reference(reference) = ty {
         if reference.mutability.is_none() {
             let item = &*reference.elem;
             if source::name(item).as_deref() == Some("str") {
-                return Ok((source::descriptor(item, 0)?, quote!(#reader.text(true, #path)?), true));
+                return Ok((
+                    source::descriptor(item, 0)?,
+                    quote!(#reader.text(true, #path)?),
+                    true,
+                ));
             }
             if source::bytes(item) {
-                return Ok((source::descriptor(item, 0)?, quote!(#reader.block(6, #path)?), true));
+                return Ok((
+                    source::descriptor(item, 0)?,
+                    quote!(#reader.block(6, #path)?),
+                    true,
+                ));
             }
         }
         return Err(syn::Error::new_spanned(ty, "expected scoped &str or &[u8]"));
     }
     let desc = source::descriptor(ty, 0)?;
-    Ok((desc, quote!(<#ty as Wire>::read(&mut #reader, #path)?), false))
+    Ok((
+        desc,
+        quote!(<#ty as Wire>::read(&mut #reader, #path)?),
+        false,
+    ))
 }
 
 pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
@@ -81,19 +111,34 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
         return delivery_export(options, function);
     }
     let signature = &mut function.sig;
-    if signature.asyncness.is_some() || signature.unsafety.is_some() || signature.abi.is_some()
-        || !signature.generics.params.is_empty() || signature.generics.where_clause.is_some()
+    if signature.asyncness.is_some()
+        || signature.unsafety.is_some()
+        || signature.abi.is_some()
+        || !signature.generics.params.is_empty()
+        || signature.generics.where_clause.is_some()
     {
-        return Err(syn::Error::new_spanned(&*signature, "expected a concrete safe full-1 sync function"));
+        return Err(syn::Error::new_spanned(
+            &*signature,
+            "expected a concrete safe full-1 sync function",
+        ));
     }
     let name = signature.ident.clone();
-    let js_name = options.name.map(|name| name.value()).unwrap_or_else(|| name.to_string());
-    let id = options.id.map(|id| id.value()).unwrap_or_else(|| js_name.clone());
+    let js_name = options
+        .name
+        .map(|name| name.value())
+        .unwrap_or_else(|| name.to_string());
+    let id = options
+        .id
+        .map(|id| id.value())
+        .unwrap_or_else(|| js_name.clone());
     let module = format_ident!("bffi_full_{}", name);
     let direct_macro = format_ident!("__bffi_full_direct_{}", name);
     let batch_macro = format_ident!("__bffi_full_batch_{}", name);
     let unit = syn::parse_quote!(());
-    let declared: &syn::Type = match &signature.output { ReturnType::Default => &unit, ReturnType::Type(_, ty) => ty.as_ref() };
+    let declared: &syn::Type = match &signature.output {
+        ReturnType::Default => &unit,
+        ReturnType::Type(_, ty) => ty.as_ref(),
+    };
     let result = crate::typed::split(declared).ok();
     let ret = result.map_or(declared, |(ok, _)| ok);
     let result_desc = source::descriptor(ret, 0)?;
@@ -104,12 +149,22 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
     let mut direct_conv = Vec::new();
     let mut direct_types = Vec::new();
     let mut names = Vec::new();
-    let mut direct = result.is_none() && (source::unit(ret) || source::direct(ret)) && signature.inputs.len() <= 2;
-    let mut batch_eligible = source::unit(ret) || source::scalar(ret).is_some() || source::nonzero(ret).is_some();
+    let mut direct = result.is_none()
+        && (source::unit(ret) || source::direct(ret))
+        && signature.inputs.len() <= 2;
+    let mut batch_eligible =
+        source::unit(ret) || source::scalar(ret).is_some() || source::nonzero(ret).is_some();
     let mut needs_context = false;
     for (i, argument) in signature.inputs.iter_mut().enumerate() {
-        let FnArg::Typed(argument) = argument else { return Err(syn::Error::new_spanned(&*argument, "unexpected receiver")); };
-        let Pat::Ident(param) = &*argument.pat else { return Err(syn::Error::new_spanned(&*argument, "expected a named parameter")); };
+        let FnArg::Typed(argument) = argument else {
+            return Err(syn::Error::new_spanned(&*argument, "unexpected receiver"));
+        };
+        let Pat::Ident(param) = &*argument.pat else {
+            return Err(syn::Error::new_spanned(
+                &*argument,
+                "expected a named parameter",
+            ));
+        };
         let ty = &*argument.ty;
         let slot = format_ident!("arg_{i}");
         let name = param.ident.to_string();
@@ -143,7 +198,9 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
         parameters.push(quote!(schema::param(#name, #desc, #access)));
         inputs.push(quote!(let #slot: #ty = #read;));
         direct &= !needs_context && !borrowed && source::direct(ty);
-        batch_eligible &= !needs_context && !borrowed && (source::scalar(ty).is_some() || source::nonzero(ty).is_some());
+        batch_eligible &= !needs_context
+            && !borrowed
+            && (source::scalar(ty).is_some() || source::nonzero(ty).is_some());
         preflight.push(quote!(let _ = <#ty as Wire>::read(reader, &value::at(path, #i))?;));
         if source::scalar(ty).as_deref() == Some("bool") {
             direct_slots.push(quote!(#slot: ::core::primitive::u8));
@@ -163,20 +220,35 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
     }
     let batch = options.batch;
     if batch && !batch_eligible {
-        return Err(syn::Error::new_spanned(&*signature, "batch requires scalar, NonZero, or unit values"));
+        return Err(syn::Error::new_spanned(
+            &*signature,
+            "batch requires scalar, NonZero, or unit values",
+        ));
     }
     let route = if direct { "direct" } else { "frame" };
     let failure = if let Some((_, ty)) = result {
         quote!(families.descriptor::<#ty>())
-    } else { quote!(Descriptor::Null) };
-    let families_param = if result.is_some() { quote!(families) } else { quote!(_families) };
-    let unwrap = result.map(|_| quote! {
-        let value = value.map_err(|error| families.encode(error, stage, path, stack))?;
+    } else {
+        quote!(Descriptor::Null)
+    };
+    let families_param = if result.is_some() {
+        quote!(families)
+    } else {
+        quote!(_families)
+    };
+    let unwrap = result.map(|_| {
+        quote! {
+            let value = value.map_err(|error| families.encode(error, stage, path, stack))?;
+        }
     });
     let result_bytes = if source::unit(ret) {
         1usize
     } else if let Some(repr) = source::nonzero(ret) {
-        if matches!(repr.as_str(), "i64" | "u64" | "u32") { 10 } else { 6 }
+        if matches!(repr.as_str(), "i64" | "u64" | "u32") {
+            10
+        } else {
+            6
+        }
     } else {
         match source::scalar(ret).as_deref() {
             Some("bool") => 2,
@@ -185,7 +257,9 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
             None => 64 << 20,
         }
     };
-    let batch_result = if !batch { quote!(None) } else if result.is_some() {
+    let batch_result = if !batch {
+        quote!(None)
+    } else if result.is_some() {
         quote!(Some(errors::MAX_ERROR))
     } else {
         quote!(Some(#result_bytes))
@@ -198,10 +272,27 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
             reader.leave();
             Ok(())
         }
-    } else { quote!(Err(value::Invalid::shape(path, "row has no batch admission"))) };
-    let preflight_param = if batch { quote!(reader) } else { quote!(_reader) };
-    let context = if needs_context { quote!(context) } else { quote!(_context) };
-    let stack_param = if result.is_some() { quote!(stack) } else { quote!(_stack) };
+    } else {
+        quote!(Err(value::Invalid::shape(
+            path,
+            "row has no batch admission"
+        )))
+    };
+    let preflight_param = if batch {
+        quote!(reader)
+    } else {
+        quote!(_reader)
+    };
+    let context = if needs_context {
+        quote!(context)
+    } else {
+        quote!(_context)
+    };
+    let stack_param = if result.is_some() {
+        quote!(stack)
+    } else {
+        quote!(_stack)
+    };
     let direct_export = if direct {
         quote! {
             macro_rules! #direct_macro {
@@ -319,14 +410,20 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
 }
 
 fn select_delivery(name: &Ident, task: bool, stream: bool) -> TokenStream {
-    let selectors = [("task", task), ("stream", stream)].into_iter().map(|(kind, emit)| {
-        let name = format_ident!("__bffi_full_{kind}_{}", name);
-        let body = if emit { quote!($emit!();) } else { quote!($($rest)*) };
-        quote! {
-            macro_rules! #name { ($emit:ident; $($rest:tt)*) => { #body }; }
-            pub(crate) use #name;
-        }
-    });
+    let selectors = [("task", task), ("stream", stream)]
+        .into_iter()
+        .map(|(kind, emit)| {
+            let name = format_ident!("__bffi_full_{kind}_{}", name);
+            let body = if emit {
+                quote!($emit!();)
+            } else {
+                quote!($($rest)*)
+            };
+            quote! {
+                macro_rules! #name { ($emit:ident; $($rest:tt)*) => { #body }; }
+                pub(crate) use #name;
+            }
+        });
     quote!(#(#selectors)*)
 }
 
@@ -335,62 +432,118 @@ fn delivery_export(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     let sig = &function.sig;
     let mode = options.mode.as_ref().map(LitStr::value).unwrap_or_else(|| {
         if options.stream {
-            if sig.asyncness.is_some() { "push".into() } else { "pull".into() }
-        } else { "task".into() }
+            if sig.asyncness.is_some() {
+                "push".into()
+            } else {
+                "pull".into()
+            }
+        } else {
+            "task".into()
+        }
     });
-    if options.batch || sig.unsafety.is_some() || sig.abi.is_some()
-        || !sig.generics.params.is_empty() || sig.generics.where_clause.is_some()
-        || !matches!((options.stream, sig.asyncness.is_some(), mode.as_str()),
-            (false, true, "task") | (true, true, "push") | (true, false, "pull" | "iter" | "push"))
+    if options.batch
+        || sig.unsafety.is_some()
+        || sig.abi.is_some()
+        || !sig.generics.params.is_empty()
+        || sig.generics.where_clause.is_some()
+        || !matches!(
+            (options.stream, sig.asyncness.is_some(), mode.as_str()),
+            (false, true, "task") | (true, true, "push") | (true, false, "pull" | "iter" | "push")
+        )
     {
-        return Err(syn::Error::new_spanned(sig, "expected a safe concrete full-1 task or stream"));
+        return Err(syn::Error::new_spanned(
+            sig,
+            "expected a safe concrete full-1 task or stream",
+        ));
     }
     let name = &sig.ident;
-    let js_name = options.name.map(|name| name.value()).unwrap_or_else(|| name.to_string());
-    let id = options.id.map(|id| id.value()).unwrap_or_else(|| js_name.clone());
+    let js_name = options
+        .name
+        .map(|name| name.value())
+        .unwrap_or_else(|| name.to_string());
+    let id = options
+        .id
+        .map(|id| id.value())
+        .unwrap_or_else(|| js_name.clone());
     let module = format_ident!("bffi_full_{name}");
     let direct = format_ident!("__bffi_full_direct_{name}");
     let batch = format_ident!("__bffi_full_batch_{name}");
     let selectors = select_delivery(name, mode == "task", options.stream);
     let unit = syn::parse_quote!(());
-    let declared: &syn::Type = match &sig.output { ReturnType::Default => &unit, ReturnType::Type(_, ty) => ty.as_ref() };
-    let (returned, failure) = crate::typed::split(declared).map_or((declared, None), |(value, error)| (value, Some(error)));
+    let declared: &syn::Type = match &sig.output {
+        ReturnType::Default => &unit,
+        ReturnType::Type(_, ty) => ty.as_ref(),
+    };
+    let (returned, failure) = crate::typed::split(declared)
+        .map_or((declared, None), |(value, error)| (value, Some(error)));
     let mut arguments = sig.inputs.iter();
     let item_ty = match mode.as_str() {
         "task" => returned,
         "push" if sig.asyncness.is_some() => {
-            if !source::unit(returned) { return Err(syn::Error::new_spanned(returned, "push producer must return () or Result<(), E>")); }
+            if !source::unit(returned) {
+                return Err(syn::Error::new_spanned(
+                    returned,
+                    "push producer must return () or Result<(), E>",
+                ));
+            }
             let Some(FnArg::Typed(context)) = arguments.next() else {
-                return Err(syn::Error::new(sig.span(), "push requires full::delivery::Ctx<T> first"));
+                return Err(syn::Error::new(
+                    sig.span(),
+                    "push requires full::delivery::Ctx<T> first",
+                ));
             };
-            let item = crate::stream_fn::ctx_item_type(&context.ty)
-                .ok_or_else(|| syn::Error::new_spanned(&context.ty, "expected full::delivery::Ctx<T>"))?;
-            item
+            crate::stream_fn::ctx_item_type(&context.ty).ok_or_else(|| {
+                syn::Error::new_spanned(&context.ty, "expected full::delivery::Ctx<T>")
+            })?
         }
         _ => crate::stream_fn::parse_impl_iterator(returned)?,
     };
     let (result, item_failure) = if options.stream {
         crate::typed::split(item_ty).map_or((item_ty, None), |(item, error)| (item, Some(error)))
-    } else { (item_ty, None) };
+    } else {
+        (item_ty, None)
+    };
     let description = source::descriptor(result, 0)?;
-    let failure_desc = failure.map_or(quote!(Descriptor::Null), |ty| quote!(families.descriptor::<#ty>()));
-    let item_desc = item_failure.map_or(quote!(Descriptor::Null), |ty| quote!(families.descriptor::<#ty>()));
-    let families = if failure.is_some() || item_failure.is_some() { quote!(families) } else { quote!(_families) };
+    let failure_desc = failure.map_or(
+        quote!(Descriptor::Null),
+        |ty| quote!(families.descriptor::<#ty>()),
+    );
+    let item_desc = item_failure.map_or(
+        quote!(Descriptor::Null),
+        |ty| quote!(families.descriptor::<#ty>()),
+    );
+    let families = if failure.is_some() || item_failure.is_some() {
+        quote!(families)
+    } else {
+        quote!(_families)
+    };
     let mut params = Vec::new();
     let mut reads = Vec::new();
     let mut names = Vec::new();
     let mut calls = Vec::new();
     for (index, arg) in arguments.enumerate() {
-        let FnArg::Typed(arg) = arg else { return Err(syn::Error::new_spanned(arg, "unexpected receiver")); };
-        let Pat::Ident(param) = arg.pat.as_ref() else { return Err(syn::Error::new_spanned(arg, "expected a named parameter")); };
+        let FnArg::Typed(arg) = arg else {
+            return Err(syn::Error::new_spanned(arg, "unexpected receiver"));
+        };
+        let Pat::Ident(param) = arg.pat.as_ref() else {
+            return Err(syn::Error::new_spanned(arg, "expected a named parameter"));
+        };
         let slot = format_ident!("arg_{index}");
         let path = format!("$.args[{index}]");
         let (description, read, borrowed) = read_param(&arg.ty, quote!(reader), quote!(#path))?;
         let option = source::name(&arg.ty).as_deref() == Some("Option");
         let (access, read, call) = if borrowed && option {
-            ("copy-before-return", quote!((#read).map(value::owned_view)), quote!(#slot.as_deref()))
+            (
+                "copy-before-return",
+                quote!((#read).map(value::owned_view)),
+                quote!(#slot.as_deref()),
+            )
         } else if borrowed {
-            ("copy-before-return", quote!(value::owned_view(#read)), quote!(#slot.as_ref()))
+            (
+                "copy-before-return",
+                quote!(value::owned_view(#read)),
+                quote!(#slot.as_ref()),
+            )
         } else {
             ("value", read, quote!(#slot))
         };
@@ -404,7 +557,9 @@ fn delivery_export(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     let unit = source::unit(result);
     let failure_map = failure.map(|_| match mode.as_str() {
         "task" => quote!(let output = output.map_err(|error| codec.task_error(error))?;),
-        "push" => quote!(let output = output.map_err(|error| codec.stream_error(error, delivery::NEXT))?;),
+        "push" => {
+            quote!(let output = output.map_err(|error| codec.stream_error(error, delivery::NEXT))?;)
+        }
         _ => quote!(let output = output.map_err(|error| codec.stream_error(error, "sync.call"))?;),
     });
     let item_width = match source::scalar(result).as_deref() {
@@ -422,62 +577,91 @@ fn delivery_export(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     } else {
         64 << 20
     };
-    let item_width = if item_failure.is_some() { item_width.max(1 << 20) } else { item_width };
+    let item_width = if item_failure.is_some() {
+        item_width.max(1 << 20)
+    } else {
+        item_width
+    };
     let item_map = if item_failure.is_some() {
-        quote!(match item { Ok(item) => codec.item(&item, ::bffi::full::contract::WIRE_BYTES), Err(error) => codec.item_error(error) })
-    } else { quote!(codec.item(&item, ::bffi::full::contract::WIRE_BYTES)) };
+        quote!(match item {
+            Ok(item) => codec.item(&item, ::bffi::full::contract::WIRE_BYTES),
+            Err(error) => codec.item_error(error),
+        })
+    } else {
+        quote!(codec.item(&item, ::bffi::full::contract::WIRE_BYTES))
+    };
     let (resource, stage, feature, body) = match mode.as_str() {
         "task" => {
             let feature = crate::async_fn::full_feature();
-            ("task", "async.attach", feature, quote! {
-                Ok(delivery::Start::Task(Box::pin(async move {
-                    let output = invoke_body(#(#calls),*).await;
-                    #failure_map
-                    codec.task(output, #unit)
-                })))
-            })
+            (
+                "task",
+                "async.attach",
+                feature,
+                quote! {
+                    Ok(delivery::Start::Task(Box::pin(async move {
+                        let output = invoke_body(#(#calls),*).await;
+                        #failure_map
+                        codec.task(output, #unit)
+                    })))
+                },
+            )
         }
-        "push" if sig.asyncness.is_some() => ("stream", "sync.call", quote!(delivery::require_push_feature();), quote! {
-            Ok(delivery::Start::Push(Box::new(move |stream| {
-                let item_codec = codec.items();
-                let context = delivery::Ctx::new(stream, #item_width, move |item: #item_ty| {
-                    let codec = &item_codec;
-                    #item_map
-                });
-                Box::pin(async move {
-                    let output = invoke_body(context, #(#calls),*).await;
-                    #failure_map
-                    let _: () = output;
-                    Ok(())
-                })
-            })))
-        }),
-        "push" => ("stream", "sync.call", quote!(delivery::require_push_feature();), quote! {
-            Ok(delivery::Start::Push(Box::new(move |stream| {
-                let item_codec = codec.items();
-                let mut context = delivery::Ctx::new(stream, #item_width, move |item: #item_ty| {
-                    let codec = &item_codec;
-                    #item_map
-                });
-                Box::pin(async move {
-                    let output = invoke_body(#(#calls),*);
-                    #failure_map
-                    for item in output {
-                        context.push(item).await.map_err(|error| error::framework(
-                            error.status_u32(), delivery::NEXT, "producer push failed", "$.stream", 0))?;
-                    }
-                    Ok(())
-                })
-            })))
-        }),
+        "push" if sig.asyncness.is_some() => (
+            "stream",
+            "sync.call",
+            quote!(delivery::require_push_feature();),
+            quote! {
+                Ok(delivery::Start::Push(Box::new(move |stream| {
+                    let item_codec = codec.items();
+                    let context = delivery::Ctx::new(stream, #item_width, move |item: #item_ty| {
+                        let codec = &item_codec;
+                        #item_map
+                    });
+                    Box::pin(async move {
+                        let output = invoke_body(context, #(#calls),*).await;
+                        #failure_map
+                        let _: () = output;
+                        Ok(())
+                    })
+                })))
+            },
+        ),
+        "push" => (
+            "stream",
+            "sync.call",
+            quote!(delivery::require_push_feature();),
+            quote! {
+                Ok(delivery::Start::Push(Box::new(move |stream| {
+                    let item_codec = codec.items();
+                    let mut context = delivery::Ctx::new(stream, #item_width, move |item: #item_ty| {
+                        let codec = &item_codec;
+                        #item_map
+                    });
+                    Box::pin(async move {
+                        let output = invoke_body(#(#calls),*);
+                        #failure_map
+                        for item in output {
+                            context.push(item).await.map_err(|error| error::framework(
+                                error.status_u32(), delivery::NEXT, "producer push failed", "$.stream", 0))?;
+                        }
+                        Ok(())
+                    })
+                })))
+            },
+        ),
         _ => {
             let iter = mode == "iter";
-            ("stream", "sync.call", quote!(delivery::require_stream_feature();), quote! {
-                let output = invoke_body(#(#calls),*);
-                #failure_map
-                let source = output.map(move |item| #item_map);
-                Ok(delivery::Start::Pull { iter: #iter, source: Box::new(source) })
-            })
+            (
+                "stream",
+                "sync.call",
+                quote!(delivery::require_stream_feature();),
+                quote! {
+                    let output = invoke_body(#(#calls),*);
+                    #failure_map
+                    let source = output.map(move |item| #item_map);
+                    Ok(delivery::Start::Pull { iter: #iter, source: Box::new(source) })
+                },
+            )
         }
     };
     Ok(quote! {
@@ -560,7 +744,11 @@ impl Parse for Function {
             input.parse::<Token![=>]>()?;
             input.parse()?
         } else {
-            let name = &path.segments.last().ok_or_else(|| input.error("expected function path"))?.ident;
+            let name = &path
+                .segments
+                .last()
+                .ok_or_else(|| input.error("expected function path"))?
+                .ident;
             LitStr::new(&name.to_string(), name.span())
         };
         Ok(Self { path, id })
@@ -578,16 +766,27 @@ impl Parse for CallbackDecl {
         let js = match direction.to_string().as_str() {
             "js" => true,
             "native" => false,
-            _ => return Err(syn::Error::new_spanned(direction, "expected js or native callback declaration")),
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    direction,
+                    "expected js or native callback declaration",
+                ));
+            }
         };
-        Ok(Self { path: input.parse()?, js })
+        Ok(Self {
+            path: input.parse()?,
+            js,
+        })
     }
 }
 
 fn bracketed<T: Parse>(input: ParseStream<'_>) -> syn::Result<Vec<T>> {
     let content;
     syn::bracketed!(content in input);
-    Ok(content.parse_terminated(T::parse, Token![,])?.into_iter().collect())
+    Ok(content
+        .parse_terminated(T::parse, Token![,])?
+        .into_iter()
+        .collect())
 }
 
 impl Parse for Module {
@@ -616,9 +815,16 @@ impl Parse for Module {
                 "native_stack" => native_stack = input.parse::<syn::LitBool>()?.value,
                 "classes" if classes.is_none() => classes = Some(bracketed(input)?),
                 "callbacks" if callbacks.is_none() => callbacks = Some(bracketed(input)?),
-                _ => return Err(syn::Error::new_spanned(key, "unknown or duplicate full-1 module option")),
+                _ => {
+                    return Err(syn::Error::new_spanned(
+                        key,
+                        "unknown or duplicate full-1 module option",
+                    ));
+                }
             }
-            if !input.is_empty() { input.parse::<Token![,]>()?; }
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
         }
         Ok(Self {
             module: module.ok_or_else(|| input.error("missing module name"))?,
@@ -628,17 +834,33 @@ impl Parse for Module {
             types: types.unwrap_or_default(),
             classes: classes.unwrap_or_default(),
             callbacks: callbacks.unwrap_or_default(),
-            registry, activity, native_stack,
+            registry,
+            activity,
+            native_stack,
         })
     }
 }
 
 pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
-    let Module { module, id, sha256, mut functions, types, mut classes, callbacks, registry, activity, native_stack } = syn::parse2(tokens)?;
+    let Module {
+        module,
+        id,
+        sha256,
+        mut functions,
+        types,
+        mut classes,
+        callbacks,
+        registry,
+        activity,
+        native_stack,
+    } = syn::parse2(tokens)?;
     functions.sort_by_key(|function| function.id.value());
     for pair in functions.windows(2) {
         if pair[0].id.value() == pair[1].id.value() {
-            return Err(syn::Error::new_spanned(&pair[1].id, "duplicate stable function id"));
+            return Err(syn::Error::new_spanned(
+                &pair[1].id,
+                "duplicate stable function id",
+            ));
         }
     }
     let type_count = types.len();
@@ -653,7 +875,10 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
         let mut emitter = path;
         let symbol = format_ident!("bffi_full1_direct_{index}");
         let index = index as u32;
-        let last = binding.segments.last_mut().ok_or_else(|| syn::Error::new_spanned(&symbol, "missing function"))?;
+        let last = binding
+            .segments
+            .last_mut()
+            .ok_or_else(|| syn::Error::new_spanned(&symbol, "missing function"))?;
         let name = last.ident.clone();
         last.ident = format_ident!("bffi_full_{name}");
         if let Some(last) = emitter.segments.last_mut() {
@@ -664,7 +889,10 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
             last.ident = format_ident!("__bffi_full_batch_{name}");
         }
         batch_selectors.push(batch_selector);
-        for (selectors, role) in [(&mut task_selectors, "task"), (&mut stream_selectors, "stream")] {
+        for (selectors, role) in [
+            (&mut task_selectors, "task"),
+            (&mut stream_selectors, "stream"),
+        ] {
             let mut selector = emitter.clone();
             if let Some(last) = selector.segments.last_mut() {
                 last.ident = format_ident!("__bffi_full_{role}_{name}");
@@ -684,7 +912,10 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
     let mut class_selectors = std::collections::BTreeMap::<&str, Vec<syn::Path>>::new();
     for Function { path, id } in classes {
         let mut binding = path.clone();
-        let last = binding.segments.last_mut().ok_or_else(|| syn::Error::new_spanned(&id, "missing class type"))?;
+        let last = binding
+            .segments
+            .last_mut()
+            .ok_or_else(|| syn::Error::new_spanned(&id, "missing class type"))?;
         let name = last.ident.clone();
         last.ident = format_ident!("bffi_full_class_{name}");
         for role in ["task", "stream", "exclusive", "clone", "shared", "pool"] {
@@ -704,20 +935,35 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
         });
     }
     let mut instance_exports = Vec::new();
-    if has_classes { instance_exports.push(instance_export("release")); }
+    if has_classes {
+        instance_exports.push(instance_export("release"));
+    }
     for (feature, operations) in [
         ("clone", &["instance_clone"][..]),
-        ("shared", &["instance_retain", "instance_export", "instance_import", "instance_revoke_export",
-            "instance_downgrade", "weak_upgrade", "weak_release"][..]),
+        (
+            "shared",
+            &[
+                "instance_retain",
+                "instance_export",
+                "instance_import",
+                "instance_revoke_export",
+                "instance_downgrade",
+                "weak_upgrade",
+                "weak_release",
+            ][..],
+        ),
         ("pool", &["pool_acquire", "pool_return"][..]),
         ("exclusive", &["exclusive_call"][..]),
     ] {
         let emitter = format_ident!("emit_full_{feature}");
-        let Some(selectors) = class_selectors.remove(feature) else { continue; };
+        let Some(selectors) = class_selectors.remove(feature) else {
+            continue;
+        };
         let exports = operations.iter().map(|op| instance_export(op));
-        let chain = selectors.into_iter().rev().fold(TokenStream::new(), |next, selector| {
-            quote!(#selector!(#emitter; #next);)
-        });
+        let chain = selectors.into_iter().rev().fold(
+            TokenStream::new(),
+            |next, selector| quote!(#selector!(#emitter; #next);),
+        );
         instance_exports.push(quote! {
             #[allow(unused_macros)]
             macro_rules! #emitter { () => { #(#exports)* }; }
@@ -726,37 +972,54 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
     }
     let mut callback_exports = Vec::new();
     if !callbacks.is_empty() {
-        callback_exports.extend(["callback_invoke", "callback_revoke"].into_iter().map(callback_export));
+        callback_exports.extend(
+            ["callback_invoke", "callback_revoke"]
+                .into_iter()
+                .map(callback_export),
+        );
     }
     if callbacks.iter().any(|callback| callback.js) {
-        callback_exports.extend(["callback_bind", "callback_fail"].into_iter().map(callback_export));
+        callback_exports.extend(
+            ["callback_bind", "callback_fail"]
+                .into_iter()
+                .map(callback_export),
+        );
     }
-    let callback_descriptors = callbacks.iter().map(|CallbackDecl { path, js }| quote!({
-        let row = #path();
-        ::bffi::full::callbacks::declared_direction(&row, #js).map_err(str::to_owned)?;
-        row
-    }));
-    let controls = ["pump", "close", "snapshot", "lost"].into_iter()
-        .chain(registry.then_some("registry")).chain(activity.then_some("activity"));
-    let controls: Vec<_> = controls.map(|op| {
-        let symbol = format_ident!("bffi_full1_{op}");
-        quote! {
-            #[unsafe(no_mangle)]
-            pub unsafe extern "C" fn #symbol(owner: u64, out: *mut u64, err: *mut u64) -> u32 {
-                let Ok(runtime) = runtime() else { return 19; };
-                unsafe { runtime.owner_control(#op, owner, out, err) }
+    let callback_descriptors = callbacks.iter().map(|CallbackDecl { path, js }| {
+        quote!({
+            let row = #path();
+            ::bffi::full::callbacks::declared_direction(&row, #js).map_err(str::to_owned)?;
+            row
+        })
+    });
+    let controls = ["pump", "close", "snapshot", "lost"]
+        .into_iter()
+        .chain(registry.then_some("registry"))
+        .chain(activity.then_some("activity"));
+    let controls: Vec<_> = controls
+        .map(|op| {
+            let symbol = format_ident!("bffi_full1_{op}");
+            quote! {
+                #[unsafe(no_mangle)]
+                pub unsafe extern "C" fn #symbol(owner: u64, out: *mut u64, err: *mut u64) -> u32 {
+                    let Ok(runtime) = runtime() else { return 19; };
+                    unsafe { runtime.owner_control(#op, owner, out, err) }
+                }
             }
-        }
-    }).collect();
-    let batch = batch_selectors.into_iter().rev().fold(TokenStream::new(), |next, selector| {
-        quote!(#selector!(runtime; #next);)
-    });
-    let tasks = task_selectors.into_iter().rev().fold(TokenStream::new(), |next, selector| {
-        quote!(#selector!(emit_full_task; #next);)
-    });
-    let streams = stream_selectors.into_iter().rev().fold(TokenStream::new(), |next, selector| {
-        quote!(#selector!(emit_full_stream; #next);)
-    });
+        })
+        .collect();
+    let batch = batch_selectors.into_iter().rev().fold(
+        TokenStream::new(),
+        |next, selector| quote!(#selector!(runtime; #next);),
+    );
+    let tasks = task_selectors.into_iter().rev().fold(
+        TokenStream::new(),
+        |next, selector| quote!(#selector!(emit_full_task; #next);),
+    );
+    let streams = stream_selectors.into_iter().rev().fold(
+        TokenStream::new(),
+        |next, selector| quote!(#selector!(emit_full_stream; #next);),
+    );
     let task_controls = ["attach", "cancel", "discard"].into_iter().map(|op| {
         let symbol = format_ident!("bffi_full1_task_{op}");
         let (arg, notify, out, output) = match op {
@@ -897,17 +1160,38 @@ fn instance_export(operation: &str) -> TokenStream {
         };
     }
     let (args, raw, target, mode, out, output) = match operation {
-        "release" | "weak_release" | "pool_return" | "instance_revoke_export" => {
-            (quote!(ticket: u64,), quote!(ticket), quote!(0), quote!(0), quote!(), quote!(::std::ptr::null_mut()))
-        }
-        "instance_export" => {
-            (quote!(ticket: u64, target: u64, mode: u32,), quote!(ticket), quote!(target), quote!(mode),
-                quote!(out: *mut u64,), quote!(out))
-        }
-        "pool_acquire" => {
-            (quote!(index: u32,), quote!(0), quote!(0), quote!(index), quote!(out: *mut u64,), quote!(out))
-        }
-        _ => (quote!(ticket: u64,), quote!(ticket), quote!(0), quote!(0), quote!(out: *mut u64,), quote!(out)),
+        "release" | "weak_release" | "pool_return" | "instance_revoke_export" => (
+            quote!(ticket: u64,),
+            quote!(ticket),
+            quote!(0),
+            quote!(0),
+            quote!(),
+            quote!(::std::ptr::null_mut()),
+        ),
+        "instance_export" => (
+            quote!(ticket: u64, target: u64, mode: u32,),
+            quote!(ticket),
+            quote!(target),
+            quote!(mode),
+            quote!(out: *mut u64,),
+            quote!(out),
+        ),
+        "pool_acquire" => (
+            quote!(index: u32,),
+            quote!(0),
+            quote!(0),
+            quote!(index),
+            quote!(out: *mut u64,),
+            quote!(out),
+        ),
+        _ => (
+            quote!(ticket: u64,),
+            quote!(ticket),
+            quote!(0),
+            quote!(0),
+            quote!(out: *mut u64,),
+            quote!(out),
+        ),
     };
     quote! {
         #[unsafe(no_mangle)]
@@ -932,11 +1216,30 @@ fn callback_export(operation: &str) -> TokenStream {
     let null = quote!(::std::ptr::null());
     let out = quote!(out: *mut u64,);
     let (args, ticket, frame, len, slots, output) = match operation {
-        "callback_bind" => (quote!(index: u32, trampoline: u64,), quote!(u64::from(index)), null,
-            quote!(trampoline), out, quote!(out)),
-        "callback_invoke" => (quote!(ticket: u64, frame: *const u8, len: u64,), quote!(ticket),
-            quote!(frame), quote!(len), out, quote!(out)),
-        _ => (quote!(ticket: u64,), quote!(ticket), null, quote!(0), quote!(), quote!(::std::ptr::null_mut())),
+        "callback_bind" => (
+            quote!(index: u32, trampoline: u64,),
+            quote!(u64::from(index)),
+            null,
+            quote!(trampoline),
+            out,
+            quote!(out),
+        ),
+        "callback_invoke" => (
+            quote!(ticket: u64, frame: *const u8, len: u64,),
+            quote!(ticket),
+            quote!(frame),
+            quote!(len),
+            out,
+            quote!(out),
+        ),
+        _ => (
+            quote!(ticket: u64,),
+            quote!(ticket),
+            null,
+            quote!(0),
+            quote!(),
+            quote!(::std::ptr::null_mut()),
+        ),
     };
     quote! {
         #[unsafe(no_mangle)]

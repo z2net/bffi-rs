@@ -26,17 +26,40 @@ pub struct Callback {
 }
 
 impl Callback {
-    pub const fn from_parts(raw: NonZeroU64) -> Self { Self { raw, owner: None } }
-    pub(super) const fn bound(owner: Owner, raw: NonZeroU64) -> Self { Self { raw, owner: Some(owner) } }
-    pub const fn raw(self) -> u64 { self.raw.get() }
-    pub const fn owner(self) -> Option<Owner> { self.owner }
+    pub const fn from_parts(raw: NonZeroU64) -> Self {
+        Self { raw, owner: None }
+    }
+    pub(super) const fn bound(owner: Owner, raw: NonZeroU64) -> Self {
+        Self {
+            raw,
+            owner: Some(owner),
+        }
+    }
+    pub const fn raw(self) -> u64 {
+        self.raw.get()
+    }
+    pub const fn owner(self) -> Option<Owner> {
+        self.owner
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HandoffMode { Share = 0, Move = 1 }
+pub enum HandoffMode {
+    Share = 0,
+    Move = 1,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FrameRole { Arguments, SyncResult, TaskResult, StreamItem, BatchInput, CallbackArguments, CallbackResult, Error }
+pub enum FrameRole {
+    Arguments,
+    SyncResult,
+    TaskResult,
+    StreamItem,
+    BatchInput,
+    CallbackArguments,
+    CallbackResult,
+    Error,
+}
 
 /// One direction's budget is shared by every child, including temporary keys.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,13 +102,21 @@ pub trait Adapter {
     type Value;
 
     fn decode<'frame>(
-        &self, row: &IndexedRow, role: FrameRole, frame: &'frame [u8], budget: Budget,
+        &self,
+        row: &IndexedRow,
+        role: FrameRole,
+        frame: &'frame [u8],
+        budget: Budget,
     ) -> Outcome<Self::Decoded<'frame>>;
 
     fn into_owned(&self, input: Self::Decoded<'_>) -> Outcome<Self::Owned>;
 
     fn encode(
-        &self, row: &IndexedRow, role: FrameRole, value: &Self::Value, budget: Budget,
+        &self,
+        row: &IndexedRow,
+        role: FrameRole,
+        value: &Self::Value,
+        budget: Budget,
     ) -> Outcome<Vec<u8>>;
 }
 
@@ -98,8 +129,12 @@ pub trait CallbackInputs: Send + Sync {
     /// Validate image, owner, current thread, target id, generation and
     /// availability. Keep registration alive until the returned lease drops.
     /// This neither runs the trampoline nor consumes its once permission.
-    fn lease(&self, owner: Owner, target: &str, raw: NonZeroU64)
-        -> Result<Box<dyn CallbackLease + '_>, u32>;
+    fn lease(
+        &self,
+        owner: Owner,
+        target: &str,
+        raw: NonZeroU64,
+    ) -> Result<Box<dyn CallbackLease + '_>, u32>;
 }
 
 pub type TaskNotify = unsafe extern "C" fn(ticket: u64, status: u32, value: u64, error: u64);
@@ -117,9 +152,16 @@ pub trait TaskDelivery: Admission {
 }
 
 #[derive(Debug)]
-pub enum StreamStep { Chunk(Transient), Eof, Pending }
+pub enum StreamStep {
+    Chunk(Transient),
+    Eof,
+    Pending,
+}
 #[derive(Debug)]
-pub enum IterStep { Item(Transient), Eof }
+pub enum IterStep {
+    Item(Transient),
+    Eof,
+}
 
 pub trait StreamDelivery: Admission {
     fn next(&self, owner: Owner, stream: Stream, max: u32) -> Outcome<StreamStep>;
@@ -131,7 +173,12 @@ pub trait StreamDelivery: Admission {
     /// # Safety
     /// A registered target must have the owner's thread affinity and stay
     /// live until revocation and return from its last invocation.
-    unsafe fn wake(&self, owner: Owner, stream: Stream, notify: Option<StreamNotify>) -> Outcome<()>;
+    unsafe fn wake(
+        &self,
+        owner: Owner,
+        stream: Stream,
+        notify: Option<StreamNotify>,
+    ) -> Outcome<()>;
     fn drop_stream(&self, owner: Owner, stream: Stream) -> Outcome<()>;
 }
 
@@ -139,7 +186,13 @@ pub trait Instances: Admission {
     fn release(&self, owner: Owner, instance: Instance) -> Outcome<()>;
     fn clone_instance(&self, owner: Owner, instance: Instance) -> Outcome<Instance>;
     fn retain(&self, owner: Owner, instance: Instance) -> Outcome<Instance>;
-    fn export(&self, owner: Owner, instance: Instance, target: Owner, mode: HandoffMode) -> Outcome<ExportToken>;
+    fn export(
+        &self,
+        owner: Owner,
+        instance: Instance,
+        target: Owner,
+        mode: HandoffMode,
+    ) -> Outcome<ExportToken>;
     fn import(&self, owner: Owner, token: ExportToken) -> Outcome<Instance>;
     fn revoke_export(&self, owner: Owner, token: ExportToken) -> Outcome<()>;
     fn downgrade(&self, owner: Owner, instance: Instance) -> Outcome<Weak>;
@@ -155,7 +208,12 @@ pub trait Callbacks: Admission {
     /// # Safety
     /// The pointer must have the declared ABI and remain valid through
     /// revocation and return from the last active invocation.
-    unsafe fn bind(&self, owner: Owner, callback_index: u32, trampoline: NonZeroU64) -> Outcome<Callback>;
+    unsafe fn bind(
+        &self,
+        owner: Owner,
+        callback_index: u32,
+        trampoline: NonZeroU64,
+    ) -> Outcome<Callback>;
     fn invoke(&self, owner: Owner, callback: Callback, frame: &[u8]) -> Outcome<Transient>;
     fn fail(&self, owner: Owner, callback: Callback, message: &str) -> Outcome<()>;
     fn revoke(&self, owner: Owner, callback: Callback) -> Outcome<()>;

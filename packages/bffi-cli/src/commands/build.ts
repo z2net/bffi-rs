@@ -1,7 +1,15 @@
 /** `bffi build [--config <p>] [--skip-build] [--debug] [--abi 1|2]`: runs the
  * FULL pipeline (cargo build -> loader JSON -> api.gen -> binary
  * resolution -> dlopen probe) and prints the resolved artifact path. */
-import { bffi, findProjectRoot, joinOut, localArtifactPath, loadConfigFile, manageSession, rootFromConfigPath } from "@z2net/bffi";
+import {
+  bffi,
+  findProjectRoot,
+  joinOut,
+  localArtifactPath,
+  loadConfigFile,
+  manageSession,
+  rootFromConfigPath,
+} from "@z2net/bffi";
 import { flagBool, flagString, parseArgs } from "#cli/args.ts";
 import { abiFlag } from "./abi.ts";
 import { EXIT, writeErr, writeOut, describeError } from "#cli/output.ts";
@@ -29,7 +37,10 @@ export async function build(argv: string[]): Promise<number> {
     const cfg = await loadConfigFile(root);
     stage = `project ${root}`;
     const api = await bffi<Disposable & { pump?: () => unknown }>({
-      abi: abiFlag(args), config, skipBuild: skipBuild || undefined, debug: debug || cfg.debug,
+      abi: abiFlag(args),
+      config,
+      skipBuild: skipBuild || undefined,
+      debug: debug || cfg.debug,
     });
     if (api === undefined) {
       writeErr("build: the pipeline returned no API object");
@@ -37,7 +48,9 @@ export async function build(argv: string[]): Promise<number> {
     }
     const close = await manageSession(api).close({ pump: api.pump, timeoutMs: 500 });
     if (close !== "closed") throw new Error(`owner shutdown: ${close}`);
-    writeOut(`ok: artifact ${cfg.libraryPath === null ? localArtifactPath(cfg, root) : joinOut(root, cfg.libraryPath)}`);
+    writeOut(
+      `ok: artifact ${cfg.libraryPath === null ? localArtifactPath(cfg, root) : joinOut(root, cfg.libraryPath)}`,
+    );
     return EXIT.ok;
   } catch (error) {
     writeErr(`build failed: ${stage} - ${describeError(error)}. Run bffi doctor`);

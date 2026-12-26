@@ -83,7 +83,7 @@ export async function loadTarballs(
       byName.set(record.name, { manifest: metadata, data });
     }
   }
-  assert.deepEqual([...byName.keys()].sort(), [...sources.keys()].sort());
+  assert.deepEqual([...byName.keys()].toSorted(), [...sources.keys()].toSorted());
   return { packed: byName, hashes };
 }
 
@@ -122,14 +122,20 @@ if (import.meta.main) {
   const [kind, outputArg, platform, payload] = Bun.argv.slice(2);
   assert(outputArg);
   const output = resolve(outputArg);
-  assert(kind === "common" || (kind === "platform" && platform?.startsWith(base + "-") && payload));
+  assert(kind === "common" || kind === "platform");
   const checkoutSha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim();
   const tree = Bun.spawnSync(["git", "rev-parse", "HEAD^{tree}"], { cwd: root }).stdout.toString().trim();
   assert.match(tree, /^[0-9a-f]{40}$/);
   assert.match(checkoutSha, /^[0-9a-f]{40}$/);
   assert.equal(checkoutSha, process.env.GITHUB_SHA);
-  const archives = kind === "common"
-    ? await Promise.all(Object.entries(packages).map(([dir, name]) => packNpm(join(root, dir), name, output)))
-    : [await packNpm(resolve(payload!), platform!, output)];
+  let archives: Record[];
+  if (kind === "common") {
+    archives = await Promise.all(Object.entries(packages).map(([dir, name]) => packNpm(join(root, dir), name, output)));
+  } else {
+    assert(platform && platform.startsWith(base + "-") && payload && payload.trim(), "Expected platform package and payload");
+    const native: PackageManifest = await Bun.file(join(root, "packages/native/package.json")).json();
+    assert.equal(native.optionalDependencies?.[platform], version, "Platform must be pinned by the native package");
+    archives = [await packNpm(resolve(payload), platform, output)];
+  }
   await Bun.write(join(output, "packages.json"), JSON.stringify({ version, checkoutSha, tree, archives }, null, 2) + "\n");
 }

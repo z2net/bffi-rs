@@ -257,10 +257,7 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
       await reject("package artifact", "arithmetic");
       await Bun.write(
         emitter,
-        original.replace(
-          "arithmetic::module_def::emit(&path)",
-          'std::fs::write(&path, "{}")',
-        ),
+        original.replace("arithmetic::module_def::emit(&path)", 'std::fs::write(&path, "{}")'),
       );
       await reject("validate schema", "invalid loader JSON from emit");
       expect(history).toHaveLength(3);
@@ -279,9 +276,9 @@ test.skipIf(process.env.BFFI_E2E !== "1")(
 
 test.skipIf(
   process.env.BFFI_E2E !== "1" ||
-  process.platform !== "linux" ||
-  process.arch !== "x64" ||
-  !Bun.version.startsWith("1.5."),
+    process.platform !== "linux" ||
+    process.arch !== "x64" ||
+    !Bun.version.startsWith("1.5."),
 )(
   "open full-1 from an offline embedded installation",
   async () => {

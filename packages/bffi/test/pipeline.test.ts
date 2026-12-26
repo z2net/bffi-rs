@@ -41,7 +41,7 @@ describe("bffi() trust gate", () => {
 });
 
 test("installed full-1 artifact uses the configured output without Cargo", async () => {
-  const { expect, spyOn } = await import("bun:test");
+  const { spyOn } = await import("bun:test");
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -54,19 +54,26 @@ test("installed full-1 artifact uses the configured output without Cargo", async
   const open = spyOn(ffi, "dlopen").mockImplementation(mock.dlopen as never);
   const spawn = spyOn(Bun, "spawn");
   try {
-    await Bun.write(config, JSON.stringify({
-      bffi: 1, version: "test", module: "mixed",
-      rust: "must-not-be-spawned",
-      crate: { dir: "nested", name: "mixed", binary: "mixed", emitJsonBin: "generate" },
-      libraryPath: "installed.so",
-      files: ["contract.json"],
-      generate: { outFile: "bindings/api.ts", runtime: "installed-runtime" },
-    }));
+    await Bun.write(
+      config,
+      JSON.stringify({
+        bffi: 1,
+        version: "test",
+        module: "mixed",
+        rust: "must-not-be-spawned",
+        crate: { dir: "nested", name: "mixed", binary: "mixed", emitJsonBin: "generate" },
+        libraryPath: "installed.so",
+        files: ["contract.json"],
+        generate: { outFile: "bindings/api.ts", runtime: "installed-runtime" },
+      }),
+    );
     await Bun.write(join(root, "installed.so"), "");
     await Bun.write(join(root, ".bffi", "contract.json"), fullSource);
     const api = await bffi<DynamicFullApi>({ config });
     expect((api.add as (a: number, b: number) => number)(3, 4)).toBe(7);
-    expect(await Bun.file(join(root, ".bffi", "bindings", "api.ts")).text()).toContain('from "installed-runtime"');
+    expect(await Bun.file(join(root, ".bffi", "bindings", "api.ts")).text()).toContain(
+      'from "installed-runtime"',
+    );
     expect(spawn).not.toHaveBeenCalled();
     expect(mock.counters.dlopen).toBe(1);
     await manageSession(api).close({ timeoutMs: 0 });

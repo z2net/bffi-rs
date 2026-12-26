@@ -154,7 +154,7 @@ async function buildReference() {
   const emitter = "target/release/emit-json" + exe;
   await Bun.$`${emitter}`;
   await Bun.$`bun --no-install crates/bffi-native/.bffi/reference.ts check`;
-  await Bun.$`bun run codegen crates/bffi-native/.bffi/bffi.api.json --abi 1 -o target/reference.gen.ts`;
+  await Bun.$`bun --no-install crates/bffi-native/.bffi/reference.ts legacy`;
   if (!(await cleanCheckout())) return;
   await Bun.write("target/reference-artifacts.json", JSON.stringify(await artifactManifest(builds), null, 2));
 }

@@ -175,8 +175,8 @@ test("full-1 inspection validates both inputs and reports positional and stable-
   const changed = join(dir, "changed-full.json");
   const parsed = parseFullContract(fullSource);
   const body: import("../src/codegen/full.ts").FullBody = structuredClone(parsed.contract) as never;
-  const task = body.functions.find(row => row.id === "task")!;
-  if (task.result.kind !== "map" || task.result.value.kind !== "tuple") throw new Error("fixture changed");
+  const task = body.functions.find((row) => row.id === "task");
+  if (task?.result.kind !== "map" || task.result.value.kind !== "tuple") throw new Error("fixture changed");
   task.result.value.items.reverse();
   await Bun.write(path, fullSource);
   await Bun.write(changed, sealFullContract(body).source);
@@ -185,10 +185,12 @@ test("full-1 inspection validates both inputs and reports positional and stable-
   try {
     const report = await inspectContract(path, { compare: changed });
     expect(report.verification).toBe("unchecked");
-    expect(report.comparison?.changes).toContainEqual(expect.objectContaining({
-      path: '$.functions["task"].result.value.items[0].kind',
-      classification: "incompatible",
-    }));
+    expect(report.comparison?.changes).toContainEqual(
+      expect.objectContaining({
+        path: '$.functions["task"].result.value.items[0].kind',
+        classification: "incompatible",
+      }),
+    );
     expect(mock.counters.dlopen).toBe(0);
     const invalid = join(dir, "invalid-full.json");
     await Bun.write(invalid, fullSource + "\n");

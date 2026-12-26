@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Collect or check W16 evidence. Requires read-only gh api access for collection."""
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+
+import w16
+from w17_raw import S, TREE, SCRIPT, digest, exact, parse, require, unpack, verify_raw
+
+ROOT = Path(__file__).resolve().parents[2]
+REPO = "z2net/bffi-rs"
+REPO_ID = 1354792814
+URL = "https://github.com/" + REPO
+WORKFLOW = ".github/workflows/bench.yml"
+T = "bb762b615719b641f6e3be8972cfd934ace7c7b4"
+T_TREE = "082f3d14cd98cd1635840ff12dff0da7de16a5a5"
+T_BLOB = "d79ae8f03066b526c342e6ee0ef82ded4f496774"
+T_HASH = "bee45d3cd6912144761b6d0d5fdbe10c834bfe70cc3ccd80de82cf3f744816f0"
+S_HASH = "192fad9221d2c788ccf7e53d1cd0dabc2d368cbd588baec900cad0ff0e86fce4"
+MERGE = "7a09e02b32f86bc05e6ac3ae80e6e37678068e0e"
+CI = 51829618876
+EXTERNAL = {"ordinary-pr-ci": 160239535293, "windows-native": 160235227408,
+            "macos-native": 160235227428}
+CI_JOBS = {*EXTERNAL.values(), 160235150177, 160235227392, 160235227400,
+           160235227425, 160235227444, 160235227460, 160235227488}
+ROUTES = {"push": ("review/w16-benchmark-evidence", T, T_TREE, T_HASH),
+          "workflow_dispatch": ("dev/bun-1-5-review", S, TREE, S_HASH)}
+PIN_DIR = ROOT / "scripts/profiling/w17-evidence"
+# Populate ONLY in the separately approved candidate, after reviewing the original
+# owner decision and GP authorization. Never take these trust anchors from vars.
+ORIGIN_SHA256 = None
+DECISIONS_SHA256 = None
+OWNER = None
+
+
+def sha(path):
+    return digest(path.read_bytes())
+
+
+def utc(s):
+    require(s.endswith("Z"), "UTC timestamp required")
+    return datetime.fromisoformat(s[:-1] + "+00:00")
+
+
+def fields(obj, **expected):
+    exact({k: obj[k] for k in expected}, expected, "Unexpected " + ", ".join(expected))
+
+
+def success(obj):
+    fields(obj, status="completed", conclusion="success")
+
+
+def run_check(run, rid, event, branch, head, workflow=357973732, path=WORKFLOW):
+    success(run)
+    fields(run, id=rid, run_attempt=1, event=event, workflow_id=workflow, path=path,
+           head_branch=branch, head_sha=head, html_url=f"{URL}/actions/runs/{rid}")
+    for repo in ("repository", "head_repository"):
+        fields(run[repo], id=REPO_ID, full_name=REPO)
+
+
+def job_check(job, rid, head):
+    success(job)
+    fields(job, run_attempt=1, run_id=rid, head_sha=head,
+           html_url=f"{URL}/actions/runs/{rid}/job/{job['id']}")
+    require(job["steps"] and len({s["number"] for s in job["steps"]}) == len(job["steps"]),
+            "Missing or duplicate steps")
+
+
+def measurement_job(jobs, route, rid, head):
+    if route == "workflow_dispatch":
+        inactive = {"bench", "owner-soak"}
+        for job in jobs:
+            if job["name"] in inactive:
+                fields(job, conclusion="skipped", status="completed")
+        require(len({j["name"] for j in jobs}) == len(jobs), "Duplicate manual jobs")
+        jobs = [j for j in jobs if j["name"] not in inactive]
+    job, = jobs
+    job_check(job, rid, head)
+    fields(job, name="w16-paired", labels=["ubuntu-24.04"])
+    require(job["runner_id"] > 0 and job["runner_name"] and job["id"] > 0, "Runner identity")
+    checkout = "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+    bun = "Run oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
+    steps = ["Set up job", "Initialize evidence", checkout, bun,
+             "Run dtolnay/rust-toolchain@6b67682f6259948ffbad00982e0dcbec59609d61"]
+    if route == "push":
+        fields(job, id=160356687471, runner_id=1000001013, runner_name="GitHub Actions 1000001013")
+        require(rid == 51867542963, "Unapproved push run")
+        steps.append("Verify W16 checkout and trigger")
+    steps += ["Run W16 gates and paired measurements", "Report evidence",
+              "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+              "Post " + bun, "Post " + checkout, "Complete job"]
+    exact([s["name"] for s in job["steps"]], steps, "W16 steps")
+    for step in job["steps"]:
+        success(step)
+    return job
+
+
+def artifact_check(a, rid, branch, head, job):
+    fields(a, name=f"w16-paired-{rid}-1", expired=False)
+    fields(a["workflow_run"], id=rid, repository_id=REPO_ID, head_repository_id=REPO_ID,
+           head_branch=branch, head_sha=head)
+    require(type(a["id"]) is int and a["id"] > 0 and type(a["size_in_bytes"]) is int and
+            0 < a["size_in_bytes"] <= 512 << 20 and re.fullmatch("sha256:[0-9a-f]{64}", a["digest"])
+            and utc(a["expires_at"]) > datetime.now(timezone.utc), "Artifact metadata/expiry")
+    upload = job["steps"][-4]
+    require(utc(upload["started_at"]) <= utc(a["created_at"]) <= utc(upload["completed_at"]),
+            "Artifact upload time")
+    return {k: a[k] for k in ("id", "name", "size_in_bytes", "digest", "created_at", "expires_at")}
+
+
+def checkout(log, commit):
+    require(re.search(r"git(?:\.exe)? log -1 --format=%H[^\n]*\n[^\n]*" + commit + r"\s", log),
+            "Checkout log")
+
+
+def job_log(log, job, route, artifact):
+    checkout(log, S)
+    branch, head, tree, workflow_hash = ROUTES[route]
+    lines = [re.sub(r"^\S+Z ", "", line).strip() for line in log.splitlines()]
+    version = next((s.removeprefix("Version: ") for s in lines if s.startswith("Version: ")), None)
+    require("Image: ubuntu-24.04" in lines and version and job["runner_name"] in log,
+            "Runner image")
+    if route == "push":
+        expected = [str(job["run_id"]), "1", f"{REPO}/{WORKFLOW}@refs/heads/{branch}", head,
+                    job["runner_name"], "ubuntu24", version, S + " " + TREE, head + " " + tree,
+                    S_HASH + "  " + WORKFLOW, SCRIPT + "  scripts/profiling/w16.py",
+                    workflow_hash + "  -"]
+        require("\n".join(expected) in "\n".join(lines), "Isolated trigger verification output")
+    receipt = (f"Artifact {artifact['name']} has been successfully uploaded! "
+               f"Final size is {artifact['size_in_bytes']} bytes. Artifact ID is {artifact['id']}")
+    require(receipt in lines and
+            "SHA256 digest of uploaded artifact zip is " + artifact["digest"][7:] in log and
+            f"/actions/runs/{job['run_id']}/artifacts/{artifact['id']}" in log, "Upload receipt")
+    with TemporaryDirectory() as tmp:
+        plan = w16.Runner(None, Path(tmp), None, S)
+        plan.register()
+        expected = [name for name, gate in plan.plan.items() if gate[0] is not None]
+    exact([line[8:] for line in lines if line.startswith("Running ") and line[8:] in plan.plan],
+          expected, "Execution order")
+    exact([line.split()[0] for line in lines if line.endswith(" PASS Completed")],
+          expected, "Execution completion")
+    return version
+
+
+class Evidence:
+    """Capture original API responses separately. Replay uses no credentials."""
+
+    def __init__(self, folder, online):
+        self.folder = folder
+        self.online = online
+        self.snapshots = {}
+
+    def fetch(self, name, endpoint):
+        path = self.folder / name
+        if self.online:
+            with path.open("xb") as out:
+                # gh follows the GitHub redirect. Suppress diagnostics containing signed URLs.
+                result = subprocess.run(["gh", "api", f"repos/{REPO}/{endpoint}"],
+                                        stdout=out, stderr=subprocess.DEVNULL, timeout=180)
+            require(result.returncode == 0, "Unavailable GitHub evidence: " + name)
+        if name.endswith(".zip"):
+            return path
+        raw = path.read_bytes()
+        self.snapshots[name] = digest(raw)
+        return parse(raw) if name.endswith(".json") else raw.decode("utf-8-sig", errors="replace")
+
+    def jobs(self, rid):
+        obj = self.fetch(f"{rid}-jobs.json", f"actions/runs/{rid}/attempts/1/jobs")
+        fields(obj, total_count=len(obj["jobs"]))
+        return obj["jobs"]
+
+    def commit(self, ref, tree, parents=None):
+        obj = self.fetch(ref + ".json", "git/commits/" + ref)
+        fields(obj, sha=ref)
+        fields(obj["tree"], sha=tree)
+        if parents:
+            exact([p["sha"] for p in obj["parents"]], parents, "Commit parents")
+
+    def ci(self):
+        run = self.fetch("ci.json", f"actions/runs/{CI}/attempts/1")
+        run_check(run, CI, "pull_request", "dev/bun-1-5-review", S, 350624319, ".github/workflows/ci.yml")
+        self.commit(MERGE, TREE, ["acc31ae5d6800418c5b421813ec2c4feb60ef902", S])
+        jobs = self.jobs(CI)
+        require(len(jobs) == 10 and {j["id"] for j in jobs} == CI_JOBS, "CI jobs")
+        for j in jobs:
+            job_check(j, CI, S)
+            jid = j["id"]
+            for step in j["steps"]:
+                if step["conclusion"] == "skipped" and (
+                    (jid in (160235227408, 160235227428) and
+                     step["name"] == "Best-effort Bun 1.4 compatibility (Linux x64)") or
+                    (jid in (160235227444, 160235227460) and step["name"] in
+                     ("cargo test (release)", "cargo test bffi-async (tokio feature)",
+                      "cargo check bffi (feature slices)"))):
+                    continue
+                success(step)
+            if jid in (160235227408, 160235227428):
+                names = {s["name"] for s in j["steps"]}
+                require({"Build, check generated API and run isolated v1 suites",
+                         "Build and verify native v2 profiles",
+                         "Verify sync, async, callback and pull stream delivery in two Workers",
+                         "Smoke-test generated and generic loaders"} <= names, "Native steps")
+            log = self.fetch(f"{jid}.log", f"actions/jobs/{jid}/logs")
+            if jid != EXTERNAL["ordinary-pr-ci"]:
+                require("Run actions/checkout@v5" in {s["name"] for s in j["steps"]}, "CI checkout")
+                checkout(log, MERGE)
+            else:
+                fields(j, name="CI gate")
+                require(log.strip() and "Check that every planned job succeeded" in
+                        {s["name"] for s in j["steps"]}, "CI gate log")
+
+    def collect(self, route, rid, pinned_origin=None):
+        branch, head, tree, workflow_hash = ROUTES[route]
+        require(type(rid) is int and rid > 0, "Run ID")
+        query = f"actions/workflows/357973732/runs?event={route}&branch={branch}&head_sha={head}"
+        runs = self.fetch("runs.json", query)
+        fields(runs, total_count=1)
+        current, = runs["workflow_runs"]
+        run = self.fetch("attempt.json", f"actions/runs/{rid}/attempts/1")
+        for obj in (run, current):
+            run_check(obj, rid, route, branch, head)
+            for k in ("actor", "triggering_actor"):
+                fields(obj[k], login="DotBlood", id=70614438)
+        job = measurement_job(self.jobs(rid), route, rid, head)
+        self.commit(S, TREE)
+        if route == "push":
+            self.commit(T, T_TREE, [S])
+            delta = self.fetch("trigger.json", f"commits/{T}")
+            change, = delta["files"]
+            fields(change, filename=WORKFLOW, status="modified", sha=T_BLOB)
+            fields(delta, sha=T)
+        artifacts = self.fetch("artifacts.json", f"actions/runs/{rid}/artifacts")
+        fields(artifacts, total_count=1)
+        a, = artifacts["artifacts"]
+        artifact = artifact_check(a, rid, branch, head, job)
+        if pinned_origin is not None:
+            exact(job["id"], pinned_origin["jobId"], "Pinned job")
+            exact(artifact, pinned_origin["artifact"], "Pinned artifact")
+        log = self.fetch("w16.log", f"actions/jobs/{job['id']}/logs")
+        version = job_log(log, job, route, artifact)
+        archive = self.fetch("original.zip", f"actions/artifacts/{a['id']}/zip")
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "raw"
+            files = unpack(archive, out, a["size_in_bytes"], a["digest"][7:])
+            host = verify_raw(out, files)
+            comparisons = sha(out / "comparisons.json")
+        self.ci()
+        locks = [p for p in w16.git(ROOT, "ls-tree", "-r", "--name-only", S).decode().splitlines()
+                 if Path(p).name in ("Cargo.lock", "bun.lock")]
+        sources = {p: digest(w16.git(ROOT, "show", S + ":" + p))
+                   for p in (*w16.RUNNER_FILES, *w16.HARNESS, *locks)}
+        require(sources[WORKFLOW] == S_HASH and sources["scripts/profiling/w16.py"] == SCRIPT,
+                "W16 checkout sources")
+        return dict(schema=1, repository=REPO, repositoryId=REPO_ID, route=route,
+                    ref="refs/heads/" + branch, trigger=head, triggerTree=tree,
+                    triggerParent=S if head == T else None, workflow=WORKFLOW, workflowId=357973732,
+                    workflowSha=head, workflowSha256=workflow_hash, checkout=S, checkoutTree=TREE,
+                    w15=w16.BASE, w15Tree=w16.TREES["W15"], approvedCandidateTree=w16.TREES["ABCD"],
+                    sourceHashes=sources, runId=rid, attempt=1, jobId=job["id"], runUrl=run["html_url"],
+                    jobUrl=job["html_url"], actor=run["actor"]["login"], started=job["started_at"],
+                    completed=job["completed_at"], runnerId=job["runner_id"], runnerName=job["runner_name"],
+                    image="ubuntu-24.04", imageVersion=version, host=host, artifact=artifact,
+                    snapshots=self.snapshots, files=files, comparisonsSha256=comparisons)
+
+
+def decisions(folder, origin, origin_sha):
+    manifest = parse((folder / "decisions.json").read_bytes())
+    fields(manifest, schema=1, originSha256=origin_sha)
+    records = manifest["records"]
+    exact(sorted(r["name"] for r in records), sorted([*EXTERNAL, "C-acceptance"]), "External gates")
+    for r in records:
+        name = r["name"]
+        fields(r, status="PASS", originSha256=origin_sha, tree=TREE)
+        require(all(isinstance(r[k], str) and r[k].strip() for k in ("source", "responsible", "basis"))
+                and utc(origin["completed"]) <= utc(r["at"]) <= datetime.now(timezone.utc),
+                "External decision attribution")
+        if name in EXTERNAL:
+            jid = EXTERNAL[name]
+            fields(r, sha=MERGE, source=f"{URL}/actions/runs/{CI}/job/{jid}",
+                   sourceSha256=origin["snapshots"][f"{jid}.log"])
+        else:
+            receipt = folder / "owner.json"
+            fields(r, sha=S, sourceSha256=sha(receipt), responsible=OWNER)
+            owner = parse(receipt.read_bytes())
+            fields(owner, owner=OWNER, decision="ACCEPT C", source=r["source"], at=r["at"],
+                   originSha256=origin_sha, comparisonsSha256=origin["comparisonsSha256"],
+                   artifactDigest=origin["artifact"]["digest"], sha=S, tree=TREE)
+            for key in ("W15/C", "B/BC", "registry/direct", "catalogReads", "ABD/ABCD",
+                        "regressions", "memory"):
+                require(isinstance(owner["review"][key], str) and owner["review"][key].strip(),
+                        "Missing owner review: " + key)
+    return records
+
+
+def pinned(run_id, attempt, comparison):
+    origin_path = PIN_DIR / "origin.json"
+    decision_path = PIN_DIR / "decisions.json"
+    require(ORIGIN_SHA256 and DECISIONS_SHA256 and OWNER and
+            sha(origin_path) == ORIGIN_SHA256 and sha(decision_path) == DECISIONS_SHA256,
+            "Missing or altered approved candidate pins")
+    origin = parse(origin_path.read_bytes())
+    require(run_id == str(origin["runId"]) and attempt == "1" and
+            comparison == origin["comparisonsSha256"], "W16 input differs from approved manifest")
+    return origin, decisions(PIN_DIR, origin, ORIGIN_SHA256)
+
+
+def verify(folder, run_id, attempt, comparison, *, download=False):
+    origin, records = pinned(run_id, attempt, comparison)
+    if download:
+        folder.mkdir()
+    actual = Evidence(folder, download).collect(origin["route"], origin["runId"], origin)
+    # GitHub includes mutable repository statistics and URLs in API envelopes.
+    # Keep hashes of the coordinator originals plus fresh copies. Compare all
+    # verified fields and require byte-identical job logs and ZIP contents.
+    snapshots = actual["snapshots"]
+    if (folder / "origin.json").exists():
+        require(sha(folder / "origin.json") == ORIGIN_SHA256, "Original inventory")
+        exact(snapshots, origin["snapshots"], "Original API/log snapshots")
+    exact(sorted(snapshots), sorted(origin["snapshots"]), "Snapshot set")
+    for key, h in origin["snapshots"].items():
+        require(re.fullmatch("[0-9a-f]{64}", h) and (not key.endswith(".log") or snapshots[key] == h),
+                "Snapshot mismatch: " + key)
+    exact(actual | {"snapshots": origin["snapshots"]}, origin, "Origin mismatch")
+    return dict(runId=run_id, attempt=1, jobId=origin["jobId"], artifactId=origin["artifact"]["id"],
+                archiveDigest=origin["artifact"]["digest"], trigger=origin["trigger"],
+                triggerTree=origin["triggerTree"], sha=S, tree=TREE, originSha256=ORIGIN_SHA256,
+                decisionsSha256=DECISIONS_SHA256, external=records, snapshots=snapshots,
+                artifacts={f["path"]: f["sha256"] for f in origin["files"]})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("collect", "download", "verify"))
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--route", choices=ROUTES)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--attempt", required=True, choices=["1"])
+    parser.add_argument("--comparisons-sha256")
+    args = parser.parse_args()
+    if args.operation == "verify":
+        require((args.folder / "origin.json").is_file(), "Missing coordinator inventory")
+    if args.operation == "collect":
+        require(args.route and re.fullmatch("[1-9][0-9]*", args.run_id), "Expected route and run ID")
+        args.folder.mkdir()
+        origin = Evidence(args.folder, True).collect(args.route, int(args.run_id))
+        path = args.folder / "origin.json"
+        w16.json_file(path, origin)
+        print("Collection PASS. Acceptance and GP NOT RUN. Origin SHA256", sha(path))
+    else:
+        result = verify(args.folder, args.run_id, args.attempt, args.comparisons_sha256,
+                        download=args.operation == "download")
+        print(json.dumps(result, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,3 +1,4 @@
+import { requirePresent } from "./require-present.ts";
 import { describe, expect, test } from "bun:test";
 import { parseFullContract, sealFullContract, type FullBody } from "../src/codegen/full.ts";
 import { fullValueCodec, fullValueTypes } from "../src/runtime/full-value.ts";
@@ -6,20 +7,25 @@ import source from "./testdata/full-1/mixed.json" with { type: "json" };
 
 const codec = fullValueCodec({ types: [] });
 const scalar = <const R extends "u32" | "i64" | "u64" | "f32" | "bool">(repr: R) =>
-  ({ kind: "scalar", repr } as const);
+  ({ kind: "scalar", repr }) as const;
 const duration = { kind: "duration" } as const;
 const nz = { kind: "nonzero", repr: "u64" } as const;
 const optional = { kind: "option", item: { kind: "bytes" } } as const;
 const u64 = scalar("u64");
 
 function bytes(hex: string) {
-  return Uint8Array.from(hex.match(/../g)?.map(word => Number.parseInt(word, 16)) ?? []);
+  return Uint8Array.from(hex.match(/../g)?.map((word) => Number.parseInt(word, 16)) ?? []);
 }
-function byteList(view: Uint8Array) { return [...view]; }
+function byteList(view: Uint8Array) {
+  return [...view];
+}
 function join(...chunks: Uint8Array[]) {
   const result = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
   let offset = 0;
-  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.length;
+  }
   return result;
 }
 function str(value: string) {
@@ -63,11 +69,18 @@ describe("full-1 sync adapter", () => {
 
   test("matches the shared native Wire 3 golden", async () => {
     const path = new URL("./testdata/full-1/value-golden.txt", import.meta.url);
-    const golden = new Map((await Bun.file(path).text()).trim().split("\n").map(line => {
-      const [name, frame] = line.split(" ");
-      return [name!, bytes(frame!)] as const;
-    }));
-    const check = (key: string, encoded: Uint8Array) => expect(encoded).toEqual(golden.get(key)!);
+    const golden = new Map(
+      (await Bun.file(path).text())
+        .trim()
+        .split("\n")
+        .map((line) => {
+          const [name, frame] = line.split(" ");
+          if (!name || !frame) throw new Error("Malformed golden line " + line);
+          return [name, bytes(frame)] as const;
+        }),
+    );
+    const frameFor = (key: string) => requirePresent(golden.get(key), key);
+    const check = (key: string, encoded: Uint8Array) => expect(encoded).toEqual(frameFor(key));
     check("i64_min", codec.encode(scalar("i64"), -(1n << 63n)));
     check("u64_max", codec.encode(u64, (1n << 64n) - 1n));
     check("f32_nan", codec.encode(scalar("f32"), NaN));
@@ -79,9 +92,12 @@ describe("full-1 sync adapter", () => {
     const set = { kind: "set", item: scalar("bool") } as const;
     check("set_sorted", codec.encode(set, new Set([true, false])));
     check("nonzero_u64_max", codec.encode(nz, (1n << 64n) - 1n));
-    expect(() => codec.decode(duration, golden.get("duration_excess")!)).toThrow(RangeError);
-    expect(() => codec.decode(set, golden.get("set_duplicate")!)).toThrow(TypeError);
-    expect(() => codec.decode(nz, golden.get("nonzero_u64_zero")!)).toThrow(RangeError);
+    const durationFrame = frameFor("duration_excess");
+    expect(() => codec.decode(duration, durationFrame)).toThrow(RangeError);
+    const setFrame = frameFor("set_duplicate");
+    expect(() => codec.decode(set, setFrame)).toThrow(TypeError);
+    const nzFrame = frameFor("nonzero_u64_zero");
+    expect(() => codec.decode(nz, nzFrame)).toThrow(RangeError);
   });
 
   test("preserves tuple order, sorts maps and sets, and rejects duplicate encoded keys", () => {
@@ -91,12 +107,20 @@ describe("full-1 sync adapter", () => {
     expect(() => codec.encode(tuple, [true, 9007199254740993n])).toThrow(TypeError);
     expect(() => codec.encode(tuple, Array(2))).toThrow(TypeError);
     const map = { kind: "map", key: { kind: "utf8" }, value: tuple } as const;
-    const left = new Map([["b", tupleValue], ["a", tupleValue]]);
-    const right = new Map([...left].reverse());
+    const left = new Map([
+      ["b", tupleValue],
+      ["a", tupleValue],
+    ]);
+    const right = new Map([...left].toReversed());
     expect(codec.encode(map, left)).toEqual(codec.encode(map, right));
-    expect([...(codec.decode(map, codec.encode(map, left)) as Map<string, unknown>).keys()]).toEqual(["a", "b"]);
+    expect([...(codec.decode(map, codec.encode(map, left)) as Map<string, unknown>).keys()]).toEqual([
+      "a",
+      "b",
+    ]);
     const set = { kind: "set", item: scalar("bool") } as const;
-    expect(byteList(codec.encode(set, new Set([true, false])))).toEqual(byteList(bytes("0f0200000004000401")));
+    expect(byteList(codec.encode(set, new Set([true, false])))).toEqual(
+      byteList(bytes("0f0200000004000401")),
+    );
     expect(() => codec.decode(set, bytes("0f0200000004000400"))).toThrow(TypeError);
     expect(() => codec.decode(set, bytes("0f0200000004010400"))).toThrow(TypeError);
     expect(() => codec.decode(set, bytes("0e0200000004000401"))).toThrow(TypeError);
@@ -105,65 +129,125 @@ describe("full-1 sync adapter", () => {
 
   test("validates E2 status, category, family and stage", () => {
     const projection = parseFullContract(source.source);
-    const typed = projection.contract.types.find(entry => entry.kind === "error")!;
-    if (typed.kind !== "error") throw new Error("missing family");
-    const variant = typed.variants.find(entry => entry.fields.length === 0);
+    const typed = projection.contract.types.find((entry) => entry.kind === "error");
+    if (typed?.kind !== "error") throw new Error("missing family");
+    const variant = typed.variants.find((entry) => entry.fields.length === 0);
     const empty = bytes("00");
     if (variant) {
-      const record = envelope(codec.encode(u64, BigInt(variant.code)), str("typed"), str(typed.id),
-        str(variant.name), str("domain"), bytes("0700000000"), empty, str("sync.call"), empty, empty);
+      const record = envelope(
+        codec.encode(u64, BigInt(variant.code)),
+        str("typed"),
+        str(typed.id),
+        str(variant.name),
+        str("domain"),
+        bytes("0700000000"),
+        empty,
+        str("sync.call"),
+        empty,
+        empty,
+      );
       const failure = { kind: "family", id: typed.id } as const;
-      const parsed = readFullError(projection.contract, fullValueCodec(projection.contract), record,
-        variant.code, "sync.call", failure, false);
+      const parsed = readFullError(
+        projection.contract,
+        fullValueCodec(projection.contract),
+        record,
+        variant.code,
+        "sync.call",
+        failure,
+        false,
+      );
       expect(parsed.moduleId).toBe(projection.contract.moduleId);
-      expect(() => readFullError(projection.contract, codec, record, variant.code, "batch.item", failure, false)).toThrow();
+      expect(() =>
+        readFullError(projection.contract, codec, record, variant.code, "batch.item", failure, false),
+      ).toThrow();
     }
-    const record = envelope(codec.encode(u64, 13n), str("converted"), empty, str("Domain"), str("domain"),
-      bytes("07010000000affffffffffffffff"), str("cause"), str("sync.call"), empty, empty);
-    const error = readFullError(projection.contract, codec, record, 13, "sync.call", { kind: "converted" }, false);
+    const record = envelope(
+      codec.encode(u64, 13n),
+      str("converted"),
+      empty,
+      str("Domain"),
+      str("domain"),
+      bytes("07010000000affffffffffffffff"),
+      str("cause"),
+      str("sync.call"),
+      empty,
+      empty,
+    );
+    const error = readFullError(
+      projection.contract,
+      codec,
+      record,
+      13,
+      "sync.call",
+      { kind: "converted" },
+      false,
+    );
     expect(error.category).toBe("converted");
     expect(error.payload).toEqual([18446744073709551615n]);
-    expect(() => readFullError(projection.contract, codec, record, 12, "sync.call", { kind: "converted" }, false)).toThrow();
+    expect(() =>
+      readFullError(projection.contract, codec, record, 12, "sync.call", { kind: "converted" }, false),
+    ).toThrow();
     expect(() => readFullError(projection.contract, codec, record, 13, "sync.call", null, false)).toThrow();
-    expect(() => readFullError(projection.contract, codec, new Uint8Array(1048577), undefined,
-      "sync.call", null, false)).toThrow();
+    expect(() =>
+      readFullError(projection.contract, codec, new Uint8Array(1048577), undefined, "sync.call", null, false),
+    ).toThrow();
   });
 
   test("seals and encodes an optional borrowed string without widening access", () => {
     const body = structuredClone(source.body) as FullBody;
-    const fn = body.functions.find(row => row.route === "frame" && row.mode === "sync" && !row.batch)!;
-    fn.params = [{ id: "text", name: "text", access: "borrow-call", type: { kind: "option", item: { kind: "utf8" } } }];
+    const fn = requirePresent(
+      body.functions.find((row) => row.route === "frame" && row.mode === "sync" && !row.batch),
+      "sync frame function",
+    );
+    fn.params = [
+      { id: "text", name: "text", access: "borrow-call", type: { kind: "option", item: { kind: "utf8" } } },
+    ];
     const sealed = sealFullContract(body);
-    const row = sealed.rows.find(row => row.row.id === fn.id)!;
+    const row = requirePresent(
+      sealed.rows.find((item) => item.row.id === fn.id),
+      "sealed function",
+    );
     expect(byteList(codec.arguments(row.row.params, [null]))).toEqual(byteList(bytes("070100000000")));
     expect(byteList(codec.arguments(row.row.params, [""]))).toEqual(byteList(bytes("07010000000500000000")));
     expect(() => codec.arguments(row.row.params, ["a\0b"])).toThrow(TypeError);
-    fn.params[0]!.type = { kind: "option", item: { kind: "scalar", repr: "i32" } };
+    requirePresent(fn.params[0], "text parameter").type = {
+      kind: "option",
+      item: { kind: "scalar", repr: "i32" },
+    };
     expect(() => sealFullContract(body)).toThrow();
   });
 
   test("direct reentry uses separate slots, and a transport throw has one call", () => {
     const { contract, rows } = parseFullContract(source.source);
-    const row = rows.find(item => item.row.route === "direct")!;
+    const row = requirePresent(
+      rows.find((item) => item.row.route === "direct"),
+      "direct function",
+    );
     const calls: BigUint64Array[] = [];
     let bind: (...args: unknown[]) => unknown;
     let entered = 0;
     let uncertain = 0;
     const ffi: FullSyncTransport = {
       pointer: () => 1,
-      call: () => { throw new Error("unexpected frame route"); },
-      direct: () => (_owner, ...args) => {
-        const out = args.at(-2) as BigUint64Array;
-        calls.push(out);
-        if (++entered === 1) bind(1, 2);
-        if (entered > 2) throw new Error("after entry");
-        out[0] = 3n;
-        return 0;
+      call: () => {
+        throw new Error("unexpected frame route");
       },
+      direct:
+        () =>
+        (_owner, ...args) => {
+          const out = args.at(-2) as BigUint64Array;
+          calls.push(out);
+          if (++entered === 1) bind(1, 2);
+          if (entered > 2) throw new Error("after entry");
+          out[0] = 3n;
+          return 0;
+        },
       bufferLength: () => 4,
       bufferCopyRelease: () => 4,
       bufferFree: () => 4,
-      uncertainOutcome: () => { uncertain++; },
+      uncertainOutcome: () => {
+        uncertain++;
+      },
     };
     const sync = makeFullSync(contract, ffi, 1n);
     bind = sync.bind(row);
@@ -177,7 +261,10 @@ describe("full-1 sync adapter", () => {
 
   test("frees before entry and avoids double free after consumed or unknown outcomes", () => {
     const { contract, rows } = parseFullContract(source.source);
-    const row = rows.find(item => item.row.route === "direct")!;
+    const row = requirePresent(
+      rows.find((item) => item.row.route === "direct"),
+      "direct function",
+    );
     let mode = "allocation";
     let lengthCalls = 0;
     let frees = 0;
@@ -185,7 +272,10 @@ describe("full-1 sync adapter", () => {
     let unknown = 0;
     const ffi: FullSyncTransport = {
       pointer: () => 1,
-      call: (_owner, _index, _self, _frame, _length, out) => { out[0] = 44n; return 0; },
+      call: (_owner, _index, _self, _frame, _length, out) => {
+        out[0] = 44n;
+        return 0;
+      },
       direct: () => undefined,
       bufferLength: (_owner, _ticket, length) => {
         lengthCalls++;
@@ -197,8 +287,13 @@ describe("full-1 sync adapter", () => {
         if (mode === "unknown") throw new Error("transport");
         return 10;
       },
-      bufferFree: () => { frees++; return 0; },
-      uncertainOutcome: () => { unknown++; },
+      bufferFree: () => {
+        frees++;
+        return 0;
+      },
+      uncertainOutcome: () => {
+        unknown++;
+      },
     };
     const call = makeFullSync(contract, ffi, 1n).bind(row, true);
     expect(() => call(1, 2)).toThrow();
@@ -213,18 +308,27 @@ describe("full-1 sync adapter", () => {
 
   test("frame scratch stays exclusive during reentry and leaves returned bytes owned", () => {
     const body = structuredClone(source.body) as FullBody;
-    const fn = body.functions.find(row => row.route === "frame" && row.mode === "sync" && !row.batch)!;
+    const fn = requirePresent(
+      body.functions.find((row) => row.route === "frame" && row.mode === "sync" && !row.batch),
+      "sync frame function",
+    );
     fn.params = [{ id: "bytes", name: "bytes", access: "borrow-call", type: { kind: "bytes" } }];
     fn.result = { kind: "bytes" };
     const { contract, rows } = sealFullContract(body);
-    const row = rows.find(item => item.row.id === fn.id)!;
+    const row = requirePresent(
+      rows.find((item) => item.row.id === fn.id),
+      "frame row",
+    );
     let selected: Uint8Array;
     let depth = 0;
     let nested: unknown;
     let call: (...args: unknown[]) => unknown;
     const reply = codec.encode({ kind: "bytes" }, Uint8Array.of(10, 20));
     const ffi: FullSyncTransport = {
-      pointer: bytes => { selected = bytes; return 1; },
+      pointer: (input) => {
+        selected = input;
+        return 1;
+      },
       call: (_owner, _index, _self, _pointer, _size, out) => {
         const input = selected;
         if (++depth === 1 && nested === undefined) {
@@ -237,10 +341,18 @@ describe("full-1 sync adapter", () => {
         return 0;
       },
       direct: () => undefined,
-      bufferLength: (_owner, _ticket, slot) => { slot[0] = BigInt(reply.length); return 0; },
-      bufferCopyRelease: () => { selected.set(reply); return 0; },
+      bufferLength: (_owner, _ticket, slot) => {
+        slot[0] = BigInt(reply.length);
+        return 0;
+      },
+      bufferCopyRelease: () => {
+        selected.set(reply);
+        return 0;
+      },
       bufferFree: () => 4,
-      uncertainOutcome: () => { throw new Error("unexpected transport state"); },
+      uncertainOutcome: () => {
+        throw new Error("unexpected transport state");
+      },
     };
     const sync = makeFullSync(contract, ffi, 1n);
     call = sync.bind(row);
@@ -259,10 +371,14 @@ describe("full-1 sync adapter", () => {
   });
 
   test("encodes only declared callback handles through the owner validator", () => {
-    const params = [{
-      id: "notify", name: "notify", access: "value",
-      type: { kind: "handle", resource: "callback", targetId: "notify" },
-    }] as const;
+    const params = [
+      {
+        id: "notify",
+        name: "notify",
+        access: "value",
+        type: { kind: "handle", resource: "callback", targetId: "notify" },
+      },
+    ] as const;
     const ticket = Object.freeze({});
     const owned = fullValueCodec({ types: [] }, (value, target, path) => {
       if (value !== ticket || target !== "notify") throw new TypeError(path);
@@ -276,12 +392,18 @@ describe("full-1 sync adapter", () => {
 
   test("preflights bounded batch inputs before FFI", () => {
     const { contract, rows } = parseFullContract(source.source);
-    const row = rows.find(item => item.row.batch)!;
+    const row = requirePresent(
+      rows.find((item) => item.row.batch),
+      "batch function",
+    );
     let calls = 0;
     const ffi: FullSyncTransport = {
       pointer: () => 1,
       call: () => 19,
-      batch: () => { calls++; return 5; },
+      batch: () => {
+        calls++;
+        return 5;
+      },
       direct: () => undefined,
       bufferLength: () => 4,
       bufferCopyRelease: () => 4,
@@ -290,11 +412,21 @@ describe("full-1 sync adapter", () => {
     };
     const { batch } = makeFullSync(contract, ffi, 1n);
     expect(() => batch(row, [])).toThrow(RangeError);
-    expect(() => batch(row, Array.from({ length: 33 }, () => [1]))).toThrow(RangeError);
+    expect(() =>
+      batch(
+        row,
+        Array.from({ length: 33 }, () => [1]),
+      ),
+    ).toThrow(RangeError);
     expect(() => batch(row, [[1], ["invalid"]])).toThrow(TypeError);
     expect(calls).toBe(0);
     expect(() => batch(row, [[1]])).toThrow();
-    expect(() => batch(row, Array.from({ length: 32 }, () => [1]))).toThrow();
+    expect(() =>
+      batch(
+        row,
+        Array.from({ length: 32 }, () => [1]),
+      ),
+    ).toThrow();
     expect(calls).toBe(2);
   });
 });

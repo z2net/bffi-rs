@@ -44,7 +44,7 @@
     "fmt:rust:check": "cargo fmt --all --check",
     "test:rust": "cargo test --locked --workspace",
     "build:native": "cargo build --locked --release -p bffi-native",
-    "build:api": "bun run emit:json && bun --no-install crates/bffi-native/.bffi/reference.ts check && bun run codegen crates/bffi-native/.bffi/bffi.api.json --abi 1 -o target/reference.gen.ts",
+    "build:api": "bun run emit:json && bun --no-install crates/bffi-native/.bffi/reference.ts check && bun --no-install crates/bffi-native/.bffi/reference.ts legacy",
     "check:generated": "bun --no-install crates/bffi-native/.bffi/reference.ts check && git diff --exit-code HEAD -- packages/native/src/bffi.api.json packages/native/src/api.gen.ts crates/bffi-native/.bffi/bffi.api.json && git ls-files --error-unmatch packages/native/src/bffi.api.json packages/native/src/api.gen.ts && git diff --no-index -b target/reference.gen.ts crates/bffi-native/.bffi/api.gen.ts",
     "test:release": "bun run test:rust --release",
     "test:tokio": "cargo clippy --locked -p bffi --features tokio --all-targets -- -D warnings && cargo test --locked -p bffi --features tokio",

@@ -18,22 +18,47 @@ type FrameDirection = "input" | "output";
 type ValidateHandle = (ticket: unknown, target: string, path: string) => bigint;
 
 const TAG = {
-  unit: 0, i32: 1, i64: 2, f64: 3, bool: 4, utf8: 5, bytes: 6,
-  record: 7, seq: 8, u64: 10, fixed: 12, tuple: 13, map: 14, set: 15,
-  nonzero: 16, duration: 17, handle: 18,
+  unit: 0,
+  i32: 1,
+  i64: 2,
+  f64: 3,
+  bool: 4,
+  utf8: 5,
+  bytes: 6,
+  record: 7,
+  seq: 8,
+  u64: 10,
+  fixed: 12,
+  tuple: 13,
+  map: 14,
+  set: 15,
+  nonzero: 16,
+  duration: 17,
+  handle: 18,
 } as const;
 const U64_MAX = (1n << 64n) - 1n;
 const NAN = 0x7ff8000000000000n;
 const utf8 = new TextEncoder();
 const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const widths = {
-  i8: Int8Array, i16: Int16Array, i32: Int32Array, i64: BigInt64Array,
-  u8: Uint8Array, u16: Uint16Array, u32: Uint32Array, u64: BigUint64Array,
-  f32: Float32Array, f64: Float64Array,
+  i8: Int8Array,
+  i16: Int16Array,
+  i32: Int32Array,
+  i64: BigInt64Array,
+  u8: Uint8Array,
+  u16: Uint16Array,
+  u32: Uint32Array,
+  u64: BigUint64Array,
+  f32: Float32Array,
+  f64: Float64Array,
 };
 const limits = {
-  i8: [-128, 127], i16: [-32768, 32767], i32: [-2147483648, 2147483647],
-  u8: [0, 255], u16: [0, 65535], u32: [0, 4294967295],
+  i8: [-128, 127],
+  i16: [-32768, 32767],
+  i32: [-2147483648, 2147483647],
+  u8: [0, 255],
+  u16: [0, 65535],
+  u32: [0, 4294967295],
 } as const;
 type Branded<N extends Integer, T> = T & { readonly __nonzero: N };
 type Numeric<N extends Integer> = N extends "i64" | "u64" ? bigint : number;
@@ -92,7 +117,10 @@ export const fullValueTypes = Object.freeze({
 class Budget {
   nodes = 0;
   bytes = 0;
-  constructor(readonly maximum: number, readonly copies?: FullFrameCopies) {}
+  constructor(
+    readonly maximum: number,
+    readonly copies?: FullFrameCopies,
+  ) {}
   node(path: string) {
     if (++this.nodes > fullLimits.wireNodes) range(path, "nodes", fullLimits.wireNodes);
   }
@@ -111,11 +139,16 @@ function storage(view: ArrayBufferView, path: string) {
   if (!(view.buffer instanceof ArrayBuffer) || view.buffer.resizable || view.buffer.detached)
     invalid(path, "expected fixed, attached ArrayBuffer");
 }
+function sizedArray(count: number) {
+  const values: unknown[] = [];
+  values.length = count;
+  return values;
+}
 function dense(value: unknown, path: string): readonly unknown[] {
   if (!Array.isArray(value)) return invalid(path, "expected array");
   return value;
 }
-function item(value: readonly unknown[], index: number, path: string): unknown {
+function item(value: ArrayLike<unknown>, index: number, path: string): unknown {
   if (!Object.hasOwn(value, index)) return invalid(at(path, index), "missing array element");
   return value[index];
 }
@@ -126,8 +159,11 @@ function dictionary(value: unknown, path: string): Record<string, unknown> {
 function compare(left: Uint8Array, right: Uint8Array): number {
   const length = Math.min(left.length, right.length);
   for (let i = 0; i < length; i++) {
-    const difference = left[i]! - right[i]!;
-    if (difference) return difference;
+    const a = left[i];
+    const b = right[i];
+    if (a === b) continue;
+    if (a === undefined || b === undefined) throw new TypeError("truncated key");
+    return a - b;
   }
   return left.length - right.length;
 }
@@ -176,7 +212,7 @@ function materialize(plan: Plan): Uint8Array<ArrayBuffer> {
 }
 
 function withPlan<T>(plan: Plan, rent: Rent, consume: (bytes: Uint8Array<ArrayBuffer>) => T): T {
-  return rent(plan.size, bytes => {
+  return rent(plan.size, (bytes) => {
     writePlan(plan, bytes);
     return consume(bytes);
   });
@@ -185,9 +221,12 @@ function withPlan<T>(plan: Plan, rent: Rent, consume: (bytes: Uint8Array<ArrayBu
 function scalarPlan(repr: Repr, input: unknown, path: string): Plan {
   const value = fullScalar(repr, input, path);
   switch (repr) {
-    case "i64": return atom(TAG.i64, 8, (v, p) => v.setBigInt64(p, value as bigint, true));
-    case "u64": return atom(TAG.u64, 8, (v, p) => v.setBigUint64(p, value as bigint, true));
-    case "bool": return atom(TAG.bool, 1, (v, p) => v.setUint8(p, value ? 1 : 0));
+    case "i64":
+      return atom(TAG.i64, 8, (v, p) => v.setBigInt64(p, value as bigint, true));
+    case "u64":
+      return atom(TAG.u64, 8, (v, p) => v.setBigUint64(p, value as bigint, true));
+    case "bool":
+      return atom(TAG.bool, 1, (v, p) => v.setUint8(p, value ? 1 : 0));
     case "f32":
     case "f64":
     case "u32":
@@ -195,14 +234,19 @@ function scalarPlan(repr: Repr, input: unknown, path: string): Plan {
         if (Number.isNaN(value)) v.setBigUint64(p, NAN, true);
         else v.setFloat64(p, value as number, true);
       });
-    default: return atom(TAG.i32, 4, (v, p) => v.setInt32(p, value as number, true));
+    default:
+      return atom(TAG.i32, 4, (v, p) => v.setInt32(p, value as number, true));
   }
 }
 
 class Reader {
   offset = 0;
   readonly view: DataView;
-  constructor(readonly bytes: Uint8Array, readonly budget: Budget, readonly baseDepth = 0) {
+  constructor(
+    readonly bytes: Uint8Array,
+    readonly budget: Budget,
+    readonly baseDepth = 0,
+  ) {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
   take(size: number, path: string) {
@@ -211,9 +255,15 @@ class Reader {
     this.offset += size;
     return start;
   }
-  peek() { return this.bytes[this.offset]; }
-  byte(path: string) { return this.view.getUint8(this.take(1, path)); }
-  u32(path: string) { return this.view.getUint32(this.take(4, path), true); }
+  peek() {
+    return this.bytes[this.offset];
+  }
+  byte(path: string) {
+    return this.view.getUint8(this.take(1, path));
+  }
+  u32(path: string) {
+    return this.view.getUint32(this.take(4, path), true);
+  }
   tag(expected: number, path: string) {
     this.budget.node(path);
     if (this.byte(path) !== expected) invalid(path, "unexpected tag");
@@ -233,11 +283,21 @@ class Reader {
   }
   text(path: string) {
     const bytes = this.block(TAG.utf8, path);
-    try { return text.decode(bytes); } catch { return invalid(path, "invalid UTF-8"); }
+    try {
+      return text.decode(bytes);
+    } catch {
+      return invalid(path, "invalid UTF-8");
+    }
   }
   done(path: string) {
     if (this.offset !== this.bytes.length) invalid(path, "trailing frame bytes");
   }
+}
+
+function orderedKey(reader: Reader, start: number, previous: Uint8Array | undefined, path: string) {
+  const bytes = reader.bytes.subarray(start, reader.offset);
+  if (previous && compare(previous, bytes) >= 0) return invalid(path, "unordered or duplicate key");
+  return bytes;
 }
 
 function readScalar(r: Reader, repr: Repr, path: string) {
@@ -271,48 +331,63 @@ function readScalar(r: Reader, repr: Repr, path: string) {
   }
 }
 
+function textPlan(value: unknown, path: string, budget: Budget, cstring = false) {
+  if (typeof value !== "string" || !value.isWellFormed()) return invalid(path, "expected well-formed string");
+  if (cstring && value.includes("\0")) return invalid(path, "interior NUL");
+  let size = 0;
+  for (const character of value) {
+    const cp = character.charCodeAt(0);
+    size += cp < 0x80 ? 1 : cp < 0x800 ? 2 : character.length === 1 ? 3 : 4;
+  }
+  budget.charge(5 + size, path);
+  return atom(TAG.utf8, 4 + size, (view, offset) => {
+    view.setUint32(offset, size, true);
+    utf8.encodeInto(value, new Uint8Array(view.buffer, view.byteOffset + offset + 4, size));
+    if (budget.copies && size) {
+      budget.copies.writes++;
+      budget.copies.writeBytes += size;
+    }
+  });
+}
+
 export function fullValueCodec(contract: Pick<FullContract, "types">, validateHandle?: ValidateHandle) {
-  const definitions = new Map(contract.types.map(type => [type.id, type]));
+  const definitions = new Map(contract.types.map((type) => [type.id, type]));
   const definition = (type: Extract<Type, { kind: "ref" }>, path: string) => {
     const row = definitions.get(type.id);
     if (!row || row.kind === "error") return invalid(path, "unknown value declaration");
     return row;
   };
 
-  function textPlan(value: unknown, path: string, budget: Budget, cstring = false) {
-    if (typeof value !== "string" || !value.isWellFormed()) return invalid(path, "expected well-formed string");
-    if (cstring && value.includes("\0")) return invalid(path, "interior NUL");
-    let size = 0;
-    for (const character of value) {
-      const cp = character.codePointAt(0)!;
-      size += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-    }
-    budget.charge(5 + size, path);
-    return atom(TAG.utf8, 4 + size, (view, offset) => {
-      view.setUint32(offset, size, true);
-      utf8.encodeInto(value, new Uint8Array(view.buffer, view.byteOffset + offset + 4, size));
-      if (budget.copies && size) {
-        budget.copies.writes++;
-        budget.copies.writeBytes += size;
-      }
-    });
-  }
-
-  function writeFields(fields: readonly Field[], input: Record<string, unknown>, path: string, b: Budget, depth: number) {
-    return fields.map(field => {
+  function writeFields(
+    fields: readonly Field[],
+    input: Record<string, unknown>,
+    path: string,
+    b: Budget,
+    depth: number,
+  ) {
+    return fields.map((field) => {
       const key = path + "." + field.name;
       const value = Object.hasOwn(input, field.name) ? input[field.name] : undefined;
-      return plan(field.type, value === undefined && field.type.kind === "option" ? null : value, key, b, depth);
+      return plan(
+        field.type,
+        value === undefined && field.type.kind === "option" ? null : value,
+        key,
+        b,
+        depth,
+      );
     });
   }
 
   function structuralPlan(value: unknown, path: string, budget: Budget, depth: number): Plan {
     if (value === undefined || value === null) return plan({ kind: "unit" }, undefined, path, budget, depth);
     if (typeof value === "boolean") return plan({ kind: "scalar", repr: "bool" }, value, path, budget, depth);
-    if (typeof value === "bigint") return plan({ kind: "scalar", repr: value < 0n ? "i64" : "u64" }, value, path, budget, depth);
+    if (typeof value === "bigint")
+      return plan({ kind: "scalar", repr: value < 0n ? "i64" : "u64" }, value, path, budget, depth);
     if (typeof value === "number") {
-      const repr = Number.isInteger(value) && !Object.is(value, -0) && value >= -2147483648 && value <= 2147483647
-        ? "i32" : "f64";
+      const repr =
+        Number.isInteger(value) && !Object.is(value, -0) && value >= -2147483648 && value <= 2147483647
+          ? "i32"
+          : "f64";
       return plan({ kind: "scalar", repr }, value, path, budget, depth);
     }
     if (typeof value === "string") return plan({ kind: "utf8" }, value, path, budget, depth);
@@ -323,33 +398,56 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
     budget.node(path);
     budget.container(items.length, depth, path);
     budget.charge(5, path);
-    return container(sequence ? TAG.seq : TAG.record, items.length,
+    return container(
+      sequence ? TAG.seq : TAG.record,
+      items.length,
       Array.from({ length: items.length }, (_, index) =>
-        structuralPlan(item(items, index, path), at(path, index), budget, depth + 1)));
+        structuralPlan(item(items, index, path), at(path, index), budget, depth + 1),
+      ),
+    );
   }
 
   function readStructural(reader: Reader, path: string, depth: number): unknown {
-    switch (reader.peek()) {
-      case TAG.unit: return read({ kind: "unit" }, reader, path, depth);
-      case TAG.bool: return read({ kind: "scalar", repr: "bool" }, reader, path, depth);
-      case TAG.i32: return read({ kind: "scalar", repr: "i32" }, reader, path, depth);
-      case TAG.i64: return read({ kind: "scalar", repr: "i64" }, reader, path, depth);
-      case TAG.u64: return read({ kind: "scalar", repr: "u64" }, reader, path, depth);
-      case TAG.f64: return read({ kind: "scalar", repr: "f64" }, reader, path, depth);
-      case TAG.utf8: return read({ kind: "utf8" }, reader, path, depth);
-      case TAG.bytes: return read({ kind: "bytes" }, reader, path, depth);
+    const tag = reader.peek();
+    switch (tag) {
+      case TAG.unit:
+        return read({ kind: "unit" }, reader, path, depth);
+      case TAG.bool:
+        return read({ kind: "scalar", repr: "bool" }, reader, path, depth);
+      case TAG.i32:
+        return read({ kind: "scalar", repr: "i32" }, reader, path, depth);
+      case TAG.i64:
+        return read({ kind: "scalar", repr: "i64" }, reader, path, depth);
+      case TAG.u64:
+        return read({ kind: "scalar", repr: "u64" }, reader, path, depth);
+      case TAG.f64:
+        return read({ kind: "scalar", repr: "f64" }, reader, path, depth);
+      case TAG.utf8:
+        return read({ kind: "utf8" }, reader, path, depth);
+      case TAG.bytes:
+        return read({ kind: "bytes" }, reader, path, depth);
       case TAG.record:
       case TAG.seq: {
-        const tag = reader.peek()!;
         const count = reader.count(tag, depth, path);
-        const fields = Array.from({ length: count }, (_, index) => readStructural(reader, at(path, index), depth + 1));
+        const fields = Array.from({ length: count }, (_, index) =>
+          readStructural(reader, at(path, index), depth + 1),
+        );
         return tag === TAG.record ? { fields } : fields;
       }
-      default: return invalid(path, "invalid structural Wire value");
+      default:
+        return invalid(path, "invalid structural Wire value");
     }
   }
 
-  function plan(type: Type, value: unknown, path: string, b: Budget, depth: number, cstring = false, handle = false): Plan {
+  function plan(
+    type: Type,
+    value: unknown,
+    path: string,
+    b: Budget,
+    depth: number,
+    cstring = false,
+    handle = false,
+  ): Plan {
     if (type.kind === "wire") return structuralPlan(value, path, b, depth);
     if (type.kind === "option" && value !== null) return plan(type.item, value, path, b, depth, cstring);
     b.node(path);
@@ -371,9 +469,12 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
         b.node(path);
         const child = scalarPlan(type.repr, nonzero(type.repr, value, path), path);
         b.charge(child.size, path);
-        return atom(TAG.nonzero, child.size, (view, offset) => { child.write(view, offset); });
+        return atom(TAG.nonzero, child.size, (view, offset) => {
+          child.write(view, offset);
+        });
       }
-      case "utf8": return textPlan(value, path, b, cstring);
+      case "utf8":
+        return textPlan(value, path, b, cstring);
       case "bytes": {
         if (!(value instanceof Uint8Array)) return invalid(path, "expected Uint8Array");
         storage(value, path);
@@ -404,23 +505,27 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
           b.charge(5, path);
           return container(TAG.record, row.fields.length, writeFields(row.fields, input, path, b, depth + 1));
         }
-        const payload = row.variants.some(variant => variant.fields.length);
+        const payload = row.variants.some((variant) => variant.fields.length);
         const input = payload ? dictionary(value, path) : undefined;
-        const variant = row.variants.find(row => row.name === (input ? input.kind : value));
+        const variant = row.variants.find((candidate) => candidate.name === (input ? input.kind : value));
         if (!variant) return invalid(path + (payload ? ".kind" : ""), "unknown enum variant");
         if (!input) return textPlan(variant.name, path, b);
         const count = variant.fields.length + 1;
         b.container(count, depth, path);
         b.charge(5, path);
         b.node(path + ".kind");
-        return container(TAG.record, count, [textPlan(variant.name, path + ".kind", b),
-          ...writeFields(variant.fields, input, path, b, depth + 1)]);
+        return container(TAG.record, count, [
+          textPlan(variant.name, path + ".kind", b),
+          ...writeFields(variant.fields, input, path, b, depth + 1),
+        ]);
       }
       case "seq":
       case "tuple":
       case "fixed": {
-        const typed = type.kind === "fixed" && type.item.kind === "scalar" && type.item.repr !== "bool"
-          ? widths[type.item.repr] : undefined;
+        const typed =
+          type.kind === "fixed" && type.item.kind === "scalar" && type.item.repr !== "bool"
+            ? widths[type.item.repr]
+            : undefined;
         let list: ArrayLike<unknown>;
         if (typed) {
           if (!ArrayBuffer.isView(value) || Object.getPrototypeOf(value) !== typed.prototype)
@@ -431,23 +536,33 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
           list = dense(value, path);
         }
         const count = list.length;
-        if (type.kind === "fixed" && count !== type.n || type.kind === "tuple" && count !== type.items.length)
+        if (
+          (type.kind === "fixed" && count !== type.n) ||
+          (type.kind === "tuple" && count !== type.items.length)
+        )
           return invalid(path, "wrong container length");
         b.container(count, depth, path);
         b.charge(5, path);
         const children: Plan[] = [];
-        for (let i = 0; i < count; i++) {
-          children.push(plan(type.kind === "tuple" ? type.items[i]! : type.item,
-            typed ? list[i] : item(list as readonly unknown[], i, path), at(path, i), b, depth + 1));
-        }
+        if (type.kind === "tuple") {
+          let i = 0;
+          for (const child of type.items) {
+            children.push(plan(child, item(list, i, path), at(path, i), b, depth + 1));
+            i++;
+          }
+        } else
+          for (let i = 0; i < count; i++) {
+            children.push(plan(type.item, typed ? list[i] : item(list, i, path), at(path, i), b, depth + 1));
+          }
         return container(TAG[type.kind], count, children);
       }
       case "map":
       case "set": {
         const map = type.kind === "map" && value instanceof Map ? value : undefined;
         const set = type.kind === "set" && value instanceof Set ? value : undefined;
-        if (!map && !set) return invalid(path, type.kind === "map" ? "expected Map" : "expected Set");
-        const expected = map ? map.size : set!.size;
+        const collection = map ?? set;
+        if (!collection) return invalid(path, type.kind === "map" ? "expected Map" : "expected Set");
+        const expected = collection.size;
         b.container(expected * (map ? 2 : 1), depth, path);
         b.charge(5, path);
         const entries: { key: Uint8Array; plans: Plan[] }[] = [];
@@ -455,38 +570,57 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
         for (const entry of keys) {
           const i = entries.length;
           if (i >= expected) return invalid(path, "mutated collection");
-          const key = plan(type.kind === "map" ? type.key : type.item, map ? entry[0] : entry,
-            at(path, i) + ".key", b, depth + 1);
+          const key = plan(
+            type.kind === "map" ? type.key : type.item,
+            map ? entry[0] : entry,
+            at(path, i) + ".key",
+            b,
+            depth + 1,
+          );
           b.charge(key.size, at(path, i) + ".key");
           const keyBytes = materialize(key);
-          const plans: Plan[] = [{
-            size: key.size, write(view, offset) {
-              new Uint8Array(view.buffer, view.byteOffset + offset, key.size).set(keyBytes);
-              if (b.copies) {
-                b.copies.writes++;
-                b.copies.writeBytes += key.size;
-              }
-              return offset + key.size;
+          const plans: Plan[] = [
+            {
+              size: key.size,
+              write(view, offset) {
+                new Uint8Array(view.buffer, view.byteOffset + offset, key.size).set(keyBytes);
+                if (b.copies) {
+                  b.copies.writes++;
+                  b.copies.writeBytes += key.size;
+                }
+                return offset + key.size;
+              },
             },
-          }];
-          if (type.kind === "map") plans.push(plan(type.value, entry[1], at(path, i) + ".value", b, depth + 1));
+          ];
+          if (type.kind === "map")
+            plans.push(plan(type.value, entry[1], at(path, i) + ".value", b, depth + 1));
           entries.push({ key: keyBytes, plans });
         }
         if (entries.length !== expected) return invalid(path, "mutated collection");
-        entries.sort((a, b) => compare(a.key, b.key));
-        for (let i = 1; i < entries.length; i++) {
-          if (compare(entries[i - 1]!.key, entries[i]!.key) >= 0) invalid(at(path, i), "duplicate key");
+        entries.sort((left, right) => compare(left.key, right.key));
+        let previous: Uint8Array | undefined;
+        let index = 0;
+        for (const entry of entries) {
+          if (previous && compare(previous, entry.key) >= 0) invalid(at(path, index), "duplicate key");
+          previous = entry.key;
+          index++;
         }
-        return container(TAG[type.kind], expected, entries.flatMap(entry => entry.plans));
+        return container(
+          TAG[type.kind],
+          expected,
+          entries.flatMap((entry) => entry.plans),
+        );
       }
       case "handle": {
-        if (!handle || type.resource !== "callback" || !validateHandle) return invalid(path, "unexpected handle");
+        if (!handle || type.resource !== "callback" || !validateHandle)
+          return invalid(path, "unexpected handle");
         const raw = fullScalar("u64", validateHandle(value, type.targetId, path), path) as bigint;
         if (raw === 0n) return invalid(path, "null handle");
         b.charge(9, path);
         return atom(TAG.handle, 8, (view, offset) => view.setBigUint64(offset, raw, true));
       }
-      default: return invalid(path, "unsupported value type");
+      default:
+        return invalid(path, "unsupported value type");
     }
   }
 
@@ -506,12 +640,15 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
       case "unit":
         r.tag(TAG.unit, path);
         return undefined;
-      case "scalar": return readScalar(r, type.repr, path);
+      case "scalar":
+        return readScalar(r, type.repr, path);
       case "nonzero":
         r.tag(TAG.nonzero, path);
         return nonzero(type.repr, readScalar(r, type.repr, path), path);
-      case "utf8": return r.text(path);
-      case "bytes": return r.block(TAG.bytes, path);
+      case "utf8":
+        return r.text(path);
+      case "bytes":
+        return r.block(TAG.bytes, path);
       case "duration": {
         r.tag(TAG.duration, path);
         const secs = r.view.getBigUint64(r.take(8, path), true);
@@ -522,50 +659,74 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
       case "ref": {
         const row = definition(type, path);
         if (row.kind === "record") {
-          if (r.count(TAG.record, depth, path) !== row.fields.length) return invalid(path, "wrong field count");
+          if (r.count(TAG.record, depth, path) !== row.fields.length)
+            return invalid(path, "wrong field count");
           return readFields(row.fields, r, path, depth + 1);
         }
-        const payload = row.variants.some(variant => variant.fields.length);
+        const payload = row.variants.some((variant) => variant.fields.length);
         const count = payload ? r.count(TAG.record, depth, path) : 0;
         if (payload && count === 0) return invalid(path, "missing enum discriminator");
         const kind = r.text(payload ? path + ".kind" : path);
-        const variant = row.variants.find(entry => entry.name === kind);
-        if (!variant || payload && count !== variant.fields.length + 1) return invalid(path, "invalid enum variant");
+        const variant = row.variants.find((entry) => entry.name === kind);
+        if (!variant || (payload && count !== variant.fields.length + 1))
+          return invalid(path, "invalid enum variant");
         return payload ? { kind, ...readFields(variant.fields, r, path, depth + 1) } : kind;
       }
       case "tuple":
       case "seq":
       case "fixed": {
         const count = r.count(TAG[type.kind], depth, path);
-        if (type.kind === "fixed" && count !== type.n || type.kind === "tuple" && count !== type.items.length)
+        if (
+          (type.kind === "fixed" && count !== type.n) ||
+          (type.kind === "tuple" && count !== type.items.length)
+        )
           return invalid(path, "wrong container length");
-        const typed = type.kind === "fixed" && type.item.kind === "scalar" && type.item.repr !== "bool"
-          ? widths[type.item.repr] : undefined;
-        const result = typed ? new typed(count) : new Array<unknown>(count);
+        const typed =
+          type.kind === "fixed" && type.item.kind === "scalar" && type.item.repr !== "bool"
+            ? widths[type.item.repr]
+            : undefined;
+        if (type.kind === "tuple") {
+          const tuple = sizedArray(count);
+          let i = 0;
+          for (const child of type.items) {
+            tuple[i] = read(child, r, at(path, i), depth + 1);
+            i++;
+          }
+          return tuple;
+        }
+        const result: { [index: number]: unknown } = typed ? new typed(count) : sizedArray(count);
         for (let i = 0; i < count; i++) {
-          (result as unknown[])[i] = read(type.kind === "tuple" ? type.items[i]! : type.item, r, at(path, i), depth + 1);
+          result[i] = read(type.item, r, at(path, i), depth + 1);
         }
         return result;
       }
       case "map":
       case "set": {
         const count = r.count(TAG[type.kind], depth, path, type.kind === "map" ? 2 : 1);
-        const map = type.kind === "map" ? new Map<unknown, unknown>() : undefined;
-        const set = type.kind === "set" ? new Set<unknown>() : undefined;
         let previous: Uint8Array | undefined;
+        if (type.kind === "map") {
+          const map = new Map<unknown, unknown>();
+          for (let i = 0; i < count; i++) {
+            const keyPath = at(path, i) + ".key";
+            const start = r.offset;
+            const key = read(type.key, r, keyPath, depth + 1);
+            previous = orderedKey(r, start, previous, keyPath);
+            map.set(key, read(type.value, r, at(path, i) + ".value", depth + 1));
+          }
+          return map;
+        }
+        const set = new Set<unknown>();
         for (let i = 0; i < count; i++) {
           const keyPath = at(path, i) + ".key";
           const start = r.offset;
-          const key = read(type.kind === "map" ? type.key : type.item, r, keyPath, depth + 1);
-          const bytes = r.bytes.subarray(start, r.offset);
-          if (previous && compare(previous, bytes) >= 0) return invalid(keyPath, "unordered or duplicate key");
-          previous = bytes;
-          if (type.kind === "map") map!.set(key, read(type.value, r, at(path, i) + ".value", depth + 1));
-          else set!.add(key);
+          const key = read(type.item, r, keyPath, depth + 1);
+          previous = orderedKey(r, start, previous, keyPath);
+          set.add(key);
         }
-        return map ?? set;
+        return set;
       }
-      default: return invalid(path, "unexpected value type");
+      default:
+        return invalid(path, "unexpected value type");
     }
   }
 
@@ -577,10 +738,21 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
     budget.node(path);
     budget.container(params.length, depth, path);
     budget.charge(5, path);
-    return container(TAG.record, params.length, params.map((param, i) => plan(
-      param.type, item(items, i, path), at(path, i), budget, depth + 1,
-      param.access === "borrow-call" || param.access === "copy-before-return", true,
-    )));
+    return container(
+      TAG.record,
+      params.length,
+      params.map((param, i) =>
+        plan(
+          param.type,
+          item(items, i, path),
+          at(path, i),
+          budget,
+          depth + 1,
+          param.access === "borrow-call" || param.access === "copy-before-return",
+          true,
+        ),
+      ),
+    );
   }
 
   function batchPlan(params: Params, values: readonly unknown[], copies?: FullFrameCopies) {
@@ -593,14 +765,16 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
     budget.container(count, 0, path);
     budget.charge(5, path);
     const plans: Plan[] = [];
-    for (let i = 0; i < count; i++) plans.push(argumentsPlan(params, item(rows, i, path), at(path, i), budget, 1));
+    for (let i = 0; i < count; i++)
+      plans.push(argumentsPlan(params, item(rows, i, path), at(path, i), budget, 1));
     return container(TAG.seq, count, plans);
   }
 
   return {
     encode(type: Type, value: unknown, direction: FrameDirection = "output") {
-      return materialize(plan(type, value, direction === "input" ? "$.args" : "$.result",
-        new Budget(fullLimits.wireBytes), 0));
+      return materialize(
+        plan(type, value, direction === "input" ? "$.args" : "$.result", new Budget(fullLimits.wireBytes), 0),
+      );
     },
     decode(type: Type, bytes: Uint8Array, parent?: Reader) {
       const budget = parent?.budget ?? new Budget(fullLimits.wireBytes);
@@ -613,15 +787,29 @@ export function fullValueCodec(contract: Pick<FullContract, "types">, validateHa
     arguments(params: Params, values: readonly unknown[]) {
       return materialize(argumentsPlan(params, values, "$.args", new Budget(fullLimits.wireBytes), 0));
     },
-    withArguments<T>(params: Params, values: readonly unknown[], rent: Rent,
-                     use: (bytes: Uint8Array<ArrayBuffer>) => T, copies?: FullFrameCopies) {
-      return withPlan(argumentsPlan(params, values, "$.args", new Budget(fullLimits.wireBytes, copies), 0), rent, use);
+    withArguments<T>(
+      params: Params,
+      values: readonly unknown[],
+      rent: Rent,
+      use: (bytes: Uint8Array<ArrayBuffer>) => T,
+      copies?: FullFrameCopies,
+    ) {
+      return withPlan(
+        argumentsPlan(params, values, "$.args", new Budget(fullLimits.wireBytes, copies), 0),
+        rent,
+        use,
+      );
     },
     batch(params: Params, values: readonly unknown[]) {
       return materialize(batchPlan(params, values));
     },
-    withBatch<T>(params: Params, values: readonly unknown[], rent: Rent,
-                 use: (bytes: Uint8Array<ArrayBuffer>) => T, copies?: FullFrameCopies) {
+    withBatch<T>(
+      params: Params,
+      values: readonly unknown[],
+      rent: Rent,
+      use: (bytes: Uint8Array<ArrayBuffer>) => T,
+      copies?: FullFrameCopies,
+    ) {
       return withPlan(batchPlan(params, values, copies), rent, use);
     },
     reader(bytes: Uint8Array, maximum: number, parent?: Reader) {

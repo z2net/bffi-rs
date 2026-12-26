@@ -465,17 +465,23 @@ mod full;
 /// Declares the full-1 export rows of a concrete inherent implementation.
 #[proc_macro_attribute]
 pub fn bffi_export_class(attrs: TokenStream, item: TokenStream) -> TokenStream {
-    class::full::expand(attrs.into(), item.into()).unwrap_or_else(syn::Error::into_compile_error).into()
+    class::full::expand(attrs.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 /// Exports a concrete Rust function through the opt-in full-1 profile.
 #[proc_macro_attribute]
 pub fn bffi_export(attrs: TokenStream, item: TokenStream) -> TokenStream {
-    full::export(attrs.into(), item.into()).unwrap_or_else(syn::Error::into_compile_error).into()
+    full::export(attrs.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 /// Aggregates the opt-in full-1 module descriptor and C ABI.
 #[proc_macro]
 pub fn bffi_module(input: TokenStream) -> TokenStream {
-    full::module(input.into()).unwrap_or_else(syn::Error::into_compile_error).into()
+    full::module(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }

@@ -2,7 +2,12 @@
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { suffix } from "bun:ffi";
-import { checkNativeJUnit, nativeJUnitCases, testNativeV2, type FilteredNativeTests } from "./test-native-v2.ts";
+import {
+  checkNativeJUnit,
+  nativeJUnitCases,
+  testNativeV2,
+  type FilteredNativeTests,
+} from "./test-native-v2.ts";
 
 const mode = process.argv[2];
 if (mode === "--v2-only" || mode === "--v2-reuse") {
@@ -64,11 +69,14 @@ try {
     await Bun.$`${process.execPath} test ${args} --reporter=junit --reporter-outfile=${report}`.env(env);
     const suite = args.join(" ");
     await checkNativeJUnit(report, suite, minimum, filter);
-    cases[suite] = { ...nativeJUnitCases(await Bun.file(report).text(), suite), plannedSkips: filter?.excluded };
+    cases[suite] = {
+      ...nativeJUnitCases(await Bun.file(report).text(), suite),
+      plannedSkips: filter?.excluded,
+    };
   }
 } finally {
   await Bun.write(join(reports, "cases.json"), JSON.stringify(cases, null, 2));
-  console.log("Native v1 evidence: " + reports);
+  process.stdout.write("Native v1 evidence: " + reports + "\n");
 }
 
 if (!mode) await testNativeV2(false);

@@ -45,15 +45,16 @@ describe("tripleWithLibc", () => {
   });
 });
 
+const mapsEntry = (path: string) => `7f94a000-7f94b000 r-xp 00000000 08:01 42 ${path}`;
+
 test("Linux process maps must identify exactly one libc", () => {
-  const entry = (path: string) => `7f94a000-7f94b000 r-xp 00000000 08:01 42 ${path}`;
-  const glibc = entry("/usr/lib/x86_64-linux-gnu/libc.so.6");
-  const musl = entry("/lib/ld-musl-aarch64.so.1");
+  const glibc = mapsEntry("/usr/lib/x86_64-linux-gnu/libc.so.6");
+  const musl = mapsEntry("/lib/ld-musl-aarch64.so.1");
   expect(linuxLibcFromMaps(glibc)).toBe("glibc");
   expect(linuxLibcFromMaps(musl)).toBe("musl");
-  expect(linuxLibcFromMaps(entry("/lib/x86_64-linux-gnu/libc-2.31.so"))).toBe("glibc");
+  expect(linuxLibcFromMaps(mapsEntry("/lib/x86_64-linux-gnu/libc-2.31.so"))).toBe("glibc");
   expect(() => linuxLibcFromMaps(`${glibc}\n${musl}`)).toThrow("specify libc");
-  expect(() => linuxLibcFromMaps(entry("/tmp/libc.so.6.fake"))).toThrow("specify libc");
+  expect(() => linuxLibcFromMaps(mapsEntry("/tmp/libc.so.6.fake"))).toThrow("specify libc");
 });
 
 describe("resolvePlatformBinary", () => {

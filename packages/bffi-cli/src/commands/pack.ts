@@ -40,7 +40,8 @@ export async function pack(argv: string[]): Promise<number> {
     return EXIT.usage;
   }
   const { abi, config, root } = await projectAbi(joinOut(process.cwd(), "package.json"), abiFlag(args));
-  if (config && root) await inspectContract(joinOut(root, ".bffi", config.files[0] ?? "bffi.api.json"), { abi });
+  if (config && root)
+    await inspectContract(joinOut(root, ".bffi", config.files[0] ?? "bffi.api.json"), { abi });
   const platform = PLATFORMS[triple];
   if (platform === undefined) {
     writeErr(`pack: unknown triple ${triple} (shipped: ${Object.keys(PLATFORMS).join(", ")})`);

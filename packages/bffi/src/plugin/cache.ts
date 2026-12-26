@@ -37,7 +37,14 @@ export function filesFor(asset: string, dts: boolean) {
   ];
 }
 
-export function describe(item: Resolved, dir: string, id: string, asset: string, dts: boolean, schema = format) {
+export function describe(
+  item: Resolved,
+  dir: string,
+  id: string,
+  asset: string,
+  dts: boolean,
+  schema = format,
+) {
   const files = filesFor(asset, dts).map((name) => {
     const path = join(dir, name);
     regular(path);
@@ -69,7 +76,12 @@ function validatedFiles(item: Resolved, dir: string, id: string, declaration?: s
   const info = join(dir, inventory);
   if (regular(info).size > 8192) throw new Error("invalid snapshot inventory");
   const contents = readFileSync(info, "utf8");
-  const metadata = JSON.parse(contents) as { dts?: unknown; assetBase?: unknown; format?: unknown; abi?: unknown } | null;
+  const metadata = JSON.parse(contents) as {
+    dts?: unknown;
+    assetBase?: unknown;
+    format?: unknown;
+    abi?: unknown;
+  } | null;
   const schema = metadata?.format;
   const abi = schema === legacyFormat ? 1 : metadata?.abi;
   if ((schema !== format && schema !== legacyFormat) || (abi !== 1 && abi !== 2))
@@ -85,7 +97,10 @@ function validatedFiles(item: Resolved, dir: string, id: string, declaration?: s
     throw new Error("successor declaration does not match its inventory");
   const asset = id.slice(0, 24) + "-" + basename(item.artifact);
   const names = [...filesFor(asset, dts), inventory];
-  if (readdirSync(dir).length !== names.length || describe(expected, dir, id, asset, dts, schema) !== contents) {
+  if (
+    readdirSync(dir).length !== names.length ||
+    describe(expected, dir, id, asset, dts, schema) !== contents
+  ) {
     throw new Error("unowned or changed snapshot");
   }
   return names;

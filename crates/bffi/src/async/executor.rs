@@ -163,7 +163,10 @@ pub(crate) fn live_tasks() -> u64 {
 }
 
 /// Registers and schedules a task; returns its handle.
-pub(crate) fn launch(future: BoxFuture, detached: bool) -> Result<Handle, bffi_core::RegistryError> {
+pub(crate) fn launch(
+    future: BoxFuture,
+    detached: bool,
+) -> Result<Handle, bffi_core::RegistryError> {
     let handle = task::register_mode(detached)?;
     let executor = executor();
     executor.live_tasks.fetch_add(1, Ordering::AcqRel);

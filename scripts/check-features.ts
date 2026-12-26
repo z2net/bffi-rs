@@ -29,7 +29,9 @@ const profiles = ["default", "all"];
 const verdicts = Object.fromEntries(
   [
     ...profiles.flatMap((profile) =>
-      ["metadata", "host-normal-build", "all-targets-with-dev", "workspace"].map((check) => `${profile}-${check}`),
+      ["metadata", "host-normal-build", "all-targets-with-dev", "workspace"].map(
+        (step) => `${profile}-${step}`,
+      ),
     ),
     "release-workspace",
     ...features.map((slice) => `slice-${slice || "none"}`),
@@ -89,5 +91,12 @@ if (evidence) {
 for (const slice of features) {
   console.info("bffi features:", slice || "(none)");
   const opts = slice ? ["--features", slice] : [];
-  await check(`slice-${slice || "none"}`, ["check", "--locked", "-p", "bffi", "--no-default-features", ...opts]);
+  await check(`slice-${slice || "none"}`, [
+    "check",
+    "--locked",
+    "-p",
+    "bffi",
+    "--no-default-features",
+    ...opts,
+  ]);
 }

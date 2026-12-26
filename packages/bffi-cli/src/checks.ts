@@ -99,14 +99,23 @@ function checkRustMinimum(root: string): CheckResult {
   const minimum = `>= ${MIN_RUST_VERSION}`;
   try {
     const probe = Bun.spawnSync([process.env.RUSTC ?? "rustc", "--version"], {
-      cwd: root, stdout: "pipe", stderr: "pipe", timeout: 15000,
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 15000,
     });
     const version = /^rustc (\d+\.\d+\.\d+)(?=[ -])/.exec(probe.stdout.toString())?.[1];
     if (probe.exitCode !== 0 || !version) return result("rustc", name, false, `unable to verify ${minimum}`);
     const actual = version.split(".").map(Number);
     const required = MIN_RUST_VERSION.split(".").map(Number);
-    const first = actual.findIndex((part, i) => part !== required[i]);
-    return result("rustc", name, first < 0 || actual[first]! > required[first]!, `${version} (requires ${minimum})`);
+    let meetsMinimum = true;
+    for (const [i, part] of actual.entries()) {
+      const minimumPart = required[i];
+      if (part === minimumPart) continue;
+      meetsMinimum = minimumPart !== undefined && part > minimumPart;
+      break;
+    }
+    return result("rustc", name, meetsMinimum, `${version} (requires ${minimum})`);
   } catch (error) {
     return result("rustc", name, false, `${minimum}: ${describeError(error)}`);
   }

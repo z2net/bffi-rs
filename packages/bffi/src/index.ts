@@ -156,8 +156,25 @@ export { NativeErrorV2 } from "#bffi/runtime/error-v2.ts";
 export { inspectRuntimeV2 } from "#bffi/inspect/runtime-v2.ts";
 
 export { load, prepareFullBinding } from "./loader/full.ts";
-export { selectAbi, checkFullFeatures, type Abi, type LoadOptions, type FullLoadOptions, type LegacyLoadOptions } from "./loader/full-options.ts";
+export {
+  selectAbi,
+  checkFullFeatures,
+  type Abi,
+  type LoadOptions,
+  type FullLoadOptions,
+  type LegacyLoadOptions,
+} from "./loader/full-options.ts";
 export type * from "./loader/full-types.ts";
 export { generate, type ContractGenerateOptions } from "./codegen/generate.ts";
-export { parseFullContract, validateFullModuleName, type FullContract, type FullProjection } from "./codegen/full.ts";
-export { inspectContract, readFullSource, type FullInspection, type InspectContractOptions } from "./inspect/full.ts";
+export {
+  parseFullContract,
+  validateFullModuleName,
+  type FullContract,
+  type FullProjection,
+} from "./codegen/full.ts";
+export {
+  inspectContract,
+  readFullSource,
+  type FullInspection,
+  type InspectContractOptions,
+} from "./inspect/full.ts";

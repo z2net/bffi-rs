@@ -89,7 +89,9 @@ const reject = new JSCallback((message) => { taskError = String(message); }, { a
 ok(lib.bffi_answer(out));
 ok(lib.bffi_async_attach(out[0], BigInt(resolve.ptr), BigInt(reject.ptr), result));
 const deadline = performance.now() + 5000;
-while (taskValue === undefined && taskError === undefined && performance.now() < deadline) {
+// probe_pump delivers the resolve/reject callbacks on this thread.
+const pending = () => taskValue === undefined && taskError === undefined;
+while (pending() && performance.now() < deadline) {
   lib.probe_pump();
   await Bun.sleep(2);
 }
@@ -108,4 +110,4 @@ assert.equal(out[0], 0n);
 assert.equal(lib.bffi_stream_next(stream, 3, out), invalidHandle);
 ok(lib.bffi_callback_unset_thread());
 // bffi's background executors live until process exit. Keep the cdylib loaded.
-console.log(`PASS ${profile} cdylib, emitter, derives, class, callback, task and stream`);
+process.stdout.write(`PASS ${profile} cdylib, emitter, derives, class, callback, task and stream\n`);

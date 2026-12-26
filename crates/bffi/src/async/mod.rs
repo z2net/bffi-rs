@@ -164,8 +164,13 @@ where
 }
 
 /// Schedule full-1 work with the same executor and Tokio mode switch.
-pub(crate) fn spawn_delivery(future: impl Future<Output = ()> + Send + 'static) -> Result<(), AsyncError> {
-    let future = async move { future.await; Ok(AsyncValue::Unit) };
+pub(crate) fn spawn_delivery(
+    future: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), AsyncError> {
+    let future = async move {
+        future.await;
+        Ok(AsyncValue::Unit)
+    };
     #[cfg(feature = "tokio")]
     if runtime::spawn_routes_to_tokio() {
         let runtime = runtime::runtime()?;
@@ -174,7 +179,9 @@ pub(crate) fn spawn_delivery(future: impl Future<Output = ()> + Send + 'static) 
         runtime::launch_on_tokio(runtime, handle, Box::pin(future));
         return Ok(());
     }
-    executor::launch(Box::pin(future), true).map(|_| ()).map_err(|_| AsyncError::TableFull)
+    executor::launch(Box::pin(future), true)
+        .map(|_| ())
+        .map_err(|_| AsyncError::TableFull)
 }
 
 /// Spawns a future on a tokio runtime (requires the `tokio` feature)

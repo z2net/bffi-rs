@@ -7,17 +7,30 @@ use super::contract::Descriptor;
 pub trait Named {
     const ID: &'static str;
     fn declaration() -> Descriptor;
-    fn family() -> Option<super::error::Registration> { None }
+    fn family() -> Option<super::error::Registration> {
+        None
+    }
 }
 
-pub fn text(value: &str) -> Descriptor { Descriptor::Text(value.into()) }
-pub fn array(value: Vec<Descriptor>) -> Descriptor { Descriptor::Array(value) }
+pub fn text(value: &str) -> Descriptor {
+    Descriptor::Text(value.into())
+}
+pub fn array(value: Vec<Descriptor>) -> Descriptor {
+    Descriptor::Array(value)
+}
 
 pub fn object<const N: usize>(fields: [(&str, Descriptor); N]) -> Descriptor {
-    Descriptor::Object(fields.into_iter().map(|(key, value)| (key.into(), value)).collect())
+    Descriptor::Object(
+        fields
+            .into_iter()
+            .map(|(key, value)| (key.into(), value))
+            .collect(),
+    )
 }
 
-pub fn kind(value: &str) -> Descriptor { object([("kind", text(value))]) }
+pub fn kind(value: &str) -> Descriptor {
+    object([("kind", text(value))])
+}
 
 pub fn repr(kind: &str, repr: &str) -> Descriptor {
     object([("kind", text(kind)), ("repr", text(repr))])
@@ -29,7 +42,11 @@ pub fn item(kind: &str, item: Descriptor) -> Descriptor {
 
 pub fn fixed(item: Descriptor, n: usize) -> Descriptor {
     let n = u32::try_from(n).unwrap_or(u32::MAX);
-    object([("kind", text("fixed")), ("item", item), ("n", Descriptor::Number(n))])
+    object([
+        ("kind", text("fixed")),
+        ("item", item),
+        ("n", Descriptor::Number(n)),
+    ])
 }
 
 pub fn reference(id: &str) -> Descriptor {
@@ -41,9 +58,18 @@ pub fn field(name: &str, ty: Descriptor) -> Descriptor {
 }
 
 pub fn param(name: &str, ty: Descriptor, access: &str) -> Descriptor {
-    object([("id", text(name)), ("name", text(name)), ("type", ty), ("access", text(access))])
+    object([
+        ("id", text(name)),
+        ("name", text(name)),
+        ("type", ty),
+        ("access", text(access)),
+    ])
 }
 
 pub fn handle(resource: &str, target: &str) -> Descriptor {
-    object([("kind", text("handle")), ("resource", text(resource)), ("targetId", text(target))])
+    object([
+        ("kind", text("handle")),
+        ("resource", text(resource)),
+        ("targetId", text(target)),
+    ])
 }

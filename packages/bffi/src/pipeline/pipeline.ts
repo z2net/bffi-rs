@@ -88,9 +88,13 @@ export async function bffi<T = unknown>(options: BffiOptions = {}): Promise<T> {
 
   const abi = selectAbi(options.abi, config.abi);
   const installed = options.libraryPath ?? config.libraryPath;
-  await buildCrate({ ...config, debug: options.debug ?? config.debug }, {
-    root, skip: options.skipBuild ?? installed !== null,
-  });
+  await buildCrate(
+    { ...config, debug: options.debug ?? config.debug },
+    {
+      root,
+      skip: options.skipBuild ?? installed !== null,
+    },
+  );
   const libraryPath = installed === null ? localArtifactPath(config, root) : joinOut(root, installed);
   const binding = await projectBinding(root, config, abi);
   if (config.generate.apiGen) await writeBinding(config, root, binding.render());
@@ -179,6 +183,6 @@ function bindingPath(config: BffiConfig, root: string): string {
 async function writeBinding(config: BffiConfig, root: string, rendered: string): Promise<string> {
   const path = bindingPath(config, root);
   const file = Bun.file(path);
-  if (!(await file.exists()) || await file.text() !== rendered) await Bun.write(path, rendered);
+  if (!(await file.exists()) || (await file.text()) !== rendered) await Bun.write(path, rendered);
   return path;
 }

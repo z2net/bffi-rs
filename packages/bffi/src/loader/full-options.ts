@@ -26,7 +26,13 @@ export function selectAbi(requested: Abi | undefined, configured?: Abi): Abi {
 
 /** Check project feature policy before opening an image or emitting a binding. */
 export function checkFullFeatures(projection: FullProjection, features: BuiltinFeatures = {}) {
-  const groups = { runtime: "owner", bufferCopyRelease: "copy-release", async: "async", callbacks: "callbacks", stream: "stream" } as const;
+  const groups = {
+    runtime: "owner",
+    bufferCopyRelease: "copy-release",
+    async: "async",
+    callbacks: "callbacks",
+    stream: "stream",
+  } as const;
   for (const [group, bit] of Object.entries(groups)) {
     if (features[group as keyof typeof groups] === false && projection.required.includes(bit))
       throw new CompatibilityError("schema", `$.features.${group}`, "REQUIRED_FEATURE_DISABLED");

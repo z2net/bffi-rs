@@ -1,6 +1,12 @@
 import type { FullProjection } from "../codegen/full.ts";
 import { fullScalar, type fullValueCodec } from "./full-value.ts";
-import { fullStatusError, fullTransportError, type FullPointer, type FullSlot, type makeFullSync } from "./full-sync.ts";
+import {
+  fullStatusError,
+  fullTransportError,
+  type FullPointer,
+  type FullSlot,
+  type makeFullSync,
+} from "./full-sync.ts";
 
 type Row = FullProjection["callbacks"][number];
 type Signature = NonNullable<Row["trampoline"]>;
@@ -46,11 +52,17 @@ export function fullCallbackState() {
 }
 
 export function fullCallbacks(
-  rows: readonly Row[], native: FullCallbackTransport | undefined,
-  owner: bigint, sync: Sync, codec: Codec, pointer: (bytes: Uint8Array) => FullPointer,
-  run: <T>(work: () => T) => T, defer: (trampoline: FullCallbackTrampoline) => void,
+  rows: readonly Row[],
+  native: FullCallbackTransport | undefined,
+  owner: bigint,
+  sync: Sync,
+  codec: Codec,
+  pointer: (bytes: Uint8Array) => FullPointer,
+  run: <T>(work: () => T) => T,
+  defer: (trampoline: FullCallbackTrampoline) => void,
   quarantine: (trampoline: FullCallbackTrampoline) => void,
-  state: ReturnType<typeof fullCallbackState>, limit: number,
+  state: ReturnType<typeof fullCallbackState>,
+  limit: number,
 ) {
   const registrations = new Map<bigint, Registration>();
   let retiring = 0;
@@ -73,7 +85,11 @@ export function fullCallbacks(
       defer({
         pointer: trampoline.pointer,
         close() {
-          try { trampoline.close(); } finally { retiring--; }
+          try {
+            trampoline.close();
+          } finally {
+            retiring--;
+          }
         },
       });
     }
@@ -86,7 +102,12 @@ export function fullCallbacks(
       } catch (error) {
         if (typeof error === "object" && error !== null && "code" in error && error.code === 4) {
           retire(registration);
-        } else if (typeof error === "object" && error !== null && "outcomeUnknown" in error && error.outcomeUnknown) {
+        } else if (
+          typeof error === "object" &&
+          error !== null &&
+          "outcomeUnknown" in error &&
+          error.outcomeUnknown
+        ) {
           registration.live = false;
           registrations.delete(registration.raw);
           if (registration.trampoline) quarantine(registration.trampoline);
@@ -104,8 +125,11 @@ export function fullCallbacks(
     return ticket as FullCallbackTicket;
   }
   function lookup(name: string, direction: "js" | "native") {
-    const row = rows.find(row => row.callback.direction === direction &&
-      (row.callback.id === name || row.callback.name === name));
+    const row = rows.find(
+      (candidate) =>
+        candidate.callback.direction === direction &&
+        (candidate.callback.id === name || candidate.callback.name === name),
+    );
     if (!row) throw new TypeError("unknown callback " + name);
     return row;
   }
@@ -118,7 +142,8 @@ export function fullCallbacks(
         const row = lookup(name, "js");
         const signature = row.trampoline;
         const { bind, fail, trampoline, cstring } = controls();
-        if (!signature || !bind || !fail || !trampoline || !cstring) throw new TypeError("missing JS callback channel");
+        if (!signature || !bind || !fail || !trampoline || !cstring)
+          throw new TypeError("missing JS callback channel");
         let entry: Registration | undefined;
         let stringResult: Uint8Array | undefined;
         const wrapped = trampoline(signature, (...raw) => {
@@ -126,9 +151,9 @@ export function fullCallbacks(
           if (row.callback.callKind === "once") retire(entry);
           try {
             const args = raw.map((value, index) => {
-              const type = row.callback.params[index]!.type;
-              if (type.kind === "utf8") return cstring(value);
-              if (type.kind !== "scalar") throw new TypeError("unsupported direct callback argument");
+              const type = row.callback.params[index]?.type;
+              if (type?.kind === "utf8") return cstring(value);
+              if (type?.kind !== "scalar") throw new TypeError("unsupported direct callback argument");
               if (type.repr === "bool") return value === 1;
               return fullScalar(type.repr, value, "$.callback.args[" + index + "]") as number | bigint;
             });
@@ -138,7 +163,12 @@ export function fullCallbacks(
               const scalar = fullScalar(type.repr, result, "$.callback.result");
               return typeof scalar === "boolean" ? Number(scalar) : scalar;
             }
-            if (type.kind !== "utf8" || typeof result !== "string" || !result.isWellFormed() || result.includes("\0"))
+            if (
+              type.kind !== "utf8" ||
+              typeof result !== "string" ||
+              !result.isWellFormed() ||
+              result.includes("\0")
+            )
               throw new TypeError("invalid callback result");
             if (result.length >= 64 * 1024 * 1024) throw new RangeError("callback result is too long");
             const encoded = utf8.encode(result);
@@ -148,7 +178,9 @@ export function fullCallbacks(
             return pointer(stringResult);
           } catch (error) {
             let message = "JS callback threw";
-            try { message = error instanceof Error ? error.message : String(error); } catch {}
+            try {
+              message = error instanceof Error ? error.message : String(error);
+            } catch {}
             const bytes = new Uint8Array(4096);
             const { written = 0 } = utf8.encodeInto(message, bytes);
             const data = bytes.subarray(0, written);
@@ -160,13 +192,26 @@ export function fullCallbacks(
           const result = sync.control(stage, (out, err) => bind(owner, row.index, wrapped.pointer, out, err));
           if (result.kind !== "value" || result.value === 0n)
             throw fullTransportError(stage, "missing callback ticket", true);
-          entry = { row, raw: result.value, trampoline: { pointer: wrapped.pointer, close() {
-            wrapped.close();
-            stringResult = undefined;
-          } }, live: true };
+          entry = {
+            row,
+            raw: result.value,
+            trampoline: {
+              pointer: wrapped.pointer,
+              close() {
+                wrapped.close();
+                stringResult = undefined;
+              },
+            },
+            live: true,
+          };
           return wrap(entry);
         } catch (error) {
-          if (typeof error === "object" && error !== null && "outcomeUnknown" in error && error.outcomeUnknown)
+          if (
+            typeof error === "object" &&
+            error !== null &&
+            "outcomeUnknown" in error &&
+            error.outcomeUnknown
+          )
             quarantine(wrapped);
           else wrapped.close();
           throw error;
@@ -188,18 +233,26 @@ export function fullCallbacks(
       return run(() => {
         const entry = record(ticket);
         if (entry.row.callback.direction !== "native") throw new TypeError("expected a native callback");
-        return sync.callbackFrame(entry.row.callback.params, args, frame => {
+        return sync.callbackFrame(entry.row.callback.params, args, (frame) => {
           try {
-            const result = sync.control(stage, (out, err) =>
-              controls().invoke(owner, entry.raw, pointer(frame), BigInt(frame.length), out, err),
-            { buffer: true, failure: { kind: "converted" } });
+            const result = sync.control(
+              stage,
+              (out, err) =>
+                controls().invoke(owner, entry.raw, pointer(frame), BigInt(frame.length), out, err),
+              { buffer: true, failure: { kind: "converted" } },
+            );
             if (result.kind !== "buffer") throw fullTransportError(stage, "missing callback result", true);
             if (entry.row.callback.callKind === "once") retire(entry);
             return codec.decode(entry.row.callback.result, result.bytes);
           } catch (error) {
-            if (typeof error === "object" && error !== null &&
-              (("code" in error && error.code === 4) || (entry.row.callback.callKind === "once" &&
-               ("category" in error && error.category === "converted" || "code" in error && error.code === 2))))
+            if (
+              typeof error === "object" &&
+              error !== null &&
+              (("code" in error && error.code === 4) ||
+                (entry.row.callback.callKind === "once" &&
+                  (("category" in error && error.category === "converted") ||
+                    ("code" in error && error.code === 2))))
+            )
               retire(entry);
             throw error;
           }
@@ -211,7 +264,11 @@ export function fullCallbacks(
       if (!registration) throw fullStatusError(4, stage);
       revoke(registration);
     },
-    get registeredHandlers() { return registrations.size; },
-    retire() { for (const registration of registrations.values()) retire(registration); },
+    get registeredHandlers() {
+      return registrations.size;
+    },
+    retire() {
+      for (const registration of registrations.values()) retire(registration);
+    },
   };
 }

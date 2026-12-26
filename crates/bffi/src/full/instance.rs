@@ -17,8 +17,12 @@ pub enum Value {
 }
 
 impl Value {
-    pub fn local<T: 'static>(value: T) -> Self { Self::Local(Box::new(value)) }
-    pub fn shared<T: Send + Sync + 'static>(value: T) -> Self { Self::Shared(Arc::new(value)) }
+    pub fn local<T: 'static>(value: T) -> Self {
+        Self::Local(Box::new(value))
+    }
+    pub fn shared<T: Send + Sync + 'static>(value: T) -> Self {
+        Self::Shared(Arc::new(value))
+    }
 
     pub fn arc<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
         match self {
@@ -88,10 +92,19 @@ pub struct Class {
     pub pool: Option<Pool>,
 }
 
-pub type Prepared<'a> = Box<dyn FnOnce(Receiver<'_>, super::delivery::Codec,
-    &mut super::value::Writer) -> Result<Output, super::error::Failure> + 'a>;
-pub type Prepare = for<'a> fn(&'a [u8], &super::sync::CallContext<'_>,
-    &super::delivery::Codec) -> Result<Prepared<'a>, super::error::Failure>;
+pub type Prepared<'a> = Box<
+    dyn FnOnce(
+            Receiver<'_>,
+            super::delivery::Codec,
+            &mut super::value::Writer,
+        ) -> Result<Output, super::error::Failure>
+        + 'a,
+>;
+pub type Prepare = for<'a> fn(
+    &'a [u8],
+    &super::sync::CallContext<'_>,
+    &super::delivery::Codec,
+) -> Result<Prepared<'a>, super::error::Failure>;
 
 pub struct Row {
     pub descriptor: fn(&super::error::Families) -> super::contract::Descriptor,
@@ -127,7 +140,10 @@ impl Drop for Entry {
         if self.pool.is_some() {
             let _work = PoolWork::begin_existing(self.owner, self.class);
             let value = std::mem::replace(self.value.get_mut(), Value::local(()));
-            let _ = super::sync::safe("pool.reset", "$.pool", || { drop(value); Ok(()) });
+            let _ = super::sync::safe("pool.reset", "$.pool", || {
+                drop(value);
+                Ok(())
+            });
         }
         // The ledger guards drop after the object.
     }
@@ -165,9 +181,14 @@ pub(super) struct Handoffs(Arc<Mutex<HashMap<u64, Pending>>>);
 impl Handoffs {
     pub(super) fn close(&self, raw: u64) {
         let pending = {
-            let mut handoffs = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            handoffs.extract_if(|_, entry| entry.source.raw() == raw || entry.target.raw() == raw)
-                .map(|(_, value)| value).collect::<Vec<_>>()
+            let mut handoffs = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            handoffs
+                .extract_if(|_, entry| entry.source.raw() == raw || entry.target.raw() == raw)
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
         };
         drop(pending);
     }
@@ -189,27 +210,55 @@ fn remove(owner: Owner, raw: u64) -> Option<Rc<Entry>> {
 }
 
 fn get(owner: Owner, class: Option<u32>, raw: u64) -> Result<Rc<Entry>, u32> {
-    OWNERS.with(|owners| owners.borrow().get(&owner.raw())
-        .and_then(|state| state.instances.get(&raw)).cloned())
+    OWNERS
+        .with(|owners| {
+            owners
+                .borrow()
+                .get(&owner.raw())
+                .and_then(|state| state.instances.get(&raw))
+                .cloned()
+        })
         .filter(|entry| class.is_none_or(|class| entry.class == class))
         .ok_or(4)
 }
 
 fn require_open(runtime: &Runtime, owner: Owner) -> Result<(), u32> {
-    if runtime.is_closing(owner)? { return Err(4); }
+    if runtime.is_closing(owner)? {
+        return Err(4);
+    }
     Ok(())
 }
 
 impl Runtime {
-    pub(super) fn insert_instance(&self, owner: Owner, class: u32, value: Value) -> Result<u64, u32> {
+    pub(super) fn insert_instance(
+        &self,
+        owner: Owner,
+        class: u32,
+        value: Value,
+    ) -> Result<u64, u32> {
         let credit = self.participate(owner, Participant::Instance)?;
         self.publish_instance(owner, class, value, credit)
     }
 
-    pub(super) fn publish_instance(&self, owner: Owner, class: u32, value: Value, credit: Participation) -> Result<u64, u32> {
-        self.insert_fresh(owner, Entry {
-            owner, class, value: RefCell::new(value), poisoned: Cell::new(false), credit: Some(credit), pool: None, _pool_drop: None,
-        })
+    pub(super) fn publish_instance(
+        &self,
+        owner: Owner,
+        class: u32,
+        value: Value,
+        credit: Participation,
+    ) -> Result<u64, u32> {
+        self.insert_fresh(
+            owner,
+            Entry {
+                owner,
+                class,
+                value: RefCell::new(value),
+                poisoned: Cell::new(false),
+                credit: Some(credit),
+                pool: None,
+                _pool_drop: None,
+            },
+        )
     }
 
     fn insert_fresh(&self, owner: Owner, entry: Entry) -> Result<u64, u32> {
@@ -219,19 +268,35 @@ impl Runtime {
     }
 
     pub(super) fn instance_read<R>(
-        &self, owner: Owner, class: u32, raw: u64, work: impl FnOnce(&Value) -> R,
+        &self,
+        owner: Owner,
+        class: u32,
+        raw: u64,
+        work: impl FnOnce(&Value) -> R,
     ) -> Result<R, u32> {
         let _loan = self.participate(owner, Participant::ReadLoan)?;
         let entry = get(owner, Some(class), raw)?;
-        if entry.poisoned.get() { return Err(4); }
+        if entry.poisoned.get() {
+            return Err(4);
+        }
         let value = entry.value.try_borrow().map_err(|_| 16u32)?;
-        struct Poison { owner: Owner, raw: u64, pooled: bool }
+        struct Poison {
+            owner: Owner,
+            raw: u64,
+            pooled: bool,
+        }
         impl Drop for Poison {
             fn drop(&mut self) {
-                if self.pooled && std::thread::panicking() { drop(remove(self.owner, self.raw)); }
+                if self.pooled && std::thread::panicking() {
+                    drop(remove(self.owner, self.raw));
+                }
             }
         }
-        let _poison = Poison { owner, raw, pooled: entry.pool.is_some() };
+        let _poison = Poison {
+            owner,
+            raw,
+            pooled: entry.pool.is_some(),
+        };
         let result = work(&value);
         if let Some(pool) = self.classes[class as usize].pool.as_ref()
             && (pool.weight)(&value) > (pool.max_bytes / pool.capacity) as u64
@@ -243,14 +308,23 @@ impl Runtime {
     }
 
     pub(super) fn instance_exclusive<R>(
-        &self, owner: Owner, class: u32, raw: u64, consume: bool, admitted: &mut u32,
+        &self,
+        owner: Owner,
+        class: u32,
+        raw: u64,
+        consume: bool,
+        admitted: &mut u32,
         work: impl FnOnce(Receiver<'_>) -> R,
     ) -> Result<R, u32> {
         let _loan = self.participate(owner, Participant::WriteLoan)?;
         let entry = get(owner, Some(class), raw)?;
-        if entry.pool.is_some() || entry.poisoned.get() { return Err(4); }
+        if entry.pool.is_some() || entry.poisoned.get() {
+            return Err(4);
+        }
         let mut value = entry.value.try_borrow_mut().map_err(|_| 16u32)?;
-        if !matches!(&*value, Value::Local(_)) { return Err(11); }
+        if !matches!(&*value, Value::Local(_)) {
+            return Err(11);
+        }
         if consume {
             drop(value);
             drop(entry);
@@ -268,7 +342,9 @@ impl Runtime {
         struct Poison<'a>(&'a Cell<bool>);
         impl Drop for Poison<'_> {
             fn drop(&mut self) {
-                if std::thread::panicking() { self.0.set(true); }
+                if std::thread::panicking() {
+                    self.0.set(true);
+                }
             }
         }
         let _poison = Poison(&entry.poisoned);
@@ -278,7 +354,9 @@ impl Runtime {
     pub(super) fn release_instance(&self, owner: Owner, raw: u64) -> Result<(), u32> {
         self.is_closing(owner)?;
         let entry = get(owner, None, raw)?;
-        if entry.pool.is_some() { return Err(11); }
+        if entry.pool.is_some() {
+            return Err(11);
+        }
         drop(entry.value.try_borrow().map_err(|_| 16u32)?);
         drop(remove(owner, raw));
         Ok(())
@@ -287,22 +365,38 @@ impl Runtime {
     pub(super) fn clone_instance(&self, owner: Owner, raw: u64) -> Result<u64, u32> {
         require_open(self, owner)?;
         let entry = get(owner, None, raw)?;
-        let clone = self.classes[entry.class as usize].clone_value.ok_or(11u32)?;
+        let clone = self.classes[entry.class as usize]
+            .clone_value
+            .ok_or(11u32)?;
         let credit = self.participate(owner, Participant::Instance)?;
-        let value = self.instance_read(owner, entry.class, raw, clone)?.ok_or(19u32)?;
+        let value = self
+            .instance_read(owner, entry.class, raw, clone)?
+            .ok_or(19u32)?;
         require_open(self, owner)?;
-        self.insert_fresh(owner, Entry {
-            owner, class: entry.class, value: RefCell::new(value), poisoned: Cell::new(false),
-            credit: Some(credit), pool: None, _pool_drop: None,
-        })
+        self.insert_fresh(
+            owner,
+            Entry {
+                owner,
+                class: entry.class,
+                value: RefCell::new(value),
+                poisoned: Cell::new(false),
+                credit: Some(credit),
+                pool: None,
+                _pool_drop: None,
+            },
+        )
     }
 
     fn shared_instance(&self, owner: Owner, raw: u64) -> Result<(u32, Arc<Shared>), u32> {
         require_open(self, owner)?;
         let entry = get(owner, None, raw)?;
         let value = entry.value.try_borrow().map_err(|_| 16u32)?;
-        if !self.classes[entry.class as usize].shared { return Err(11); }
-        let Value::Shared(value) = &*value else { return Err(11); };
+        if !self.classes[entry.class as usize].shared {
+            return Err(11);
+        }
+        let Value::Shared(value) = &*value else {
+            return Err(11);
+        };
         Ok((entry.class, Arc::clone(value)))
     }
 
@@ -315,7 +409,11 @@ impl Runtime {
         let (class, value) = self.shared_instance(owner, raw)?;
         let credit = self.participate(owner, Participant::Weak)?;
         let raw = owner::generation()?;
-        let entry = WeakEntry { class, value: Arc::downgrade(&value), _credit: credit };
+        let entry = WeakEntry {
+            class,
+            value: Arc::downgrade(&value),
+            _credit: credit,
+        };
         access(owner, |state| state.weak.insert(raw, entry));
         Ok(raw)
     }
@@ -323,24 +421,53 @@ impl Runtime {
     pub(super) fn upgrade_instance(&self, owner: Owner, raw: u64) -> Result<u64, u32> {
         require_open(self, owner)?;
         let (class, value) = access(owner, |state| {
-            state.weak.get(&raw).map(|entry| (entry.class, entry.value.upgrade()))
-        }).ok_or(4u32)?;
-        value.map_or(Ok(0), |value| self.insert_instance(owner, class, Value::Shared(value)))
+            state
+                .weak
+                .get(&raw)
+                .map(|entry| (entry.class, entry.value.upgrade()))
+        })
+        .ok_or(4u32)?;
+        value.map_or(Ok(0), |value| {
+            self.insert_instance(owner, class, Value::Shared(value))
+        })
     }
 
     pub(super) fn release_weak(&self, owner: Owner, raw: u64) -> Result<(), u32> {
         self.is_closing(owner)?;
-        access(owner, |state| state.weak.remove(&raw)).ok_or(4u32).map(drop)
+        access(owner, |state| state.weak.remove(&raw))
+            .ok_or(4u32)
+            .map(drop)
     }
 
-    pub(super) fn export_instance(&self, source: Owner, raw: u64, target: Owner, mode: u32) -> Result<u64, u32> {
-        if mode > 1 { return Err(11); }
+    pub(super) fn export_instance(
+        &self,
+        source: Owner,
+        raw: u64,
+        target: Owner,
+        mode: u32,
+    ) -> Result<u64, u32> {
+        if mode > 1 {
+            return Err(11);
+        }
         let (class, value) = self.shared_instance(source, raw)?;
         let token = (u64::from(class + 1) << 48) | owner::image_generation()?;
         {
-            let mut handoffs = self.handoffs.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut handoffs = self
+                .handoffs
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let holds = self.participate_handoff(source, target)?;
-            handoffs.insert(token, Pending { source, target, class, value, _holds: holds });
+            handoffs.insert(
+                token,
+                Pending {
+                    source,
+                    target,
+                    class,
+                    value,
+                    _holds: holds,
+                },
+            );
             if mode == 1 {
                 // The pending entry holds the same Arc through this removal.
                 drop(remove(source, raw));
@@ -351,10 +478,21 @@ impl Runtime {
 
     pub(super) fn import_instance(&self, target: Owner, token: u64) -> Result<u64, u32> {
         require_open(self, target)?;
-        let mut handoffs = self.handoffs.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let pending = handoffs.get(&token).filter(|entry| entry.target == target).ok_or(4u32)?;
+        let mut handoffs = self
+            .handoffs
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pending = handoffs
+            .get(&token)
+            .filter(|entry| entry.target == target)
+            .ok_or(4u32)?;
         self.check_handoff(pending.source, target)?;
-        let raw = self.insert_instance(target, pending.class, Value::Shared(Arc::clone(&pending.value)))?;
+        let raw = self.insert_instance(
+            target,
+            pending.class,
+            Value::Shared(Arc::clone(&pending.value)),
+        )?;
         let pending = handoffs.remove(&token);
         drop(handoffs);
         drop(pending);
@@ -363,8 +501,17 @@ impl Runtime {
 
     pub(super) fn revoke_export(&self, source: Owner, token: u64) -> Result<(), u32> {
         self.is_closing(source)?;
-        let mut handoffs = self.handoffs.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !handoffs.get(&token).is_some_and(|entry| entry.source == source) { return Err(4); }
+        let mut handoffs = self
+            .handoffs
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !handoffs
+            .get(&token)
+            .is_some_and(|entry| entry.source == source)
+        {
+            return Err(4);
+        }
         let pending = handoffs.remove(&token);
         drop(handoffs);
         drop(pending);
@@ -380,24 +527,38 @@ impl Runtime {
 
 struct PoolDrop(Arc<PoolCounters>);
 impl Drop for PoolDrop {
-    fn drop(&mut self) { self.0.drop.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+    fn drop(&mut self) {
+        self.0
+            .drop
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
-struct PoolWork { owner: Owner, class: u32 }
+struct PoolWork {
+    owner: Owner,
+    class: u32,
+}
 impl PoolWork {
     fn begin_existing(owner: Owner, class: u32) -> Option<Self> {
-        OWNERS.try_with(|owners| {
-            let mut owners = owners.borrow_mut();
-            let state = owners.get_mut(&owner.raw())?;
-            if state.busy_pools.contains(&class) { return None; }
-            state.busy_pools.push(class);
-            Some(Self { owner, class })
-        }).ok().flatten()
+        OWNERS
+            .try_with(|owners| {
+                let mut owners = owners.borrow_mut();
+                let state = owners.get_mut(&owner.raw())?;
+                if state.busy_pools.contains(&class) {
+                    return None;
+                }
+                state.busy_pools.push(class);
+                Some(Self { owner, class })
+            })
+            .ok()
+            .flatten()
     }
 
     fn begin(owner: Owner, class: u32) -> Result<Self, u32> {
         access(owner, |state| {
-            if state.busy_pools.contains(&class) { return Err(16); }
+            if state.busy_pools.contains(&class) {
+                return Err(16);
+            }
             state.busy_pools.push(class);
             Ok(Self { owner, class })
         })
@@ -414,12 +575,19 @@ impl Drop for PoolWork {
 }
 
 impl Runtime {
-    pub(super) fn acquire_pool(&self, owner: Owner, class: u32) -> Result<u64, super::error::Failure> {
+    pub(super) fn acquire_pool(
+        &self,
+        owner: Owner,
+        class: u32,
+    ) -> Result<u64, super::error::Failure> {
         use super::sync::reason;
         const STAGE: &str = "pool.admit";
         let failure = |code| reason(code, STAGE, "$.pool");
         require_open(self, owner).map_err(failure)?;
-        let pool = self.classes.get(class as usize).and_then(|class| class.pool.as_ref())
+        let pool = self
+            .classes
+            .get(class as usize)
+            .and_then(|class| class.pool.as_ref())
             .ok_or_else(|| failure(11))?;
         let _work = PoolWork::begin(owner, class).map_err(failure)?;
         let weight = pool.max_bytes / pool.capacity;
@@ -427,18 +595,44 @@ impl Runtime {
         let mut entry = if let Some(idle) = idle {
             idle
         } else {
-            let leased = access(owner, |state| state.instances.values().filter(|entry| entry.class == class).count());
-            if leased >= pool.capacity { return Err(failure(5)); }
-            let _factory = self.participate(owner, Participant::Factory).map_err(failure)?;
+            let leased = access(owner, |state| {
+                state
+                    .instances
+                    .values()
+                    .filter(|entry| entry.class == class)
+                    .count()
+            });
+            if leased >= pool.capacity {
+                return Err(failure(5));
+            }
+            let _factory = self
+                .participate(owner, Participant::Factory)
+                .map_err(failure)?;
             let budget = self.reserve_pool(owner, weight).map_err(failure)?;
-            self.pool_counters.factory.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.pool_counters
+                .factory
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let value = (pool.factory)();
-            Entry { owner, class, value: RefCell::new(value), poisoned: Cell::new(false), credit: None,
-                pool: Some(budget), _pool_drop: Some(PoolDrop(Arc::clone(&self.pool_counters))) }
+            Entry {
+                owner,
+                class,
+                value: RefCell::new(value),
+                poisoned: Cell::new(false),
+                credit: None,
+                pool: Some(budget),
+                _pool_drop: Some(PoolDrop(Arc::clone(&self.pool_counters))),
+            }
         };
-        if (pool.weight)(entry.value.get_mut()) > weight as u64 { return Err(failure(8)); }
+        if (pool.weight)(entry.value.get_mut()) > weight as u64 {
+            return Err(failure(8));
+        }
         require_open(self, owner).map_err(failure)?;
-        entry.pool.as_mut().ok_or_else(|| failure(19))?.set_leased(true).map_err(failure)?;
+        entry
+            .pool
+            .as_mut()
+            .ok_or_else(|| failure(19))?
+            .set_leased(true)
+            .map_err(failure)?;
         self.insert_fresh(owner, entry).map_err(failure)
     }
 
@@ -447,22 +641,37 @@ impl Runtime {
         let failure = |code| reason(code, "pool.admit", "$.pool");
         let closing = self.is_closing(owner).map_err(failure)?;
         let entry = get(owner, None, raw).map_err(failure)?;
-        if entry.pool.is_none() { return Err(failure(11)); }
+        if entry.pool.is_none() {
+            return Err(failure(11));
+        }
         drop(entry.value.try_borrow_mut().map_err(|_| failure(16))?);
         let class = entry.class;
         let _work = PoolWork::begin(owner, class).map_err(failure)?;
-        let reset = if closing || entry.poisoned.get() { None }
-            else { Some(self.participate(owner, Participant::Reset).map_err(failure)?) };
+        let reset = if closing || entry.poisoned.get() {
+            None
+        } else {
+            Some(
+                self.participate(owner, Participant::Reset)
+                    .map_err(failure)?,
+            )
+        };
         drop(entry);
         let entry = remove(owner, raw).ok_or_else(|| failure(4))?;
         let mut entry = Rc::try_unwrap(entry).map_err(|entry| {
             access(owner, |state| state.instances.insert(raw, entry));
             failure(16)
         })?;
-        let Some(_reset) = reset else { return Ok(()); };
-        let pool = self.classes[class as usize].pool.as_ref().ok_or_else(|| failure(19))?;
+        let Some(_reset) = reset else {
+            return Ok(());
+        };
+        let pool = self.classes[class as usize]
+            .pool
+            .as_ref()
+            .ok_or_else(|| failure(19))?;
         safe("pool.reset", "$.pool", || {
-            self.pool_counters.reset.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.pool_counters
+                .reset
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             (pool.reset)(entry.value.get_mut()).map_err(|error| {
                 super::error::converted(&error, "pool.reset", None, self.has_stack())
             })?;
@@ -472,8 +681,15 @@ impl Runtime {
             Ok(())
         })?;
         if !self.is_closing(owner).map_err(failure)? {
-            entry.pool.as_mut().ok_or_else(|| failure(19))?.set_leased(false).map_err(failure)?;
-            access(owner, |state| state.idle.entry(class).or_default().push(entry));
+            entry
+                .pool
+                .as_mut()
+                .ok_or_else(|| failure(19))?
+                .set_leased(false)
+                .map_err(failure)?;
+            access(owner, |state| {
+                state.idle.entry(class).or_default().push(entry)
+            });
         }
         Ok(())
     }

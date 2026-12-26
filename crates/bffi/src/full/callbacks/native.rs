@@ -64,7 +64,9 @@ pub trait Output: sealed::Output {
 }
 
 fn encode<T: Wire>(value: T, writer: &mut Writer) -> Result<(), Failure> {
-    value.write(writer, "$.result").map_err(|invalid| error::encoding(&invalid, STAGE, None))
+    value
+        .write(writer, "$.result")
+        .map_err(|invalid| error::encoding(&invalid, STAGE, None))
 }
 
 macro_rules! callback_values {
@@ -108,7 +110,9 @@ impl<T: Output, E: Into<BffiError>> Output for Result<T, E> {
 #[doc(hidden)]
 pub trait Arguments: sealed::Arguments {
     fn types(types: &mut Vec<Type>);
-    fn read(reader: &mut Reader<'_>, index: &mut usize) -> Checked<Self> where Self: Sized;
+    fn read(reader: &mut Reader<'_>, index: &mut usize) -> Checked<Self>
+    where
+        Self: Sized;
 }
 
 /// A typed parameter list for signatures larger than the flat tuple forms.
@@ -128,7 +132,10 @@ impl<T: Argument, Rest: Arguments> Arguments for ArgumentsCons<T, Rest> {
         Rest::types(types);
     }
     fn read(reader: &mut Reader<'_>, index: &mut usize) -> Checked<Self> {
-        Ok(Self(read_argument(reader, index)?, Rest::read(reader, index)?))
+        Ok(Self(
+            read_argument(reader, index)?,
+            Rest::read(reader, index)?,
+        ))
     }
 }
 
@@ -164,7 +171,9 @@ callable!([T, Rest], ArgumentsCons<T, Rest>, args, [args: ArgumentsCons<T, Rest>
 impl sealed::Arguments for () {}
 impl Arguments for () {
     fn types(_: &mut Vec<Type>) {}
-    fn read(_: &mut Reader<'_>, _: &mut usize) -> Checked<Self> { Ok(()) }
+    fn read(_: &mut Reader<'_>, _: &mut usize) -> Checked<Self> {
+        Ok(())
+    }
 }
 callable!([], (), (), []);
 
@@ -187,7 +196,11 @@ flat_args!(A: a, B: b, C: c, D: d);
 
 /// Declare a native callback with the same Rust types used by registration.
 /// A fallible closure uses the descriptor of its success type.
-pub fn native_declaration<A: Arguments, R: Output>(id: &str, name: &str, kind: CallKind) -> Descriptor {
+pub fn native_declaration<A: Arguments, R: Output>(
+    id: &str,
+    name: &str,
+    kind: CallKind,
+) -> Descriptor {
     let mut types = Vec::new();
     A::types(&mut types);
     declaration(id, name, Direction::Native, kind, &types, R::TYPE)
@@ -205,53 +218,82 @@ fn read<A: Arguments>(frame: &[u8], count: usize) -> Result<A, Failure> {
 
 impl Runtime {
     fn register_typed<A: Arguments, R: Output>(
-        &self, owner: Owner, id: &str, body: impl FnOnce(usize, bool) -> Native,
+        &self,
+        owner: Owner,
+        id: &str,
+        body: impl FnOnce(usize, bool) -> Native,
     ) -> Result<Callback, u32> {
         let row = self.native_row(id).ok_or(11u32)?;
         let mut types = Vec::new();
         A::types(&mut types);
         let params = list(member(&row.callback, "params"));
         if params.len() != types.len()
-            || params.iter().zip(types).any(|(param, ty)| *member(param, "type") != ty.descriptor())
+            || params
+                .iter()
+                .zip(types)
+                .any(|(param, ty)| *member(param, "type") != ty.descriptor())
             || *member(&row.callback, "result") != R::TYPE.descriptor()
         {
             return Err(11);
         }
-        self.register_native_row(owner, row.index as usize, body(params.len(), self.has_stack()))
+        self.register_native_row(
+            owner,
+            row.index as usize,
+            body(params.len(), self.has_stack()),
+        )
     }
 
     /// Register a single-entry native closure with the exact sealed signature.
     pub fn register_native_once<A: Arguments, R: Output>(
-        &self, owner: Owner, id: &str, body: impl CallOnce<A, R> + 'static,
+        &self,
+        owner: Owner,
+        id: &str,
+        body: impl CallOnce<A, R> + 'static,
     ) -> Result<Callback, u32> {
-        self.register_typed::<A, R>(owner, id, |count, stack| Native::Once(Box::new(move |frame, writer| {
-            body.call_once(read::<A>(frame, count)?).encode(writer, stack)
-        })))
+        self.register_typed::<A, R>(owner, id, |count, stack| {
+            Native::Once(Box::new(move |frame, writer| {
+                body.call_once(read::<A>(frame, count)?)
+                    .encode(writer, stack)
+            }))
+        })
     }
 
     /// Register a native closure with exclusive mutable entry on its owner.
     pub fn register_native_mut<A: Arguments, R: Output>(
-        &self, owner: Owner, id: &str, mut body: impl CallMut<A, R> + 'static,
+        &self,
+        owner: Owner,
+        id: &str,
+        mut body: impl CallMut<A, R> + 'static,
     ) -> Result<Callback, u32> {
-        self.register_typed::<A, R>(owner, id, |count, stack| Native::Mut(Box::new(move |frame, writer| {
-            body.call_mut(read::<A>(frame, count)?).encode(writer, stack)
-        })))
+        self.register_typed::<A, R>(owner, id, |count, stack| {
+            Native::Mut(Box::new(move |frame, writer| {
+                body.call_mut(read::<A>(frame, count)?)
+                    .encode(writer, stack)
+            }))
+        })
     }
 
     /// Register a repeatable native closure on its owner.
     pub fn register_native_fn<A: Arguments, R: Output>(
-        &self, owner: Owner, id: &str, body: impl CallFn<A, R> + 'static,
+        &self,
+        owner: Owner,
+        id: &str,
+        body: impl CallFn<A, R> + 'static,
     ) -> Result<Callback, u32> {
-        self.register_typed::<A, R>(owner, id, |count, stack| Native::Fn(Box::new(move |frame, writer| {
-            body.call(read::<A>(frame, count)?).encode(writer, stack)
-        })))
+        self.register_typed::<A, R>(owner, id, |count, stack| {
+            Native::Fn(Box::new(move |frame, writer| {
+                body.call(read::<A>(frame, count)?).encode(writer, stack)
+            }))
+        })
     }
 
     /// Revoke an owner-bound Rust callback. An active body remains live
     /// through its return, and a queued invocation must look up the ticket again.
     pub fn revoke_callback(&self, owner: Owner, ticket: Callback) -> Result<(), u32> {
         self.is_closing(owner)?;
-        if ticket.owner().is_some_and(|bound| bound != owner) { return Err(4); }
+        if ticket.owner().is_some_and(|bound| bound != owner) {
+            return Err(4);
+        }
         super::revoke(owner, ticket.raw())
     }
 }

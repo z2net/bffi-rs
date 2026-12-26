@@ -760,8 +760,10 @@ test("full-1 source and prepared bindings select the same direct entry before an
         expect(() => load('{"bffi":1}', library)).toThrow();
         expect(() => load(fullSource, library, { features: { stream: false } })).toThrow();
         expect(mock.counters.dlopen).toBe(0);
-        const openApi = () => kind === "generic" ? load(fullSource, library) :
-          prepareFullBinding(parseFullContract(fullSource).contract).load(library);
+        const openApi = () =>
+          kind === "generic"
+            ? load(fullSource, library)
+            : prepareFullBinding(parseFullContract(fullSource).contract).load(library);
         if (mode !== "valid") {
           expect(openApi).toThrow(mode === "mismatch" ? "PROBE_VERSION" : "MISSING_SYMBOL");
           expect(mock.counters).toMatchObject({ dlopen: 1, open: 0, direct: 0, frame: 0, imageClose: 1 });

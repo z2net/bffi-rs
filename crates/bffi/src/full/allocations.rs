@@ -34,7 +34,9 @@ pub struct Snapshot {
     pub native: Storage,
 }
 
-pub fn set_enabled(enabled: bool) { ENABLED.store(enabled, Relaxed); }
+pub fn set_enabled(enabled: bool) {
+    ENABLED.store(enabled, Relaxed);
+}
 
 pub fn snapshot() -> Snapshot {
     let read = |kind: Kind| Storage {

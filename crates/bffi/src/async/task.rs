@@ -270,7 +270,10 @@ pub(crate) fn register() -> Result<Handle, bffi_core::RegistryError> {
 
 pub(crate) fn register_mode(detached: bool) -> Result<Handle, bffi_core::RegistryError> {
     tables()?;
-    let record = TaskRecord { detached, ..TaskRecord::new() };
+    let record = TaskRecord {
+        detached,
+        ..TaskRecord::new()
+    };
     Registry::global()
         .insert(TASK_TAG, Arc::new(record))
         .map_err(|_| bffi_core::RegistryError::TableFull(TASK_TAG))

@@ -136,7 +136,9 @@ enum Lane {
 }
 
 impl Default for Lane {
-    fn default() -> Self { Self::Legacy(0) }
+    fn default() -> Self {
+        Self::Legacy(0)
+    }
 }
 
 #[derive(Default)]
@@ -193,7 +195,10 @@ impl Ready {
         if matches!(self.current, Lane::Legacy(_)) {
             return self.pop_front();
         }
-        let next = *self.order.iter().find(|lane| matches!(lane, Lane::Legacy(_)))?;
+        let next = *self
+            .order
+            .iter()
+            .find(|lane| matches!(lane, Lane::Legacy(_)))?;
         self.pop_lane(next)
     }
 
@@ -336,7 +341,8 @@ fn enqueue_in_lane(id: u64, lane: Lane, job: Job) -> Result<(), EventLoopError> 
     let Some(slot) = slot else {
         return Err(EventLoopError::NotRunning);
     };
-    slot.0.lock()
+    slot.0
+        .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push_lane(lane, job);
     slot.1.notify_one();
@@ -368,16 +374,26 @@ fn drain(q: &WaitQueue) -> u64 {
 }
 #[cfg(feature = "async")]
 pub(crate) fn pump_targeted(limit: u64) -> u64 {
-    own_slot().map_or(0, |slot| drain_jobs(limit, || {
-        slot.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop_legacy()
-    }))
+    own_slot().map_or(0, |slot| {
+        drain_jobs(limit, || {
+            slot.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_legacy()
+        })
+    })
 }
 
 #[cfg(feature = "build")]
 pub(crate) fn pump_lane(owner: u64, limit: u64) -> u64 {
-    own_slot().map_or(0, |slot| drain_jobs(limit, || {
-        slot.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop_lane(Lane::Full(owner))
-    }))
+    own_slot().map_or(0, |slot| {
+        drain_jobs(limit, || {
+            slot.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_lane(Lane::Full(owner))
+        })
+    })
 }
 
 fn drain_limit(q: &WaitQueue, limit: u64) -> u64 {

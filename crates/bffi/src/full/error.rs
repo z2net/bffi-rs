@@ -3,9 +3,9 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt::{self, Write};
 
+use super::value::{self, Checked, Invalid, Wire, Writer};
 use crate::BffiError;
 use crate::JsErrorExt;
-use super::value::{self, Checked, Invalid, Wire, Writer};
 
 use super::allocations::{self, Kind};
 
@@ -38,7 +38,10 @@ pub struct Detail<'a> {
 }
 
 fn maybe_text(w: &mut Writer, text: Option<&str>, path: &str) -> Checked<()> {
-    match text { Some(text) => w.text(text, path), None => ().write(w, path) }
+    match text {
+        Some(text) => w.text(text, path),
+        None => ().write(w, path),
+    }
 }
 
 impl Detail<'_> {
@@ -82,13 +85,23 @@ impl Detail<'_> {
 
     pub fn encode(&self) -> Failure {
         match self.write(MAX_ERROR) {
-            Ok(bytes) => Failure { code: self.code, bytes, stops_batch: false },
+            Ok(bytes) => Failure {
+                code: self.code,
+                bytes,
+                stops_batch: false,
+            },
             Err(error) => encoding(&error, self.stage, self.diagnostic.as_ref().map(|d| d.path)),
         }
     }
 }
 
-fn framework_detail<'a>(code: u32, stage: &'a str, reason: &'a str, path: &'a str, limit: u64) -> Detail<'a> {
+fn framework_detail<'a>(
+    code: u32,
+    stage: &'a str,
+    reason: &'a str,
+    path: &'a str,
+    limit: u64,
+) -> Detail<'a> {
     let name = match code {
         2 => "Panic",
         3 => "NullHandle",
@@ -108,26 +121,54 @@ fn framework_detail<'a>(code: u32, stage: &'a str, reason: &'a str, path: &'a st
         _ => "Error",
     };
     Detail {
-        code, category: "framework", family: None, name, message: reason,
-        payload: None, cause: None, stage, stack: None,
-        diagnostic: Some(Diagnostic { reason, path, limit }),
+        code,
+        category: "framework",
+        family: None,
+        name,
+        message: reason,
+        payload: None,
+        cause: None,
+        stage,
+        stack: None,
+        diagnostic: Some(Diagnostic {
+            reason,
+            path,
+            limit,
+        }),
     }
 }
 
 pub fn framework(code: u32, stage: &str, reason: &str, path: &str, limit: u64) -> Failure {
     let detail = framework_detail(code, stage, reason, path, limit);
-    Failure { code, bytes: detail.write(COMPACT_ERROR).unwrap_or_default(), stops_batch: matches!(code, 2 | 18 | 19) }
+    Failure {
+        code,
+        bytes: detail.write(COMPACT_ERROR).unwrap_or_default(),
+        stops_batch: matches!(code, 2 | 18 | 19),
+    }
 }
 
-pub(crate) fn compact<'a>(writer: &'a mut Writer, code: u32, stage: &str, reason: &str, path: &str) -> &'a [u8] {
+pub(crate) fn compact<'a>(
+    writer: &'a mut Writer,
+    code: u32,
+    stage: &str,
+    reason: &str,
+    path: &str,
+) -> &'a [u8] {
     writer.reset();
     framework_detail(code, stage, reason, path, 0)
-        .write_into(writer).expect("fixed short framework report fits its reserved writer");
+        .write_into(writer)
+        .expect("fixed short framework report fits its reserved writer");
     writer.bytes()
 }
 
 pub fn invalid(error: &Invalid, stage: &str, path: Option<&str>) -> Failure {
-    framework(error.code, stage, error.reason, path.unwrap_or(&error.path), error.limit.unwrap_or(0) as u64)
+    framework(
+        error.code,
+        stage,
+        error.reason,
+        path.unwrap_or(&error.path),
+        error.limit.unwrap_or(0) as u64,
+    )
 }
 
 /// Encoding failed after entry. Keep budget failures distinct from invalid
@@ -136,7 +177,11 @@ pub fn encoding(error: &Invalid, stage: &str, path: Option<&str>) -> Failure {
     let path = path.unwrap_or(&error.path);
     match error.code {
         8 | 18 => {
-            let reason = if error.path == "$.error" && error.reason == "bytes" { "error-bytes" } else { error.reason };
+            let reason = if error.path == "$.error" && error.reason == "bytes" {
+                "error-bytes"
+            } else {
+                error.reason
+            };
             framework(18, stage, reason, path, error.limit.unwrap_or(0) as u64)
         }
         _ => framework(19, stage, error.reason, path, 0),
@@ -146,7 +191,9 @@ pub fn encoding(error: &Invalid, stage: &str, path: Option<&str>) -> Failure {
 struct BoundedText(String);
 impl Write for BoundedText {
     fn write_str(&mut self, value: &str) -> fmt::Result {
-        if value.len() > MAX_ERROR - self.0.len() { return Err(fmt::Error); }
+        if value.len() > MAX_ERROR - self.0.len() {
+            return Err(fmt::Error);
+        }
         let before = self.0.capacity();
         self.0.try_reserve(value.len()).map_err(|_| fmt::Error)?;
         allocations::growth(Kind::ErrorText, before, self.0.capacity());
@@ -156,12 +203,26 @@ impl Write for BoundedText {
 }
 
 #[doc(hidden)]
-pub fn typed_stack(stack: bool, stage: &str, path: Option<&str>) -> Result<Option<String>, Failure> {
-    let Some(trace) = stack.then(std::backtrace::Backtrace::capture) else { return Ok(None); };
-    if trace.status() != std::backtrace::BacktraceStatus::Captured { return Ok(None); }
+pub fn typed_stack(
+    stack: bool,
+    stage: &str,
+    path: Option<&str>,
+) -> Result<Option<String>, Failure> {
+    let Some(trace) = stack.then(std::backtrace::Backtrace::capture) else {
+        return Ok(None);
+    };
+    if trace.status() != std::backtrace::BacktraceStatus::Captured {
+        return Ok(None);
+    }
     let mut text = BoundedText(String::new());
     if write!(text, "{trace}").is_err() {
-        return Err(framework(18, stage, "error-bytes", path.unwrap_or("$.error"), MAX_ERROR as u64));
+        return Err(framework(
+            18,
+            stage,
+            "error-bytes",
+            path.unwrap_or("$.error"),
+            MAX_ERROR as u64,
+        ));
     }
     Ok(Some(text.0))
 }
@@ -171,29 +232,66 @@ pub fn converted(error: &BffiError, stage: &str, path: Option<&str>, stack: bool
     if let Some(source) = &error.source
         && write!(cause, "{source}").is_err()
     {
-        return framework(18, stage, "error-bytes", path.unwrap_or("$.error"), MAX_ERROR as u64);
+        return framework(
+            18,
+            stage,
+            "error-bytes",
+            path.unwrap_or("$.error"),
+            MAX_ERROR as u64,
+        );
     }
     let rich = error.rich.as_deref();
     let code = error.status_u32();
     if code == 0 || code == 14 || code > 65535 {
-        return framework(19, stage, "invalid application status", path.unwrap_or("$.error"), 0);
+        return framework(
+            19,
+            stage,
+            "invalid application status",
+            path.unwrap_or("$.error"),
+            0,
+        );
     }
-    let name = rich.and_then(|r| r.variant.as_deref()).unwrap_or_else(|| error.to_js_name().as_str());
-    let payload = rich.and_then(|r| r.payload.as_deref()).filter(|p| !p.is_empty());
+    let name = rich
+        .and_then(|r| r.variant.as_deref())
+        .unwrap_or_else(|| error.to_js_name().as_str());
+    let payload = rich
+        .and_then(|r| r.payload.as_deref())
+        .filter(|p| !p.is_empty());
     if let Some(payload) = payload {
         if payload.len() >= MAX_ERROR {
-            return framework(18, stage, "error-bytes", path.unwrap_or("$.error"), MAX_ERROR as u64);
+            return framework(
+                18,
+                stage,
+                "error-bytes",
+                path.unwrap_or("$.error"),
+                MAX_ERROR as u64,
+            );
         }
         if let Err(error) = value::validate_structural_record(payload) {
             return encoding(&error, stage, path);
         }
     }
     Detail {
-        code, category: "converted", family: None, name, message: &error.message, payload,
-        cause: error.source.as_ref().map(|_| cause.0.as_str()), stage,
-        stack: if stack { rich.and_then(|r| r.backtrace.as_deref()) } else { None },
-        diagnostic: path.map(|path| Diagnostic { reason: "application", path, limit: 0 }),
-    }.encode()
+        code,
+        category: "converted",
+        family: None,
+        name,
+        message: &error.message,
+        payload,
+        cause: error.source.as_ref().map(|_| cause.0.as_str()),
+        stage,
+        stack: if stack {
+            rich.and_then(|r| r.backtrace.as_deref())
+        } else {
+            None
+        },
+        diagnostic: path.map(|path| Diagnostic {
+            reason: "application",
+            path,
+            limit: 0,
+        }),
+    }
+    .encode()
 }
 
 /// Typed-family producers supply a closed declaration and encode the selected
@@ -217,7 +315,13 @@ impl Registration {
             ty: TypeId::of::<T>(),
             encode: |error, stage, path, stack| match error.downcast::<T>() {
                 Ok(error) => error.failure(stage, path, stack),
-                Err(_) => framework(19, stage, "incorrect error registration", path.unwrap_or("$.error"), 0),
+                Err(_) => framework(
+                    19,
+                    stage,
+                    "incorrect error registration",
+                    path.unwrap_or("$.error"),
+                    0,
+                ),
             },
         }
     }
@@ -234,13 +338,20 @@ impl Families {
     pub fn descriptor<E: 'static>(&self) -> super::contract::Descriptor {
         use super::schema;
         match self.0.get(&TypeId::of::<E>()) {
-            Some(entry) => schema::object([("kind", schema::text("family")), ("id", schema::text(entry.id))]),
+            Some(entry) => schema::object([
+                ("kind", schema::text("family")),
+                ("id", schema::text(entry.id)),
+            ]),
             None => schema::kind("converted"),
         }
     }
 
     pub fn encode<E: Into<BffiError> + 'static>(
-        &self, error: E, stage: &str, path: Option<&str>, stack: bool,
+        &self,
+        error: E,
+        stage: &str,
+        path: Option<&str>,
+        stack: bool,
     ) -> Failure {
         match self.0.get(&TypeId::of::<E>()) {
             Some(entry) => {

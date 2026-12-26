@@ -146,7 +146,10 @@ pub fn reserve_buffer() -> Result<ReservedBuffer, BuildError> {
     let slot = Registry::global()
         .reserve_transient::<CopiedBuf>()
         .map_err(|_| BuildError::TableFull(BUFFER_TAG))?;
-    Ok(ReservedBuffer { slot, bytes: Arc::new(CopiedBuf::default()) })
+    Ok(ReservedBuffer {
+        slot,
+        bytes: Arc::new(CopiedBuf::default()),
+    })
 }
 
 /// Returns the pointer to the bytes behind `handle`, or a null pointer
@@ -215,7 +218,9 @@ pub unsafe fn copy_release_buffer(
     };
     // SAFETY: this wrapper preserves the caller's destination guarantees.
     let code = unsafe { copy_taken_buffer(bytes.as_slice(), destination, capacity) };
-    if code != ErrorCode::Ok { return fail(code); }
+    if code != ErrorCode::Ok {
+        return fail(code);
+    }
     code
 }
 

@@ -148,8 +148,7 @@ async function assertIntegrity(
   if (required) {
     if (typeof expected !== "string" || !/^sha256-[0-9a-f]{64}$/.test(expected))
       throw new Error(`missing or invalid sha256 integrity for ${pkgName}`);
-    if (!(await stat(binaryPath)).isFile())
-      throw new Error(`expected a regular binary for ${pkgName}`);
+    if (!(await stat(binaryPath)).isFile()) throw new Error(`expected a regular binary for ${pkgName}`);
   }
   if (typeof expected !== "string" || !expected.startsWith("sha256-")) return;
   const hasher = new Bun.CryptoHasher("sha256");

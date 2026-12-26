@@ -5,7 +5,14 @@
 import { mkdir, lstat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import packageJson from "../../package.json";
-import { CONFIG_VERSION, defineConfig, joinOut, selectAbi, validateFullModuleName, type Abi } from "@z2net/bffi";
+import {
+  CONFIG_VERSION,
+  defineConfig,
+  joinOut,
+  selectAbi,
+  validateFullModuleName,
+  type Abi,
+} from "@z2net/bffi";
 import { flagString, parseArgs } from "#cli/args.ts";
 import { abiFlag, MIN_RUST_VERSION } from "./abi.ts";
 import { EXIT, writeErr, writeOut } from "#cli/output.ts";
@@ -40,8 +47,9 @@ export async function init(argv: string[]): Promise<number> {
     return EXIT.fail;
   }
   if (abi === 2) {
-    try { validateFullModuleName(module); }
-    catch {
+    try {
+      validateFullModuleName(module);
+    } catch {
       writeErr("init: full-1 module must be a safe JavaScript identifier (up to 128 ASCII characters)");
       return EXIT.fail;
     }
@@ -138,7 +146,9 @@ ${abi === 2 ? 'sha2 = "0.10"\n' : ""}
 panic = "unwind"
 `;
 
-  const libRs = abi === 2 ? `//! Sample full-1 crate scaffolded by bffi init.
+  const libRs =
+    abi === 2
+      ? `//! Sample full-1 crate scaffolded by bffi init.
 pub mod exports {
     #[bffi::bffi_export]
     pub fn hello() -> String {
@@ -156,7 +166,8 @@ bffi::bffi_module!(
     module = "${module}", id = "${module}", sha256 = sha256,
     functions = [exports::hello], types = [], classes = [], callbacks = []
 );
-` : `//! Sample crate scaffolded by \`bffi init\`. Replace the sample
+`
+      : `//! Sample crate scaffolded by \`bffi init\`. Replace the sample
 //! function with your real surface, aggregate it in \`module_def\`,
 //! and keep the emit-json bin (it writes .bffi/bffi.api.json).
 
@@ -190,9 +201,11 @@ pub const MODULE: ModuleDef = ModuleDef {
         eprintln!("usage: emit-json <output-path>");
         std::process::exit(2);
     };
-    if let Err(error) = ${abi === 2
-      ? `${libIdent}::module_def::emit(&path)`
-      : `bffi::build::loader_json::write_to_file(&${libIdent}::module_def::MODULE, &path)`}
+    if let Err(error) = ${
+      abi === 2
+        ? `${libIdent}::module_def::emit(&path)`
+        : `bffi::build::loader_json::write_to_file(&${libIdent}::module_def::MODULE, &path)`
+    }
     {
         eprintln!("emit-json: {error}");
         std::process::exit(1);
@@ -203,7 +216,9 @@ pub const MODULE: ModuleDef = ModuleDef {
   return [
     [joinOut(crateRoot, "Cargo.toml"), cargoToml],
     [joinOut(crateRoot, "src", "lib.rs"), libRs],
-    ...(abi === 1 ? [[joinOut(crateRoot, "src", "module_def.rs"), moduleDef] satisfies [string, string]] : []),
+    ...(abi === 1
+      ? [[joinOut(crateRoot, "src", "module_def.rs"), moduleDef] satisfies [string, string]]
+      : []),
     [joinOut(crateRoot, "src", "bin", "emit_json.rs"), emitJson],
   ];
 }

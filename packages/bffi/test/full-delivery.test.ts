@@ -1,3 +1,4 @@
+import { requirePresent } from "./require-present.ts";
 import { expect, test } from "bun:test";
 import { parseFullContract, sealFullContract, type FullBody } from "../src/codegen/full.ts";
 import { manageSession } from "../src/runtime/dispose.ts";
@@ -5,12 +6,19 @@ import { openFullSession, type FullDeliveryTransport, type Task } from "../src/r
 import { fullValueCodec } from "../src/runtime/full-value.ts";
 import source from "./testdata/full-1/mixed.json" with { type: "json" };
 
-const body = structuredClone(source.body) as FullBody;
-const pushRow = body.functions.find(row => row.id === "push")!;
+const fixture = structuredClone(source.body) as FullBody;
+const pushRow = requirePresent(
+  fixture.functions.find((fn) => fn.id === "push"),
+  "push function",
+);
 pushRow.itemFailure = { kind: "family", id: "Failure" };
-const { contract, rows } = parseFullContract(sealFullContract(body).source);
+const { contract, rows } = parseFullContract(sealFullContract(fixture).source);
 const codec = fullValueCodec(contract);
-const row = (id: string) => rows.find(entry => entry.row.id === id)!;
+const row = (id: string) =>
+  requirePresent(
+    rows.find((entry) => entry.row.id === id),
+    id,
+  );
 const i32 = { kind: "scalar", repr: "i32" } as const;
 
 function join(...parts: Uint8Array[]) {
@@ -34,9 +42,19 @@ function e2(code: number, stage: string, typed = false) {
   const text = (value: string) => codec.encode({ kind: "utf8" }, value);
   const unit = Uint8Array.of(0);
   const header = Uint8Array.of(66, 70, 69, 82, 2, 0, 0, 0, 0, 0, 0, 0);
-  const body = join(Uint8Array.of(7, 10, 0, 0, 0), u64, text(typed ? "typed" : "framework"),
-    typed ? text("Failure") : unit, text("Vacant"), text("fixture"),
-    typed ? Uint8Array.of(7, 0, 0, 0, 0) : unit, unit, text(stage), unit, unit);
+  const body = join(
+    Uint8Array.of(7, 10, 0, 0, 0),
+    u64,
+    text(typed ? "typed" : "framework"),
+    typed ? text("Failure") : unit,
+    text("Vacant"),
+    text("fixture"),
+    typed ? Uint8Array.of(7, 0, 0, 0, 0) : unit,
+    unit,
+    text(stage),
+    unit,
+    unit,
+  );
   new DataView(header.buffer).setUint32(8, body.length, true);
   return join(header, body);
 }
@@ -47,8 +65,14 @@ function mock() {
   const memory = new Map<bigint, Uint8Array>();
   const buffers = new Map<bigint, Uint8Array>();
   const jobs: (() => void)[] = [];
-  const taskCallbacks = new Map<bigint, Parameters<NonNullable<FullDeliveryTransport["taskTrampoline"]>>[0]>();
-  const streamCallbacks = new Map<bigint, Parameters<NonNullable<FullDeliveryTransport["streamTrampoline"]>>[0]>();
+  const taskCallbacks = new Map<
+    bigint,
+    Parameters<NonNullable<FullDeliveryTransport["taskTrampoline"]>>[0]
+  >();
+  const streamCallbacks = new Map<
+    bigint,
+    Parameters<NonNullable<FullDeliveryTransport["streamTrampoline"]>>[0]
+  >();
   const tasks = new Map<bigint, bigint>();
   const streams = new Map<bigint, bigint>();
   const steps: (Uint8Array | "terminal" | "eof")[] = [];
@@ -62,7 +86,10 @@ function mock() {
     return ticket;
   }
   const ffi = {
-    pointer(bytes) { memory.set(++pointer, bytes); return pointer; },
+    pointer(bytes) {
+      memory.set(++pointer, bytes);
+      return pointer;
+    },
     call(_owner, index, _self, _ptr, _size, out) {
       const current = ++ticket;
       out[0] = current;
@@ -80,14 +107,20 @@ function mock() {
     bufferCopyRelease(_owner, raw, destination) {
       const bytes = buffers.get(raw);
       if (!bytes) return 4;
-      memory.get(BigInt(destination!))!.set(bytes);
-      memory.delete(BigInt(destination!));
+      const address = BigInt(requirePresent(destination, "copy destination"));
+      requirePresent(memory.get(address), "destination buffer").set(bytes);
+      memory.delete(address);
       buffers.delete(raw);
       return 0;
     },
-    bufferFree(_owner, raw) { return buffers.delete(raw) ? 0 : 4; },
+    bufferFree(_owner, raw) {
+      return buffers.delete(raw) ? 0 : 4;
+    },
     uncertainOutcome() {},
-    open(_limit, out) { out[0] = 1n; return 0; },
+    open(_limit, out) {
+      out[0] = 1n;
+      return 0;
+    },
     close(_owner, out) {
       streams.clear();
       if (busy || tasks.size) return 0;
@@ -95,22 +128,38 @@ function mock() {
       calls.retired++;
       return 0;
     },
-    lost(_owner, out) { out[0] = lost; lost = 0n; return 0; },
+    lost(_owner, out) {
+      out[0] = lost;
+      lost = 0n;
+      return 0;
+    },
     pump(_owner, out) {
       out[0] = BigInt(jobs.length);
       for (const job of jobs.splice(0)) job();
       return 0;
     },
-    snapshot() { return 0; },
+    snapshot() {
+      return 0;
+    },
     taskTrampoline(callback) {
       const key = ++pointer;
       taskCallbacks.set(key, callback);
-      return { pointer: key, close() { taskCallbacks.delete(key); calls.closedTrampolines++; } };
+      return {
+        pointer: key,
+        close() {
+          taskCallbacks.delete(key);
+          calls.closedTrampolines++;
+        },
+      };
     },
-    taskAttach(_owner, raw, target) { tasks.set(raw, target); return 0; },
+    taskAttach(_owner, raw, target) {
+      tasks.set(raw, target);
+      return 0;
+    },
     taskCancel(_owner, raw, out) {
       calls.cancel++;
-      const callback = taskCallbacks.get(tasks.get(raw)!)!;
+      const target = requirePresent(tasks.get(raw), "task target");
+      const callback = requirePresent(taskCallbacks.get(target), "task callback");
       out[0] = 1n;
       jobs.push(() => {
         tasks.delete(raw);
@@ -118,11 +167,20 @@ function mock() {
       });
       return 0;
     },
-    taskDiscard(_owner, raw) { tasks.delete(raw); return 0; },
+    taskDiscard(_owner, raw) {
+      tasks.delete(raw);
+      return 0;
+    },
     streamTrampoline(callback) {
       const key = ++pointer;
       streamCallbacks.set(key, callback);
-      return { pointer: key, close() { streamCallbacks.delete(key); calls.closedTrampolines++; } };
+      return {
+        pointer: key,
+        close() {
+          streamCallbacks.delete(key);
+          calls.closedTrampolines++;
+        },
+      };
     },
     streamNext(_owner, raw, _max, out, error) {
       calls.next++;
@@ -132,7 +190,10 @@ function mock() {
         error[0] = store(e2(2, "stream.next"));
         return 2;
       }
-      if (next === "eof") { streams.delete(raw); return 0; }
+      if (next === "eof") {
+        streams.delete(raw);
+        return 0;
+      }
       if (!next) return 14;
       out[0] = store(next);
       return 0;
@@ -145,25 +206,41 @@ function mock() {
     },
     streamDrop(_owner, raw) {
       calls.drop++;
-      if (failDrop) { failDrop = false; return 16; }
+      if (failDrop) {
+        failDrop = false;
+        return 16;
+      }
       return streams.delete(raw) ? 0 : 4;
     },
   } satisfies FullDeliveryTransport;
 
   return {
-    ffi, calls, steps, buffers,
-    setBusy(value: boolean) { busy = value; },
-    denyDrop() { failDrop = true; },
-    armed() { return armed.promise; },
+    ffi,
+    calls,
+    steps,
+    buffers,
+    setBusy(value: boolean) {
+      busy = value;
+    },
+    denyDrop() {
+      failDrop = true;
+    },
+    armed() {
+      return armed.promise;
+    },
     push(bytes: Uint8Array) {
       steps.push(bytes);
-      for (const [raw, pointer] of streams) {
-        if (pointer) jobs.push(() => streamCallbacks.get(pointer)?.(raw));
+      for (const [raw, notify] of streams) {
+        if (notify) jobs.push(() => streamCallbacks.get(notify)?.(raw));
       }
       armed = Promise.withResolvers();
     },
     loseTask() {
-      for (const raw of tasks.keys()) { lost = raw; tasks.delete(raw); return; }
+      for (const raw of tasks.keys()) {
+        lost = raw;
+        tasks.delete(raw);
+        return;
+      }
     },
   };
 }
@@ -200,10 +277,11 @@ test("push distinguishes Pending, item error and terminal; return retries confir
   const wait = early.next();
   await native.armed();
   native.denyDrop();
-  await expect(early.return!()).rejects.toMatchObject({ code: 16 });
-  expect((await early.return!()).done).toBe(true);
+  if (!early.return) throw new Error("Missing stream return method");
+  await expect(early.return()).rejects.toMatchObject({ code: 16 });
+  expect((await early.return()).done).toBe(true);
   expect((await wait).done).toBe(true);
-  expect((await early.return!()).done).toBe(true);
+  expect((await early.return()).done).toBe(true);
   expect(native.calls.drop).toBe(3);
 });
 
@@ -211,7 +289,7 @@ test("task cancellation and lost delivery settle once; close times out and retri
   const native = mock();
   const session = openFullSession(contract, native.ffi);
   const managed = manageSession(session);
-  const task = managed.run(api => api.bind(row("task"))() as Task<unknown>);
+  const task = managed.run((api) => api.bind(row("task"))() as Task<unknown>);
   const rejection = expect(task).rejects.toMatchObject({ code: 17 });
   expect(task.cancel()).toBe(true);
   expect(task.cancel()).toBe(false);

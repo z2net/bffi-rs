@@ -1,3 +1,4 @@
+import { requirePresent } from "./require-present.ts";
 import { expect, test } from "bun:test";
 import { loadResources, type Handle } from "./full-resources.native.ts";
 import type { FullDestination, FullHandoff } from "../src/runtime/full-classes.ts";
@@ -6,27 +7,39 @@ import type { Task } from "../src/runtime/full-delivery.ts";
 const library = process.env.BFFI_FULL_RESOURCE_LIBRARY ?? "";
 const descriptor = process.env.BFFI_FULL_RESOURCE_DESCRIPTOR ?? "";
 
-test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Worker owners", async () => {
-  const { session, projection, call, batch, closeImage } = await loadResources(library, descriptor);
-  function connectWorker() {
-    const worker = new Worker(new URL("./full-resources.worker.ts", import.meta.url).href);
-    return {
-      worker,
-      exchange: <T,>(message: unknown) => new Promise<T>((resolve, reject) => {
+function connectWorker() {
+  const worker = new Worker(new URL("./full-resources.worker.ts", import.meta.url).href);
+  return {
+    worker,
+    exchange: <T>(message: unknown) =>
+      new Promise<T>((resolve, reject) => {
         const cleanup = () => {
           worker.removeEventListener("message", receive);
           worker.removeEventListener("error", fail);
           clearTimeout(timeout);
         };
-        const receive = (event: MessageEvent) => { cleanup(); resolve(event.data as T); };
-        const fail = (event: Event) => { cleanup(); reject(event); };
-        const timeout = setTimeout(() => { cleanup(); reject(new Error("Worker response timeout")); }, 5000);
+        const receive = (event: MessageEvent) => {
+          cleanup();
+          resolve(event.data as T);
+        };
+        const fail = (event: Event) => {
+          cleanup();
+          reject(event);
+        };
+        const timeout = setTimeout(() => {
+          cleanup();
+          reject(new Error("Worker response timeout"));
+        }, 5000);
         worker.addEventListener("message", receive);
         worker.addEventListener("error", fail);
+        // A dedicated Worker has no target origin.
         worker.postMessage(message);
       }),
-    };
-  }
+  };
+}
+
+test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Worker owners", async () => {
+  const { session, projection, call, batch, closeImage } = await loadResources(library, descriptor);
   const { worker, exchange } = connectWorker();
   const peer = connectWorker();
   let ownerClosed = false;
@@ -37,11 +50,16 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
       exchange<{ destination: FullDestination }>({ library, descriptor }),
       peer.exchange<{ destination: FullDestination }>({ library, descriptor }),
     ]);
-    const add = projection.rows.find(row => row.classIndex === null && row.row.name === "add");
+    const add = projection.rows.find((row) => row.classIndex === null && row.row.name === "add");
     expect(add?.row.route).toBe("direct");
     expect(call("add", 20, 22)).toBe(42);
     expect(call("add", 0xffffffff, 2)).toBe(1);
-    expect(batch("add_frame", [[20, 22], [0xffffffff, 2]])).toEqual([
+    expect(
+      batch("add_frame", [
+        [20, 22],
+        [0xffffffff, 2],
+      ]),
+    ).toEqual([
       { ok: true, value: 42 },
       { ok: true, value: 1 },
     ]);
@@ -49,8 +67,10 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     const set = new Set([999, 1]);
     expect(call("echo_values", [5, 8], values, set)).toEqual([[5, 8], values, set]);
     expect(() => call("echo_values", [5], values, set)).toThrow();
-    expect(() => call("echo_values", [5, 8], new Map([["payload", [0n, { secs: 0n, nanos: 1 }]]]), set)).toThrow();
-    const draft = session.constructors.Draft!(new Uint8Array([1, 2])) as unknown as {
+    expect(() =>
+      call("echo_values", [5, 8], new Map([["payload", [0n, { secs: 0n, nanos: 1 }]]]), set),
+    ).toThrow();
+    const draft = requirePresent(session.constructors.Draft, "Draft")(new Uint8Array([1, 2])) as unknown as {
       count: number;
       contents(): Uint8Array;
       reenter(callback: unknown): number;
@@ -68,18 +88,24 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     expect(() => draft.finish(true)).toThrow();
     expect(() => draft.contents()).toThrow();
 
-    const text = session.callbacks.bind("text", (text, n) => String(text) + ":" + String(n));
+    const text = session.callbacks.bind("text", (input, n) => String(input) + ":" + String(n));
     expect(call("invoke_text", text, "héllo", 0xffffffffffffffffn)).toBe("héllo:18446744073709551615");
-    const twice = session.callbacks.bind("number", n => Number(n) * 2);
+    const twice = session.callbacks.bind("number", (n) => Number(n) * 2);
     expect(call("invoke_number", twice, 3)).toBe(6);
     expect(call("invoke_number", twice, 7)).toBe(14);
     twice.revoke();
-    const once = session.callbacks.bind("once", () => { throw new Error("throw after entry"); });
+    const once = session.callbacks.bind("once", () => {
+      throw new Error("throw after entry");
+    });
     expect(() => call("invoke_once", once, 1)).toThrow();
     expect(() => call("invoke_once", once, 1)).toThrow();
     let nested = false;
-    const mutable = session.callbacks.bind("mutable", n => {
-      try { call("invoke_mut", mutable, n); } catch { nested = true; }
+    const mutable = session.callbacks.bind("mutable", (n) => {
+      try {
+        call("invoke_mut", mutable, n);
+      } catch {
+        nested = true;
+      }
       mutable.revoke();
       return Number(n);
     });
@@ -96,7 +122,10 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     expect(() => session.callbacks.invoke(nativeOnce, 3)).toThrow("Native status 4");
 
     let deliveries = 0;
-    const timed = session.callbacks.bind("once", n => { deliveries++; return Number(n); });
+    const timed = session.callbacks.bind("once", (n) => {
+      deliveries++;
+      return Number(n);
+    });
     call("start_wait", timed, 12, 1n);
     const deadline = performance.now() + 1000;
     while (call("wait_status") === 0xffffffff && performance.now() < deadline) await Bun.sleep(1);
@@ -106,7 +135,10 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     expect(call("invoke_once", timed, 42)).toBe(42);
     expect(deliveries).toBe(1);
 
-    const revoked = session.callbacks.bind("once", n => { deliveries++; return Number(n); });
+    const revoked = session.callbacks.bind("once", (n) => {
+      deliveries++;
+      return Number(n);
+    });
     const previous = call("wait_pending");
     call("start_wait", revoked, 11, 5000n);
     const queueDeadline = performance.now() + 1000;
@@ -124,7 +156,10 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     expect(session.pump()).toBe(0);
     expect(await exchange({ pump: true })).toEqual({ pumped: 1, deliveries: 1, status: 0 });
 
-    const source = session.constructors.SharedCounter!(8) as unknown as Handle;
+    const source = requirePresent(
+      session.constructors.SharedCounter,
+      "SharedCounter",
+    )(8) as unknown as Handle;
     const retained = source.retain();
     const weak = source.downgrade();
     const copied = source.shareTo(destination);
@@ -138,29 +173,41 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     expect(() => source.next()).toThrow();
     expect(await exchange({ handoff: moved })).toEqual({ value: 10, duplicate: true, callbacks: 0n });
     const upgraded = weak.upgrade();
-    upgraded!.release();
+    requirePresent(upgraded, "upgraded handle").release();
     retained.release();
     expect(weak.upgrade()).toBeNull();
     weak.release();
 
-    const asyncOwned = session.constructors.OwnedCounter!(22) as unknown as Handle & { read(): Task<number> };
+    const asyncOwned = requirePresent(
+      session.constructors.OwnedCounter,
+      "OwnedCounter",
+    )(22) as unknown as Handle & { read(): Task<number> };
     const future = asyncOwned.read();
     asyncOwned.release();
-    let finished = false;
-    void future.finally(() => { finished = true; });
+    const progress = { finished: false };
+    void future.finally(() => {
+      progress.finished = true;
+    });
     const taskDeadline = performance.now() + 1000;
-    while (!finished && performance.now() < taskDeadline) { session.pump(); await Bun.sleep(0); }
-    expect(finished).toBe(true);
+    while (!progress.finished && performance.now() < taskDeadline) {
+      session.pump();
+      await Bun.sleep(0);
+    }
+    expect(progress.finished).toBe(true);
     expect(await future).toBe(22);
 
-    const pool = session.pools.Decoder!;
+    const pool = requirePresent(session.pools.Decoder, "Decoder pool");
     const first = pool.acquire();
-    const release = first.release as () => void;
+    const release = first.release;
+    if (typeof release !== "function") throw new Error("Missing Decoder release");
     release();
     const second = pool.acquire();
     expect((second.value as () => number)()).toBe(0);
     expect(session.registry()?.poolLeased).toBe(1n);
-    const pending = session.constructors.SharedCounter!(0) as unknown as Handle;
+    const pending = requirePresent(
+      session.constructors.SharedCounter,
+      "SharedCounter",
+    )(0) as unknown as Handle;
     pending.shareTo(peerDestination);
     expect(session.registry()?.pendingExports).toBe(1n);
     expect(await peer.exchange({ close: true })).toEqual({ closed: "closed" });
@@ -169,6 +216,7 @@ test.skipIf(!library || !descriptor)("full-1 resource controls across Bun and Wo
     pending.release();
     expect(await exchange({ close: true })).toEqual({ closed: "closed" });
     ownerClosed = true;
+    if (typeof second.release !== "function") throw new Error("Missing Decoder release");
     second.release();
     text.revoke();
     timed.revoke();

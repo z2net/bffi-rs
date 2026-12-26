@@ -1,3 +1,7 @@
 *.d.ts text eol=lf
 *.stderr text eol=lf
 crates/bffi/tests/loader_json/golden.json text eol=lf
+crates/bffi-native/.bffi/api.gen.ts text eol=lf
+crates/bffi-native/.bffi/bffi.api.json text eol=lf
+packages/native/src/api.gen.ts text eol=lf
+packages/native/src/bffi.api.json text eol=lf

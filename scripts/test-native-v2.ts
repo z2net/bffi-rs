@@ -185,8 +185,16 @@ export async function v2ArtifactBuilds(emitMetadata = false): Promise<ArtifactBu
     profile: "release",
     features: [],
     source: v2FixtureManifest,
-    flags: ["--locked", "--release", "--target-dir", full,
-      "--example", "full_resources", "--example", "full_resources_metadata"],
+    flags: [
+      "--locked",
+      "--release",
+      "--target-dir",
+      full,
+      "--example",
+      "full_resources",
+      "--example",
+      "full_resources_metadata",
+    ],
     lockfiles: [fixture + "/Cargo.lock", "Cargo.lock", "bun.lock"],
     outputs: [
       { kind: "emitter", path: emitter },
@@ -212,7 +220,7 @@ export async function testNativeV2(reuse: boolean) {
   const { descriptor, library } = fullFixture();
   for (const path of [descriptor, library]) {
     const file = Bun.file(path);
-    assert(await file.exists() && file.size > 0, "Missing or empty full-1 fixture: " + path);
+    assert((await file.exists()) && file.size > 0, "Missing or empty full-1 fixture: " + path);
   }
   const env = {
     ...process.env,
@@ -242,6 +250,6 @@ export async function testNativeV2(reuse: boolean) {
     cases[fullSuite] = nativeJUnitCases(await Bun.file(report).text(), fullSuite);
   } finally {
     await Bun.write(join(reports, "cases.json"), JSON.stringify(cases, null, 2));
-    console.log("Native v2 evidence: " + reports);
+    process.stdout.write("Native v2 evidence: " + reports + "\n");
   }
 }

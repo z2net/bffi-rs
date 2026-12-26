@@ -8,34 +8,11 @@ import { version } from "../../package.json";
 import { checkStagedConsumer } from "./staged-consumer.ts";
 import { checkPublishedExamples } from "./published-examples.ts";
 import { base, bun, loadTarballs, packages, root, serveTarballs, sha } from "./staged-npm.ts";
+import type { StagedConsumerContext, StagedPlatformReport } from "./staged-types.ts";
+
+export type { StagedConsumerContext, StagedPlatformReport };
 
 type Run = (cwd: string, ...args: string[]) => Promise<string>;
-type Check = { status: "PASS" | "FAIL" | "NOT RUN"; detail?: string };
-
-export interface StagedPlatformReport {
-  packageVersion: string;
-  triple: string;
-  mode: "stage-local" | "published";
-  checkoutSha: string;
-  tree: string;
-  evidence?: string;
-  host?: { os: string; cpu: string; libc: string | null; bun: string; rust: string };
-  artifacts: { [name: string]: string };
-  checks: { [name: string]: Check };
-}
-
-export interface StagedConsumerContext {
-  mode: StagedPlatformReport["mode"];
-  work: string;
-  triple: string;
-  version: string;
-  sha: string;
-  /** Absolute installed cdylib path, after package and integrity checks. */
-  installed: string;
-  registry: string;
-  /** Record load, execute and downstream outcomes. Persist extra evidence in report.evidence. */
-  report: StagedPlatformReport;
-}
 
 const reference = join(root, "crates/bffi-native/.bffi");
 const npmRegistry = "https://registry.npmjs.org/";
@@ -276,11 +253,15 @@ try {
     const registry = local?.server.url.href ?? npmRegistry;
     await install(work, registry, names, run, route === "stage-local");
     if (local) {
-      assert.deepEqual([...local.requested].sort(), names.toSorted());
+      const evidence = report.evidence;
+      assert(route === "stage-local" && evidenceArg && evidence === resolve(evidenceArg),
+        "Missing or mismatched stage-local evidence directory");
+      const requested = [...local.requested].toSorted();
+      assert.deepEqual(requested, names.toSorted());
       await checkResolutions(work, names, binary, run);
       const lock = await Bun.file(join(work, "bun.lock")).bytes();
-      await Bun.write(join(report.evidence!, "consumer.bun.lock"), lock);
-      await Bun.write(join(report.evidence!, "npm-requests.json"), JSON.stringify([...local.requested].sort()) + "\n");
+      await Bun.write(join(evidence, "consumer.bun.lock"), lock);
+      await Bun.write(join(evidence, "npm-requests.json"), JSON.stringify(requested) + "\n");
       report.artifacts["consumer.bun.lock"] = sha(lock);
       for (const file of ["bffi.api.json", "api.gen.ts"]) {
         const shipped = join(work, "node_modules", base, "src", file);

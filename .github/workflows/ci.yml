@@ -27,80 +27,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  w17-build-evidence:
-    if: >-
-      github.repository == 'z2net/bffi-rs' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/review/w17-build-evidence' && github.event.deleted == false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      RUSTUP_TOOLCHAIN: "1.98.0"
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Identify the clean source
-        run: |
-          mkdir evidence
-          git show -s --format='sha=%H%ntree=%T' HEAD > evidence/source.txt
-          printf 'ref=%s\nrun=%s\nattempt=%s\n' "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> evidence/source.txt
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain --untracked-files=no)"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.5.0"
-      - name: Record toolchains and install locked dependencies
-        id: tools
-        shell: bash
-        run: |
-          set -eo pipefail
-          {
-            set -x
-            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-            rustc -Vv
-            cargo -Vv
-            bun --revision
-            test "$(bun --version)" = 1.5.0
-            bun install --frozen-lockfile --ignore-scripts
-          } 2>&1 | tee evidence/tools.log
-      - name: Build and regenerate the native package
-        shell: bash
-        run: |
-          set -eo pipefail
-          {
-            set -x
-            cargo build --locked --release -p bffi-native
-            cargo run --locked --release -p bffi-native --bin emit-json
-            bun --no-install crates/bffi-native/.bffi/reference.ts write
-            bun --no-install crates/bffi-native/.bffi/reference.ts check
-            cmp crates/bffi-native/.bffi/full.api.json packages/native/src/bffi.api.json
-            cp --parents packages/native/src/{bffi.api.json,api.gen.ts} evidence/
-            git diff --exit-code -- Cargo.lock bun.lock
-          } 2>&1 | tee evidence/build.log
-      - name: Type-check release scripts
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -eo pipefail
-          { set -x; bun check --no-script -p .github/scripts/tsconfig.json; } 2>&1 | tee evidence/types.log
-      - name: Hash retained outputs and diagnostics
-        if: always() && hashFiles('evidence/source.txt') != ''
-        run: |
-          cd evidence
-          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
-          sha256sum -c SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: w17-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: evidence/
-          if-no-files-found: error
-
   plan:
-    if: github.ref != 'refs/heads/review/w17-msrv-evidence' && github.ref != 'refs/heads/review/w17-build-evidence'
+    if: >-
+      github.ref != 'refs/heads/review/w17-msrv-evidence' &&
+      (github.ref != 'refs/heads/review/w17-build-evidence' ||
+        (github.repository == 'z2net/bffi-rs' && github.event_name == 'push' && github.event.deleted == false))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -120,10 +51,32 @@ jobs:
       - name: Plan checks from the diff
         id: paths
         env:
-          FORCE_FULL: ${{ inputs.force-full }}
+          FORCE_FULL: ${{ inputs.force-full || github.ref == 'refs/heads/review/w17-build-evidence' }}
         run: |
           python3 .github/scripts/test-ci-plan.py
           python3 .github/scripts/ci-plan.py
+      - name: Verify the W17 candidate and full plan
+        if: github.ref == 'refs/heads/review/w17-build-evidence'
+        env:
+          PLAN: ${{ toJSON(steps.paths.outputs) }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git show -s --format='sha=%H%ntree=%T' HEAD >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PYTHON'
+          import json, os
+          plan = json.loads(os.environ["PLAN"])
+          systems = ["ubuntu-latest", "windows-latest", "macos-latest"]
+          for key in ("rust", "msrv", "js", "native", "v2", "profile", "supply"):
+              if plan[key] != "true":
+                  raise SystemExit(f"Missing full CI component: {key}")
+          if sorted(json.loads(plan["rust-os"])) != sorted(systems):
+              raise SystemExit("Incomplete Rust matrix")
+          native = json.loads(plan["native-matrix"])["include"]
+          if sorted(row["os"] for row in native) != sorted(systems) or not all(
+              row["v1"] is True and row["v2"] is True for row in native
+          ):
+              raise SystemExit("Incomplete native matrix")
+          PYTHON
 
   rust:
     needs: plan
@@ -271,6 +224,10 @@ jobs:
       - name: Bun type check
         run: bun run typecheck
 
+      - name: Type-check release scripts
+        if: github.ref == 'refs/heads/review/w17-build-evidence'
+        run: bun check --no-script -p .github/scripts/tsconfig.json
+
       - name: Check Bun declaration outputs and shared runtime state
         run: bun run check:library
 
@@ -328,6 +285,8 @@ jobs:
 
       - name: Build, check generated API and run isolated v1 suites
         if: matrix.v1
+        # On evidence pushes, propagate each command failure on Windows too.
+        shell: ${{ matrix.os == 'windows-latest' && github.ref != 'refs/heads/review/w17-build-evidence' && 'pwsh' || 'bash' }}
         env:
           BFFI_COMPAT_OUTPUT: ${{ runner.temp }}/bffi-consumer
         run: |
@@ -440,7 +399,10 @@ jobs:
   # when the planner explicitly marked that component unnecessary.
   gate:
     name: CI gate
-    if: ${{ always() && github.ref != 'refs/heads/review/w17-msrv-evidence' && github.ref != 'refs/heads/review/w17-build-evidence' }}
+    if: >-
+      always() && github.ref != 'refs/heads/review/w17-msrv-evidence' &&
+      (github.ref != 'refs/heads/review/w17-build-evidence' ||
+        (github.repository == 'z2net/bffi-rs' && github.event_name == 'push' && github.event.deleted == false))
     needs: [plan, rust, msrv, js, native-e2e, supply-chain]
     runs-on: ubuntu-latest
     timeout-minutes: 5

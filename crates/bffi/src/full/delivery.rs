@@ -897,7 +897,8 @@ impl<T> Ctx<T> {
 
     pub async fn push(&mut self, item: T) -> Result<(), crate::BffiError> {
         let mut item = Some(item);
-        poll_fn(|_| {
+        // Move the exclusive Ctx borrow into the poller. The encoder is Send but need not be Sync.
+        poll_fn(move |_| {
             {
                 let mut state = lock(&self.stream.state);
                 if state.dropped {

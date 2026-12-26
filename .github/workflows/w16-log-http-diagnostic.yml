@@ -1,0 +1,142 @@
+name: W16 log HTTP diagnostic
+
+"on":
+  push:
+    branches: [review/w16-log-http-diagnostic]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  diagnostic:
+    if: >-
+      github.repository == 'z2net/bffi-rs' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/w16-log-http-diagnostic' &&
+      github.event.before == '446b2559dcec74885d673658358a56f740f2d788' &&
+      github.event.after == github.sha &&
+      github.event.created == false &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Initialize safe evidence and check exact context
+        shell: bash
+        run: |
+          umask 077
+          echo '{"reason":"INCOMPLETE","verified":false}' > diagnostic.json
+          [[ "$GITHUB_REPOSITORY" == z2net/bffi-rs ]]
+          [[ "$GITHUB_REF" == refs/heads/review/w16-log-http-diagnostic ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+
+      - name: Identify response and compare original bytes
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          python3 - 2>/dev/null <<'PY'
+          import codecs
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          endpoint = "https://api.github.com/repos/z2net/bffi-rs/actions/jobs/160356687471/logs"
+          expected = {
+              "bytes": 60419,
+              "sha256": "94ee6138a6da9890f08ff73457a4ef5a8cbf479ed6e01304d690eb43734e2121",
+              "utf8_bom": True, "crlf": 0, "lf_only": 848,
+          }
+          report = {
+              "job_id": 160356687471, "expected": expected, "verified": False,
+              "initial_http_status": None, "initial_curl_exit_code": None,
+              "final_http_status": None, "curl_exit_code": None, "follow_requested": False,
+          }
+
+          def request(body, follow):
+              # Disable curlrc. Default --location keeps Authorization on the original origin.
+              args = ["curl", "-q", "--silent", "--proto", "=https", "--proto-redir", "=https",
+                      "--connect-timeout", "10", "--max-time", "60", "--max-redirs", "5",
+                      "--header", "@-", "--output", str(body), "--write-out", "%{http_code}"]
+              if follow:
+                  args.append("--location")
+              result = subprocess.run(args + [endpoint], input=header, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, timeout=70)
+              code = int(result.stdout) if re.fullmatch(rb"[1-5][0-9]{2}", result.stdout) else None
+              report.update(final_http_status=code, curl_exit_code=result.returncode)
+              if not follow:
+                  report.update(initial_http_status=code, initial_curl_exit_code=result.returncode)
+              if result.returncode == 28:
+                  return "TIMEOUT"
+              if result.returncode == 47:
+                  return "REDIRECT_LIMIT"
+              if result.returncode or code is None:
+                  return "TRANSPORT_ERROR"
+              if code in (301, 302, 303, 307, 308):
+                  return "REDIRECT"
+              if code == 200:
+                  return "HTTP_200"
+              return {401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_FOUND"}.get(code, "OTHER_HTTP")
+
+          def diagnose(folder):
+              body = folder / "initial"
+              reason = report["initial_reason"] = request(body, False)
+              if reason == "REDIRECT":
+                  body = folder / "final"
+                  report.update(follow_requested=True, final_http_status=None, curl_exit_code=None)
+                  reason = request(body, True)
+              if reason != "HTTP_200":
+                  return reason
+              raw = body.read_bytes()
+              if not raw:
+                  return "EMPTY_BODY"
+              crlf = raw.count(b"\r\n")
+              actual = {
+                  "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                  "utf8_bom": raw.startswith(codecs.BOM_UTF8),
+                  "crlf": crlf, "lf_only": raw.count(b"\n") - crlf,
+              }
+              stamp = rb"(?:\xef\xbb\xbf)?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z "
+              timestamp = bool(re.match(stamp, raw))
+              marker = b"51867542963" in raw
+              report.update(actual=actual, timestamp_valid=timestamp, marker_present=marker,
+                            log_marker_valid=timestamp and marker, match=actual == expected,
+                            matches={k: actual[k] == v for k, v in expected.items()})
+              if not (timestamp and marker):
+                  return "INVALID_LOG_MARKER"
+              return "MATCH" if actual == expected else "MISMATCH"
+
+          try:
+              token = os.environ.pop("GITHUB_TOKEN")
+              if not token or "\n" in token or "\r" in token:
+                  raise ValueError()
+              header = f"Authorization: Bearer {token}\n".encode()
+              with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
+                  report["reason"] = diagnose(Path(tmp))
+          except subprocess.TimeoutExpired:
+              report["reason"] = "TIMEOUT"
+          except Exception:
+              report["reason"] = "LOCAL_ERROR"
+          report["verified"] = report["reason"] == "MATCH"
+          safe = json.dumps(report, sort_keys=True)
+          pending = Path("diagnostic.tmp")
+          pending.write_text(safe + "\n")
+          pending.replace("diagnostic.json")
+          print(safe)
+          raise SystemExit(0 if report["verified"] else 1)
+          PY
+
+      - name: Upload safe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: w16-log-http-diagnostic
+          path: diagnostic.json
+          if-no-files-found: error

@@ -1,0 +1,113 @@
+name: W16 log diagnostic
+
+on:
+  push:
+    branches: [review/w16-log-diagnostic]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  diagnostic:
+    if: >-
+      github.repository == 'z2net/bffi-rs' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/w16-log-diagnostic' &&
+      github.run_attempt == '1' &&
+      github.event.before == '446b2559dcec74885d673658358a56f740f2d788' &&
+      github.event.created == false &&
+      github.event.forced == false &&
+      github.event.deleted == false &&
+      github.event.after == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Initialize safe report
+        shell: bash
+        run: |
+          umask 077
+          cat > diagnostic.json <<'JSON'
+          {
+            "job_id": 160356687471,
+            "status": "NETWORK_OR_API_ERROR",
+            "expected": {
+              "bytes": 60419,
+              "sha256": "94ee6138a6da9890f08ff73457a4ef5a8cbf479ed6e01304d690eb43734e2121",
+              "utf8_bom": true,
+              "crlf": 0,
+              "lf_only": 848
+            }
+          }
+          JSON
+          [[ "$GITHUB_REPOSITORY" == z2net/bffi-rs ]]
+          [[ "$GITHUB_REF" == refs/heads/review/w16-log-diagnostic ]]
+
+      - name: Compare raw W16 job log
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import codecs
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          path = Path("diagnostic.json")
+          report = json.loads(path.read_bytes())
+          command = ["gh", "api", "repos/z2net/bffi-rs/actions/jobs/160356687471/logs"]
+          try:
+              with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
+                  body, error = Path(tmp, "body"), Path(tmp, "error")
+                  with body.open("xb") as out, error.open("xb") as err:
+                      result = subprocess.run(command, stdout=out, stderr=err, timeout=180)
+                  if result.returncode:
+                      status = re.search(rb"\(HTTP (\d{3})\)\s*$", error.read_bytes(), re.M)
+                      if status:
+                          code = status[1]
+                          if code in (b"401", b"403"):
+                              report["status"] = "ACCESS_DENIED"
+                          elif code == b"404":
+                              report["status"] = "NOT_FOUND"
+                  else:
+                      raw = body.read_bytes()
+                      crlf = raw.count(b"\r\n")
+                      report["actual"] = {
+                          "bytes": len(raw),
+                          "sha256": hashlib.sha256(raw).hexdigest(),
+                          "utf8_bom": raw.startswith(codecs.BOM_UTF8),
+                          "crlf": crlf,
+                          "lf_only": raw.count(b"\n") - crlf,
+                      }
+                      report["matches"] = {
+                          key: report["actual"][key] == value
+                          for key, value in report["expected"].items()
+                      }
+                      stamp = rb"(?:\xef\xbb\xbf)?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z "
+                      if re.match(stamp, raw) and b"51867542963" in raw:
+                          report["status"] = "SUCCESS"
+          except (OSError, subprocess.TimeoutExpired):
+              pass
+
+          safe = json.dumps(report, sort_keys=True)
+          pending = path.with_suffix(".tmp")
+          pending.write_text(safe + "\n")
+          pending.replace(path)
+          print(safe)
+          if report["status"] != "SUCCESS" or not all(report["matches"].values()):
+              raise SystemExit(1)
+          PY
+
+      - name: Upload safe report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: w16-log-diagnostic
+          path: diagnostic.json
+          if-no-files-found: error

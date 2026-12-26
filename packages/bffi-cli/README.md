@@ -1,7 +1,12 @@
 # @z2net/bffi-cli
 
+ABI and schema v1 are the default stability candidate in the 0.x series.
+For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+
+**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the minimum runtime target. Run `bffi init`, `bffi build` and `bffi check` from the project directory. Regenerate bindings with the matching loader after an upgrade. Only build trusted Cargo projects.
+
 Bun-only CLI for [bffi-rs](https://github.com/z2net/bffi-rs):
-scaffold, build, validate, generate, package and fetch native modules
+scaffold, inspect, build, validate, generate, package and fetch native modules
 through the [`@z2net/bffi`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi)
 pipeline. **The CLI is a thin wrapper** - every command delegates to
 the library; this document describes what each command actually does,
@@ -15,7 +20,7 @@ the flags, and the exit-code contract.
 
 ```sh
 bun add -d @z2net/bffi-cli      # installs the `bffi` executable
-bunx bffi --help                # or run without installing
+bun bffi --help                 # run the local executable
 ```
 
 The `bin` entry is `bin/bffi.ts` with a `#!/usr/bin/env bun` shebang -
@@ -40,7 +45,7 @@ the same numeric check `@z2net/bffi` enforces at import.
 ### `bffi init` - scaffold a project
 
 ```
-bffi init [--root <dir>] [--module <m>] [--crate-name <n>] [--binary <b>]
+bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]
 ```
 
 Creates `.bffi/bffi.json` (defaults: `module = "native"`,
@@ -50,42 +55,85 @@ Rust crate:
 
 - `Cargo.toml` - `cdylib + rlib`, the `emit-json` binary
   (`<binary>_emit_json`), and a single crates.io dependency on
-  `bffi` (the facade crate re-exports the macros and the runtime
-  ABI);
-- `src/lib.rs` - one sample `#[bffi::bffi]` function to replace;
+  `bffi` pinned to the CLI's runtime dependency version (the facade crate
+  re-exports the macros and runtime ABI); the library name matches
+  `crate.binary`;
+- `src/lib.rs` - one sample `#[bffi::bffi]` function and the runtime ABI
+  handshake generated from the same descriptor;
 - `src/module_def.rs` - the single `ModuleDef` aggregation (THE
   source of the loader JSON);
-- `src/bin/emit_json.rs` - writes `.bffi/bffi.api.json` from the
-  aggregation;
-- a crate-local `.gitignore` (generated working files stay out of
-  git; the config is committed).
+- `src/bin/emit_json.rs` - writes loader JSON from the aggregation to the
+  output path supplied by the pipeline; `crate.emitJsonBin` selects it;
+- ignore files for the crate target and generated files under the project
+  root's `.bffi/`. Existing ignore files stay unchanged.
 
-Refuses to overwrite an existing config (`2`).
+Refuses to overwrite an existing config or Rust source (`2`). Run
+`bun bffi build` from the project root after scaffolding.
 
 ### `bffi build` - compile the crate
 
 ```
-bffi build [--config <p>] [--root <d>]
+bffi build [--config <p>] [--skip-build] [--debug]
 ```
 
-Spawns `cargo build --release -p <crate.name>` from the project root,
-streaming output through. `debug: true` in the config forwards
+Spawns `cargo build --release --manifest-path <crate.dir>/Cargo.toml
+-p <crate.name>` from the project root, even if the root has no Cargo.toml.
+Both Cargo and artifact resolution use `crate.targetDir` relative to the
+project root, or `<crate.dir>/target` by default. When `crate.emitJsonBin`
+is set, runs that binary after compilation, passing the absolute
+`.bffi/<files[0]>` output path. Crates without it retain their own
+`build.rs` or custom JSON-generation workflow. Generates the typed
+module and probes the library via the runtime ABI handshake.
+`--skip-build` skips both Cargo subprocesses. Output streams through. `debug: true` in the config forwards
 `BFFI_DEBUG=1` to the subprocess (Rust debug shims skip the
 `catch_unwind` boundary - panics abort instead of converting).
 Non-zero cargo exit => `2`.
 
+### bffi inspect
+
+```sh
+bffi inspect .bffi/bffi.api.json
+bffi inspect before.json --compare after.json --json
+bffi inspect .bffi/bffi.api.json --library ./trusted.so --json
+bffi inspect --v2 --typed bounded.json --json
+bffi inspect --v2 bounded.json --compare next.json
+bffi inspect --v2 bounded.json --compare-v1 legacy.json
+bffi inspect --v2 --typed bounded.json --library ./trusted.so --json
+```
+
+The experimental `--v2` reader accepts canonical bounded-1 files. Add
+`--typed` to require typed entrypoints. Without `--library` runtime support
+is unknown. A successful trusted probe verifies versions, capabilities and
+the digest. Cross-schema comparisons cover only common function transports
+and the module name. See the inspector contract below for details.
+
+The default command reads trusted local schema v1 files to list exports, JS types, ABI slots,
+version and optional hash. Native loading is disabled by default. Explicit
+`--library` executes trusted code against the first manifest after validating
+both files. A library can stay mapped. Never use it to authenticate a file.
+
+JSON version 1 includes `command`, `ok`, `libraryCheck` (unchecked, abi-only
+or abi-and-hash), `manifest`, `declarations`, `expected`, `features` and
+`comparison`. A comparison keeps `equal` and display strings in `changes`
+and adds `structuredChanges` with paths, values and review classifications.
+`verification` mirrors `libraryCheck` on success. Failures have `stage`,
+`verification` and `error`. Schema v1 has `rustSignatures: null`.
+See the [inspector contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/ABI-INSPECTOR.md).
+Classifications cannot establish binary compatibility. Exit 0 means success, 1 means usage and 2 means a
+difference or failure. Reports can include user-supplied documentation.
+
 ### `bffi check` - validate WITHOUT building
 
 ```
-bffi check [--config <p>] [--root <d>]
+bffi check [--config <p>] [--root <d>] [--json] [--diff]
 ```
 
-Runs four checks, one line each (`ok   name - detail` / `FAIL ...`):
+Runs up to four checks, one line each (`ok   name - detail` / `FAIL ...`):
 
 1. **config** - `.bffi/bffi.json` loads and passes schema validation;
 2. **loader JSON** - `.bffi/<files[0]>` exists and validates
    (schema v1);
-3. **api.gen.ts** - the generated module exists (skipped with
+3. **api.gen.ts** - the generated module matches the current manifest (skipped with
    `generate.apiGen: false`);
 4. **artifact** - the cdylib exists at the resolved path
    (`libraryPath` from the config, else
@@ -97,7 +145,7 @@ dimension printed.
 ### `bffi doctor` - check + environment
 
 ```
-bffi doctor [--config <p>] [--root <d>]
+bffi doctor [--config <p>] [--root <d>] [--json] [--diff]
 ```
 
 Everything `check` does, plus:
@@ -111,7 +159,7 @@ Everything `check` does, plus:
 ### `bffi codegen` - loader JSON to typed TS
 
 ```
-bffi codegen [--config <p>] [--root <d>]
+bffi codegen [--config <p>] [--root <d>] [--json] [--diff]
 ```
 
 Renders `.bffi/api.gen.ts` from the loader JSON: a deterministic
@@ -178,7 +226,7 @@ Build locally from the repo root:
 
 ```sh
 bun run compile:cli              # current host target only (default)
-bun scripts/compile-cli.ts --all # every shipped target
+bun run compile:cli --all # every shipped target
 ```
 
 Output lands in `target/compiled/bffi-<triple>[.exe]` (gitignored),
@@ -220,3 +268,45 @@ cross targets stay unverified until they are run on their platform.
 ## License
 
 MIT - see [LICENSE](./LICENSE).
+
+## Diagnostic contract
+
+Run `bffi check --root . --json --diff` for a static check. An explicit
+`--config` must point to `<project>/.bffi/bffi.json` for check, doctor and
+build. Check reads files, verifies schema, ABI declarations, feature settings
+and artifact presence. Actual symbol and hash comparison requires loading
+a trusted library during build or import. Doctor executes the configured
+Cargo version command. Run it only on trusted projects.
+
+For check and doctor, `--json` writes one object to stdout on completed
+diagnostics, including failed checks. Version 1 has this shape.
+
+```ts
+type Report = {
+  version: 1
+  command: "check" | "doctor"
+  ok: boolean
+  checks: {
+    id: "bun" | "cargo" | "config" | "manifest" | "generated" | "artifact" | "project"
+    name: string
+    ok: boolean
+    detail: string
+  }[]
+}
+```
+
+Branch on `version`, `id` and `ok`. Ignore additional keys. Order, labels
+and detail text can change. Dependent checks can be absent when inputs
+are invalid. Exit codes remain 0 for success, 1 for usage and 2 for
+input or environment failure. Startup or usage errors can precede a report.
+
+`--diff` prints the first changed line and up to five hunk coordinates
+(current → expected) without source text. With over 4096 combined lines,
+missing Bun.diff or a diff failure it prints just the line. Above 64 KiB
+per input the comparison still works and the diff summary is omitted.
+
+`bffi build --debug` traces stages and Cargo execution on stderr.
+Debug mode forwards `BFFI_DEBUG=1` to build children. Common credentials
+are masked in CLI diagnostics. Paths and module names remain visible.
+Review logs before sharing, especially arbitrary tool output and native
+messages. Never put credentials in project names or paths.

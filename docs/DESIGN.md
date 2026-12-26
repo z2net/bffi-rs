@@ -39,11 +39,18 @@ flowchart LR
 
 **Rust side, bottom-up.** The published crate `bffi` contains the whole stack as feature-gated modules with the pre-merge names preserved (`bffi::bffi_core`, `bffi::bffi_types`, ...): `bffi-core` is the foundation (generational handles, the object registry, the boundary policy); above it `bffi-error` (the `BffiError` -> JS Error mapping), `bffi-types` (conversions, SIMD UTF-8, the shared wire codec), `bffi-object` (ObjectWrap), `bffi-callback` (two-direction callbacks and the generic callback ABI), `bffi-event-loop` (queue and drains), `bffi-async` (Rust futures as JS Promises), `bffi-dts` (descriptor IR and renderers), `bffi-build` (runtime ABI exports and the loader JSON). The separate proc-macro crate `bffi-macros` (physically unavoidable: a proc-macro cannot live inside a normal crate) provides `#[bffi]`, `#[bffi_async]` and the class macros, sharing internals in its `support`/`class` modules. The facade re-exports everything flat, plus the `core`/`types`/`dts`/`object`/`build`/`r#async` namespaces the macro expansions name by default. `bffi-native` is the reference cdylib.
 
-**JS side.** `@z2net/bffi` (packages/bffi) is the config-driven pipeline - cargo build, loader JSON, generated TypeScript, dlopen - plus the typed runtime loader. `@z2net/bffi-cli` (packages/bffi-cli) is the `bffi` CLI: init, build, check, doctor, codegen, pack, fetch. `@z2net/bffi-native` (packages/native) is the published reference native module family.
+**JS side.** `@z2net/bffi` (packages/bffi) is the config-driven pipeline - cargo build, loader JSON, generated TypeScript, dlopen - plus the typed runtime loader. `@z2net/bffi-cli` (packages/bffi-cli) is the `bffi` CLI: init, inspect, build, check, doctor, codegen, pack, fetch. `@z2net/bffi-native` (packages/native) is the published reference native module family.
 
 **How an export travels.** Every annotated item produces two things at compile time: a thin C shim with one uniform ABI shape (status plus out-parameter) and a descriptor. The descriptors aggregate into a single module definition per crate; that aggregation is the complete machine-readable truth about the exports. Because the schema is complete, the JS side drives everything generically - symbol lookup, argument marshalling, result and error decoding - with no hand-written bindings.
 
 ## 4. Safety model
+
+The stability candidate is the default ABI and schema v1 surface. Keep
+metadata validation shared between loader, generator and Inspector. A
+previous v1 descriptor can omit ABI version, exports hash and the optional
+type tables. The loader still negotiates ABI compatibility with the library.
+See [type evidence](TYPE-SUPPORT.md) and the
+[calling convention](../crates/bffi/CALLING-CONVENTION.md).
 
 These are invariants, not implementation details:
 
@@ -54,9 +61,39 @@ These are invariants, not implementation details:
 | Generational handles + type tags. | A stale or mistyped handle can never reach a reused slot or the wrong type. |
 | Every `extern "C"` body runs under the boundary policy: bare in debug (for debuggability), `catch_unwind` in release. | The artifact is a cdylib loaded **into** the Bun process - an abort kills the host. Panics become JS errors in production and never cross as undefined behavior. |
 | UTF-8 is the canonical boundary encoding. | One string contract; `bun:ffi` cstrings stay well-defined. |
-| The public Rust API is 100% safe. | `unsafe` exists only inside the crates, behind reviewed doors. |
+| Ordinary Rust APIs are safe; raw callback addresses require explicit `unsafe`. | A raw trampoline cannot be validated by Rust; callers must guarantee its ABI, owning thread and lifetime. |
 | Errors are values: `BffiError` = code + message + source; domain errors convert losslessly. | The JS side drains them into `Error` with `cause` - failures are structured, never silent. |
 | Stable E-codes for macro diagnostics. | Macros must fail with readable, greppable errors, not token soup. |
+
+### V1 synchronous calls and buffer ownership
+
+The generic loader owns one out slot per synchronous wrapper that has
+an out parameter, including constructors, methods and getters. A
+reentrant invocation borrows an uncached temporary slot. The wrapper
+extracts the result before releasing the slot and decodes that value
+outside the lease. The persistent payload footprint is 1–8 bytes plus
+one typed array per eligible wrapper. Void calls need no slot. Task
+and stream starts keep their call-local storage.
+
+The default transient-buffer reader queries length, copies from the
+native view and releases the handle. Rebuild with the current
+`bffi_runtime_abi!`, update the JS runtime and regenerate bindings to use
+`{ bufferCopyRelease: true }` with `createApi` or `createApiFromJson`.
+The extended reader validates length and prepares the final JS array
+before transferring ownership to the native copy-and-release export.
+It preserves owned results and the ordinary ABI/version/hash handshake.
+Before replacing a rebuilt library with W15, turn the option off in all
+callers. [ABI contract](../crates/bffi/CALLING-CONVENTION.md#5-runtime-exports-generated-by-bffi_runtime_abi)
+
+`invokeCallback` borrows encoder scratch only for the synchronous
+JavaScript-to-Rust call. Each FfiLib in each JS runtime retains up to
+four idle backing buffers, at most 16 KiB each and 64 KiB in total.
+Active leases are exclusive, and disposal clears idle scratch and
+discards later returns. Public encoders return owned arrays.
+
+The W16 candidate also routes only transient buffer tag `0x0401` through
+a published Registry entry. Acceptance of this change depends on the
+isolated load benchmark. [ADR W16](adr/ADR-W16.md)
 
 ## 5. Async & event loop model
 
@@ -68,11 +105,45 @@ JavaScript runs on one thread **per isolate**. Three roles cooperate around it:
 
 Task resolution and callback invocations that originate off a JS thread are **delivered, not executed**: they are enqueued and run on a JS thread while it drains. A call made from the wrong thread is rejected (marshalled through the queue), never smuggled onto JavaScript. Deliveries whose target is a specific isolate (its `JSCallback` trampolines: JS-bound callbacks, stream wakes, async resolvers) are **targeted** to the owning thread's slot queue - a job never crosses an isolate boundary.
 
+**Session shutdown.** [manageSession](SESSION-LIFECYCLE.md) shares the
+library disposer and admission state for a symbol table in one isolate.
+The owner starts calls synchronously and explicitly pumps completion.
+A closed session confirms tracked JS cleanup only. Native workers and
+other isolates may still be active. Class instances retain separate owners.
+
+**Stream wake lifetime.** Every wake registration is an owner-thread
+revocable token. Replacement, explicit drop, and observed terminal
+results invalidate any queued deliveries before a JS trampoline can
+be closed. The C ABI advertises this guarantee with the additive
+`bffi_stream_set_wake_v2` export; older native binaries use the existing
+bounded polling fallback. Terminal stream slots are reclaimed rather
+than retaining tombstones indefinitely. JS iterators keep their own
+completion state.
+
 The drain is an **explicit contract**: the embedding code pumps (or runs the loop) when it chooses - typically on a documented periodic pattern. The framework never installs hidden timers or pumps implicitly. Cancellation is cooperative - a cancelled task is dropped at its next poll - and timeouts are first-class combinators. Tokio is an opt-in executor choice, not a requirement.
+
+The executor serializes ready/parked/polling transitions under one scheduler lock: a wake during polling stays recorded until the pending future is published, and cancellation removes the entry so a pending return cannot republish it. Future polling and destruction occur outside that lock. An attached task's handle is retired when its terminal outcome is transferred to a one-shot delivery job, while an unattached outcome remains available for late attachment. A Rust caller that will not attach must call `discard(handle)` to retire the handle and cancel a running task. A raw resolver attachment is unsafe on Rust's side; the JS loader keeps the trampoline pair alive until delivery has returned, then closes both at a subsequent macrotask. Disposing an API requests cancellation for attached tasks; callers must still drain the event loop until outstanding promises settle. Stopped loops and departed isolates cannot deliver queued results.
 
 ## 6. TypeScript & codegen model
 
 **Descriptors are the single source of truth.** One aggregation per crate flows into a canonical, deterministic loader JSON (schema v1), from which a deterministic renderer produces the typed TypeScript module with exact types. Generated files are byte-stable: safe to commit, safe to diff.
+
+For CLI-scaffolded crates, `crate.emitJsonBin` names a Cargo binary
+that writes the aggregation to the output path passed by the pipeline.
+Cargo selects the configured manifest explicitly, and the same target
+directory is used for compilation and artifact lookup. Loader JSON
+belongs under the project's `.bffi/`, even if the Rust crate is nested.
+The runtime ABI macro and descriptor emitter use the same `ModuleDef`,
+so the exports-hash handshake verifies the generated pair. Existing
+crates can omit the emitter field and retain their own build script.
+
+Both factories call `initializeLib` before exposing functions. Task and
+stream descriptors select their ABI groups, including class methods.
+Explicitly disabling a required group fails before a native call. The
+hash detects drift between trusted build outputs. It does not authenticate
+the binary. Dispose cancels attached tasks and releases streams and
+registered callbacks. The library remains mapped. Release individual
+class instances separately with `using` or `release()`.
 
 There are no hand-written bindings. When descriptors and generated files disagree, `bffi check` fails - drift is a build error, not a runtime surprise.
 
@@ -84,7 +155,7 @@ Distribution is **platform npm packages**, napi-rs style:
 - Every artifact follows one naming convention, and `resolvePlatformBinary` maps platform -> package -> binary path. `bffi pack` assembles a platform package from a built cdylib.
 - Platform packages are published **first** (or together with) the base package; a partial matrix is visible at install time, not discovered at runtime.
 
-Supported targets are seven 64-bit triples: `win32-x64-msvc`, `linux-x64-gnu`, `linux-x64-musl`, `linux-arm64-gnu`, `linux-arm64-musl`, `darwin-x64`, `darwin-aarch64`. There are no 32-bit targets.
+Supported targets are eight 64-bit triples: `win32-x64-msvc`, `win32-arm64-msvc`, `linux-x64-gnu`, `linux-x64-musl`, `linux-arm64-gnu`, `linux-arm64-musl`, `darwin-x64`, `darwin-aarch64`. There are no 32-bit targets.
 
 ## 8. Examples as executable specifications
 
@@ -117,8 +188,8 @@ Accepted decisions, one line each:
 | Event loop | Explicit pump/run contract; deliveries execute on the JS thread. |
 | TypeScript | Descriptors are the single source of truth; deterministic generation; schema v1. |
 | Distribution | Platform npm packages over a monolithic binary; exact pins. |
-| Toolchain | Bun >= 1.4.2 (enforced); Rust 1.98.0 (pinned). |
-| Targets | 64-bit only (seven triples); no 32-bit for now. |
+| Toolchain | Bun >= 1.4.2 (runtime); Bun 1.5.0 (development/release); Rust 1.98.0 (pinned). |
+| Targets | 64-bit only (eight triples); no 32-bit for now. |
 | Diagnostics | Stable E-codes for macro errors. |
 | Native-thread callbacks | `invoke_wait` marshals a callback onto the JS thread and waits with a mandatory timeout (`Timeout = 15`); the JS thread must pump. |
 | Option values | `Option` crosses the wire as `TAG_UNIT` (fields, returns, async); nested `Option<Option<T>>` is rejected. |
@@ -138,3 +209,34 @@ Accepted decisions, one line each:
 
 - GitHub Issues / Discussions
 - Email: **contact@z2net.com**
+
+## Native error diagnostics
+
+The JS type `BffiNativeError` extends `Error` structurally. Check the
+optional `code`, variant `name`, `payload` and `nativeStack` after narrowing
+the caught value. Native status takes priority over an optional user code.
+The optional `stage` identifies `async.attach`, `async.reject` or `stream.next`.
+Async rejection carries text only in this ABI. Synchronous rich error fields
+are read independently when their accessors exist. The JS metadata adds
+no required C symbols. Payloads can contain bigint and application data.
+Avoid logging them wholesale.
+
+## Development tools
+
+`inspect` canonicalizes both local schema files before an optional first-file
+handshake via initializeLib. It compares metadata including documentation
+and declaration order. Schema v1 carries ABI slots and JS-facing types,
+with no Rust source signatures. Hash equality cannot authenticate a binary.
+
+The [inspector](ABI-INSPECTOR.md), generator and plugin share the schema
+[validator](WIRE-VALIDATION.md). It checks transport types and follows named
+fields and enum payloads. A sequence can break a layout cycle. A handle
+alone leaves payload identity ambiguous. Review classifications are hints.
+
+The [plugin](BUN-PLUGIN.md) requires explicit trust. A registry maps exact
+aliases to Cargo projects. The original `bffi:local` form maps to one entry.
+Only imported modules build. The consumer opens each sidecar with `open()`
+and can opt into the callback ABI through `openCallbacks()`. Each isolate
+owns its own handles. The [profiling driver](../scripts/profiling/README.md)
+runs bounded host workers. Its report schema 2 evolves independently of
+loader schema 1 and the native ABI.

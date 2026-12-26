@@ -1,0 +1,34 @@
+# A shared pre-publication gate. Runs again on the exact candidate commit;
+# a green CI result from an earlier branch revision is never enough.
+name: release-check
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check release tag and published GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          python3 .github/scripts/check-release.py --tag "$GITHUB_REF_NAME"
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft,tagName --jq 'if .isDraft then "" else .tagName end')" = "$GITHUB_REF_NAME"
+
+
+  ci:
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+    with:
+      force-full: true

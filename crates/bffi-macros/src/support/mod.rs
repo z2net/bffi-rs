@@ -45,6 +45,7 @@ pub mod abi;
 pub mod classify;
 pub mod codegen;
 pub mod diagnostics;
+pub(crate) mod evidence;
 pub mod kind;
 pub mod paths;
 pub mod util;

@@ -1,0 +1,134 @@
+name: release-platform
+on:
+  workflow_call:
+    inputs:
+      staging:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest,       triple: win32-x64-msvc,   artifact: bffi_native.dll,   pkg: bffi-native-win32-x64-msvc }
+          - { os: windows-11-arm,       triple: win32-arm64-msvc, artifact: bffi_native.dll,   pkg: bffi-native-win32-arm64-msvc }
+          - { os: ubuntu-latest,    triple: linux-x64-gnu,    artifact: libbffi_native.so, pkg: bffi-native-linux-x64-gnu }
+          - { os: ubuntu-latest,    triple: linux-x64-musl,   artifact: libbffi_native.so, pkg: bffi-native-linux-x64-musl,   target: x86_64-unknown-linux-musl, musl: "true" }
+          - { os: ubuntu-24.04-arm, triple: linux-arm64-gnu,  artifact: libbffi_native.so, pkg: bffi-native-linux-arm64-gnu }
+          - { os: ubuntu-24.04-arm, triple: linux-arm64-musl, artifact: libbffi_native.so, pkg: bffi-native-linux-arm64-musl, target: aarch64-unknown-linux-musl, musl: "true" }
+          - { os: macos-latest,     triple: darwin-aarch64,   artifact: libbffi_native.dylib, pkg: bffi-native-darwin-aarch64 }
+          # Publishing keeps the Xcode cross build on arm64.
+          # Staging uses the same package row on Intel for real execution.
+          - { os: macos-latest,     triple: darwin-x64,       artifact: libbffi_native.dylib, pkg: bffi-native-darwin-x64, target: x86_64-apple-darwin, staging-os: macos-15-intel }
+    name: build-platform (${{ matrix.triple }})
+    runs-on: ${{ inputs.staging && (matrix.staging-os || matrix.os) || matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up the pinned Rust toolchain
+        run: rustup toolchain install 1.98.0 --profile minimal
+
+      - name: Install musl tools (musl cdylib linker)
+        if: matrix.musl == 'true'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Add the cross target
+        if: matrix.target != ''
+        run: rustup target add ${{ matrix.target }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      # The `bffi pack` step runs the CLI, which imports `@z2net/bffi`.
+      # Without an install, bun's auto-install would fetch the LATEST
+      # PUBLISHED version from the registry - the PREVIOUS release
+      # (0.2.0 is published by this very run). The lockfile resolves
+      # `@z2net/bffi` to the WORKSPACE package, so the CLI runs the
+      # sources being released.
+      - name: bun install
+        run: bun install --frozen-lockfile
+
+      - name: Build the release cdylib
+        id: build
+        shell: bash
+        env:
+          # musl targets default to crt-static, and rustc drops the
+          # cdylib for a statically-linked musl target; dynamic musl
+          # linking is exactly what a platform .so needs.
+          RUSTFLAGS: ${{ matrix.musl == 'true' && '-C target-feature=-crt-static' || '' }}
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            bun run build:native --target ${{ matrix.target }}
+          else
+            bun run build:native
+          fi
+
+      - name: Assemble the platform package (bffi pack)
+        id: pack
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            ARTIFACT="target/${{ matrix.target }}/release/${{ matrix.artifact }}"
+          else
+            ARTIFACT="target/release/${{ matrix.artifact }}"
+          fi
+          bun run bffi pack \
+            --src "$ARTIFACT" \
+            --triple ${{ matrix.triple }} \
+            --name @z2net/bffi-native \
+            --binary bffi_native \
+            --out platform
+
+      - name: Validate packed package version and name
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.pkg }}
+        run: |
+          bun -e 'const p = await Bun.file("platform/" + process.env.PACKAGE + "/package.json").json(); const root = await Bun.file("package.json").json(); if (p.name !== "@z2net/" + process.env.PACKAGE || p.version !== root.version) throw Error("packed package name/version mismatch")'
+
+      - name: Stage tarballs and run the compatible installed consumer
+        if: inputs.staging
+        shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          BINARY: ${{ matrix.artifact }}
+          PACKAGE: ${{ matrix.pkg }}
+        run: bun --no-install .github/scripts/staged-platform.ts stage "$TRIPLE" "$BINARY" "platform/$PACKAGE" > target/rc-platform.json
+
+      - name: Record unexecuted RC stages after build or pack failure
+        if: always() && inputs.staging
+        shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          BUILD: ${{ steps.build.outcome }}
+          PACK: ${{ steps.pack.outcome }}
+        run: |
+          if [ ! -s target/rc-platform.json ]; then
+            mkdir -p target
+            printf '{"checkoutSha":"%s","triple":"%s","buildOutcome":"%s","packageAssemblyOutcome":"%s","runtime":"NOT RUN"}\n' "$GITHUB_SHA" "$TRIPLE" "$BUILD" "$PACK" > target/rc-platform.json
+          fi
+
+      - name: Upload RC platform evidence
+        if: always() && inputs.staging
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-${{ matrix.pkg }}
+          path: target/rc-platform.json
+          if-no-files-found: error
+
+      - name: Upload platform payloads (all builds must succeed first)
+        if: ${{ !inputs.staging }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-${{ matrix.pkg }}
+          path: platform/${{ matrix.pkg }}
+          if-no-files-found: error

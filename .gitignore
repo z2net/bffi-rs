@@ -13,6 +13,9 @@ node_modules/
 *.log
 # pattern-A platform packages are assembled artifacts (bffi pack)
 packages/native/platform/
+/platform/
+# Local CI planner imports
+/.github/scripts/__pycache__/
 
 # ===== OS =====
 .DS_Store

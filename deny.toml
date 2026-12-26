@@ -3,11 +3,8 @@
 # https://embarkstudios.github.io/cargo-deny/
 
 [advisories]
-# Schema v2: RUSTSEC vulnerabilities are always hard errors (there is no
-# `vulnerability` level anymore); unmaintained/unsound/yanked advisories
-# surface as warnings by default - the scope keys take
-# "all" | "workspace" | "transitive" | "none", not lint levels, so they
-# are intentionally left at their defaults.
+# Vulnerabilities block CI. Keep cargo-deny's default workspace scope
+# for unmaintained and unsound advisories. cargo audit reports separately.
 version = 2
 yanked = "warn"
 

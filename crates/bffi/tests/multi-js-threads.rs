@@ -105,7 +105,9 @@ impl Drop for Isolate {
 /// of a correctly-routed delivery.
 fn bind_on(isolate: &Isolate) -> bffi::Handle {
     isolate.on_thread(|| {
-        bind_js_callback(CallbackSig::new(ValueType::I32, &[ValueType::I32]), 0).expect("bind ok")
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        unsafe { bind_js_callback(CallbackSig::new(ValueType::I32, &[ValueType::I32]), 0) }
+            .expect("bind ok")
     })
 }
 

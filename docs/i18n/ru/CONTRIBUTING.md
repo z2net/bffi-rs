@@ -1,5 +1,9 @@
 # Как внести вклад в bffi-rs
 
+В bffi линия Bun 1.5.x обозначена LTS. Разработка, обязательный CI и выпуск
+используют 1.5.0. Bun 1.4.x начиная с 1.4.2 поддерживается по возможности
+(BE), без отдельной реализации. Это политика bffi.
+
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) | **[Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/CONTRIBUTING.md)** | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/CONTRIBUTING.md)
 
 Спасибо за ваш интерес к внесению вклада.
@@ -20,34 +24,31 @@
 ### Требования
 
 - **Rust / Cargo 1.98.0** (зафиксирован)
-- **Bun >= 1.4.2**
+- **Bun 1.5.0** для разработки и CI (минимум рантайма — 1.4.2)
 - Git
 
 ```bash
 # Установка / выбор тулчейна Rust
 rustup toolchain install 1.98.0
-rustup default 1.98.0
 
 # Клонирование
 git clone https://github.com/z2net/bffi-rs.git
 cd bffi-rs
 
 # JS-инструментарий
-bun install
+bun install --frozen-lockfile
 ```
 
 ### Полезные команды
 
-```bash
-bun run lint          # oxlint
-bun run typecheck     # проверка TypeScript
-bun run build         # собирает эталонную cdylib (release)
-bun run test:js       # прогоняет юнит-тесты пакетов (bun test packages)
-bun run ci            # полный CI-паритет: lint, typecheck, fmt, clippy, тесты, JS-тесты
-cargo fmt
-cargo clippy
-cargo check
-cargo test
+Для разработки из корня репозитория используйте [таблицу команд](../../CONTRIBUTING.md#useful-commands).
+Сборка создаёт cdylib, метаданные и target/reference.gen.ts.
+
+```sh
+bun run check
+bun run fmt:check
+bun run ci
+bun run test:native
 ```
 
 ---

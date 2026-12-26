@@ -19,7 +19,7 @@
   "engines": {
     "bun": ">=1.4.2"
   },
-  "packageManager": "bun@1.4.2",
+  "packageManager": "bun@1.5.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

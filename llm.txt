@@ -1,0 +1,17 @@
+# bffi-rs
+
+Bun-only Rust FFI bindings. ABI and schema v1 are the default stability
+candidate in the 0.x series. Bounded-1 v2, owner-v1 and E1 are experimental.
+
+- [Getting started](README.md)
+- [Type evidence and compatibility](docs/TYPE-SUPPORT.md)
+- [C ABI](crates/bffi/CALLING-CONVENTION.md)
+- [Resource ownership and Worker sessions](docs/SESSION-LIFECYCLE.md)
+- [Build plugin and trust requirements](docs/BUN-PLUGIN.md)
+- [CI, platforms and runtime policy](docs/CI-CD.md)
+- [Runtime diagnostics and v1 buffer transport](docs/RUNTIME-DIAGNOSTICS.md)
+- [Practical agent guide](llm.md)
+
+Packages are @z2net/bffi, @z2net/bffi-cli and @z2net/bffi-native.
+Development pins Bun 1.5.0 and Rust 1.98.0. See the CI runtime policy for
+Bun 1.4.x best effort support. Only load trusted native libraries.

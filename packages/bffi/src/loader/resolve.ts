@@ -22,10 +22,7 @@
 
 /** The napi-rs style triple of the RUNNING platform. Throws for
  * platforms bffi does not ship. */
-export function platformTriple(
-  platform: string = process.platform,
-  arch: string = process.arch,
-): string {
+export function platformTriple(platform: string = process.platform, arch: string = process.arch): string {
   const key = `${platform}-${arch}`;
   switch (key) {
     case "win32-x64":
@@ -79,13 +76,8 @@ export interface ResolveOptions {
 
 /** Applies the libc override to a base triple: `"musl"` swaps the
  * gnu suffix for musl on linux triples. */
-export function tripleWithLibc(
-  triple: string,
-  libc: "auto" | "glibc" | "musl",
-): string {
-  return libc === "musl" && triple.startsWith("linux-")
-    ? triple.replace("-gnu", "-musl")
-    : triple;
+export function tripleWithLibc(triple: string, libc: "auto" | "glibc" | "musl"): string {
+  return libc === "musl" && triple.startsWith("linux-") ? triple.replace("-gnu", "-musl") : triple;
 }
 
 /** The directory part of a resolved module path: everything before
@@ -140,10 +132,7 @@ async function assertIntegrity(pkgName: string, pkgDir: string, binaryPath: stri
  * Throws a clear error when the platform package is not installed
  * (optional dependencies can be skipped by package managers).
  */
-export async function resolvePlatformBinary(
-  base: string,
-  options: ResolveOptions,
-): Promise<string> {
+export async function resolvePlatformBinary(base: string, options: ResolveOptions): Promise<string> {
   const triple = options.triple ?? tripleWithLibc(platformTriple(), options.libc ?? "auto");
   if (options.binary === undefined || options.binary.length === 0) {
     throw new Error(
@@ -161,8 +150,9 @@ export async function resolvePlatformBinary(
   } catch (error) {
     throw new Error(
       `native package ${packageName} is not installed or failed to resolve ` +
-        `(${String(error)}). Install it explicitly or pass an absolute ` +
-        `library path instead.`,
+        `from ${from} (${String(error)}). Check that the pinned platform version is available ` +
+        `and optional dependencies are enabled. If the lockfile lacks the platform package, ` +
+        `retry in a clean project and review dependency changes before updating the lockfile.`,
       { cause: error },
     );
   }

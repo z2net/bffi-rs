@@ -63,7 +63,7 @@ Both variants are generated under `#[cfg(debug_assertions)]` /
 | ------------------------------ | --------------------------------------------------- | ----- |
 | `()`                           | `-> ErrorCode`                                      | no out-parameter |
 | primitive / `i64` / `u64`      | `-> ErrorCode` + trailing out-param `__ret: *mut T` | null `__ret` -> `ErrorCode::NullPointer` (no UB) |
-| `String`, `Vec<u8>`, `CopiedBuf`, `Option` of these | `-> u64` handle into the buffer table | JS reads via `bffi_buffer` / `bffi_buffer_length`, releases via `bffi_types_free`; `0` = failure (`Option::None` or table error) |
+| `String`, `Vec<u8>`, `CopiedBuf`, `Option` of these | `-> u64` handle into the buffer table | JS reads and releases via the default or opt-in transport in §5. Zero on success represents `Option::None`. A nonzero handle can hold zero bytes. Table failures return a nonzero status |
 | record / enum / `Vec<T>` / `Vec<Vec<u8>>`, `Option` of a record or sequence | `-> u64` handle into the buffer table (wire-encoded payload) | the payload is one complete `[tag][payload]` wire record; `0` = `None` (the same empty-buffer convention) |
 | `Result<T, E>`                 | like `T`; on `Err` returns the converted error's `status_u32()` (a derived user code 0x1000-0xFFFF replaces 13) | `E: Into<BffiError>`; the rich error (variant/payload) drains through the last-error channel (§11) |
 
@@ -97,6 +97,26 @@ pre-encoded composite record, byte-identical to the sync channel).
 | `bffi_buffer`            | `(h: u64) -> *const u8` | pointer to the bytes, valid until `bffi_types_free` |
 | `bffi_buffer_length`     | `(h: u64) -> u64`       | byte length |
 | `bffi_types_free`        | `(h: u64) -> u32`       | `ErrorCode` value: `0` = Ok, `4` = InvalidHandle |
+
+The optional export `bffi_buffer_copy_release_v1(h: u64, destination:
+*mut u8, capacity: u64) -> u32` is emitted by both runtime macro forms.
+Request it before opening the library using `{ bufferCopyRelease: true }`.
+The reader first queries length, validates it against the caller's limit
+and prepares a JS-owned destination. JS releases the handle if preparation
+fails. Once the copy call begins, native code owns any valid transient
+buffer handle and releases it on all return paths. The caller must provide
+a live writable range of at least `capacity` bytes, with exclusive access
+and no overlap with the source during the synchronous call. A zero-length
+payload permits null and still consumes the handle.
+
+Invalid or foreign handles return `InvalidHandle` (4) without consuming
+another entry. For a valid handle, insufficient capacity returns
+`BufferTooSmall` (10) and a null destination for nonempty bytes that fit
+returns `NullPointer` (9). These failures write no payload. JS drains the
+ordinary status error channel and does not retry or release after the call
+begins, including when the FFI outcome is unknown. The export is outside
+the manifest's user functions. Existing binaries use the default pointer
+transport and report a missing symbol when explicitly opted in.
 
 Pointer lifetime: read synchronously, then free. The
 `bffi_error_message_ptr` / `bffi_error_cause_ptr` / `bffi_buffer`
@@ -161,7 +181,7 @@ one parameter tag byte each; arguments are concatenated
 | ------------------------ | ------------------------------------------------------------ | ------------------------- |
 | `bffi_callback_set_thread` | `() -> ErrorCode` | registers the calling thread as a JS thread (multi-isolate: every Worker registers its own; idempotent) |
 | `bffi_callback_unset_thread` | `() -> ErrorCode` | deregisters the calling thread; idempotent; a Worker calls this before exiting so targeted deliveries fail fast afterwards |
-| `bffi_callback_bind` | `(sig_ret: u8, sig_params_ptr: *const u8, sig_params_len: u64, js_ptr: u64, __ret: *mut u64) -> ErrorCode` | stores the opaque JSCallback pointer WITH the calling thread's id; `__ret` receives the fresh handle |
+| `bffi_callback_bind` | `(sig_ret: u8, sig_params_ptr: *const u8, sig_params_len: u64, js_ptr: u64, __ret: *mut u64) -> ErrorCode` | stores the opaque JSCallback pointer WITH the calling thread's id (nonzero pointer requires registration); `__ret` receives the fresh handle |
 | `bffi_callback_invoke` | `(handle: u64, args_ptr: *const u8, args_len: u64, __ret: *mut u64) -> ErrorCode` | invokes the native body; `__ret` receives the transient-buffer handle of the encoded result record |
 | `bffi_callback_revoke` | `(handle: u64) -> u32` | `ErrorCode` value: `0` = Ok, `4` = InvalidHandle (second revoke) |
 
@@ -170,8 +190,7 @@ Failure mapping: malformed signature/argument bytes ->
 registered body -> `InvalidArgument` (11, the `SignatureMismatch`
 message); dead handles -> `InvalidHandle` (4); wrong-thread invoke ->
 `WrongThread` (12). The result buffer follows the §5 lifetime
-contract: read it through `bffi_buffer` / `bffi_buffer_length`, then
-release with `bffi_types_free`.
+contract. The shared reader uses the transport selected for its library.
 
 ### 9.1 `invoke_wait` - marshal-and-wait from any native thread (Rust API, not an ABI export)
 
@@ -211,8 +230,15 @@ kind and accepts handles from BOTH callback tables:
   on the CALLING thread first
   (a mismatch fails fast, nothing queued); the job re-validates the
   lookup, so a revocation during the wait crosses the slot as
-  `InvalidHandle`, and a null bound pointer surfaces as status `7`
+  `InvalidHandle`, and a null bound pointer surfaces as status `9`
   (`NullPointer`).
+
+A nonzero JS pointer and its ABI are the caller's responsibility: Rust
+`bind_js_callback` and the raw-pointer C exports are unsafe Rust
+functions (identical C ABI). Revocation prevents new deliveries, but is
+not an in-flight call barrier. Keep the pointer alive until existing calls
+return. The JS wrapper defers closure if a callback revokes itself and
+its disposal is idempotent. Nonempty null input buffers are rejected.
 
 In both tables the job parks the caller on a shared `Mutex` +
 `Condvar` slot until the outcome - the value or the full
@@ -259,6 +285,17 @@ bffi_callback::bffi_callback_abi!();
 `bffi-types`).
 
 [`ErrorCode`]: https://github.com/z2net/bffi-rs/blob/main/crates/bffi/src/core
+### Task delivery and shutdown
+
+Expand `bffi_async_abi!()` alongside the runtime exports. The JS caller
+passes the task handle, two nonzero trampoline addresses and a reserved
+out pointer to `bffi_async_attach`. The current JS thread is registered
+before delivery. Keep both callbacks live until the one-shot delivery
+returns. Close them on a later JS turn. Disposing an API requests
+cancellation through `bffi_async_cancel`. Pump the owner loop until all
+promises settle before exiting. Rust callers must attach or discard
+their task. Old JS wrappers should be regenerated when upgrading.
+
 ## 10. Stream ABI exports (generated by `bffi_stream_abi!()`)
 
 A `#[bffi_stream]` export returns a stream handle (`u64`) - the JS
@@ -272,7 +309,8 @@ bffi_stream::bffi_stream_abi!();
 | --- | --- | --- |
 | `bffi_stream_next` | `(handle: u64, max: u32, __ret: *mut u64) -> u32` | the `ErrorCode` numeric value; `__ret` receives the chunk's transient-buffer handle - a `TAG_SEQ` payload of up to `max` item records - or `0` when the stream is exhausted |
 | `bffi_stream_drop` | `(handle: u64) -> u32` | `0` = released, `4` = unknown/stale handle |
-| `bffi_stream_set_wake` | `(handle: u64, wake: u64) -> u32` | `0` = registered, `4` = unknown/stale handle; `wake` is the raw pointer of a `(u64) -> void` `JSCallback` - the JS wake trampoline |
+| `bffi_stream_set_wake` | `(handle: u64, wake: u64) -> u32` | legacy registration; same lifetime contract as v2 on new builds |
+| `bffi_stream_set_wake_v2` | `(handle: u64, wake: u64) -> u32` | `0` = registered, `4` = unavailable/stale handle; capability indicates revocation-aware delivery |
 
 Pull models run the user iterator on the JS thread during `next`
 (it must not block indefinitely). Push producers run on the async
@@ -286,9 +324,21 @@ pull resumes instantly; a bounded timer covers a wake that fires
 between the `Pending` return and the wait registration (a lost
 wake-up must not hang the pull). The buffer is shared memory, so
 the pull itself is the delivery; the wake only removes the polling
-delay. Builds whose JS wrapper lacks `bffi_stream_set_wake` (older
-releases) keep the plain poll-retry contract - the symbol is
-optional, best-effort.
+delay. The JS wrapper only registers callbacks with the additive
+`bffi_stream_set_wake_v2` capability; older binaries use the bounded
+poll-retry contract. The legacy symbol keeps its C signature on
+updated binaries.
+
+The wake argument is an unsafe raw pointer to a valid
+`extern "C" fn(u64)` trampoline on the registering thread. The caller
+must keep it live until the native stream is released, terminal
+exhaustion/error observed or the registration replaced; close only
+on the owning thread, outside an executing callback. Queued work
+checks revocation at execution and never migrates to another
+isolate. Terminal observation (`0` or error) and explicit drop
+reclaim the generational slot; a subsequent native pull reports
+`InvalidHandle`. The JS iterator caches completion and continues
+returning `done: true`, including after early return.
 
 Item records follow the shared wire tag table (§ wire: tags 0-11,
 including `10` = exact `u64` and `11` = error message). A `Result`
@@ -325,3 +375,14 @@ the symbols keep working, only the rich fields disappear.
 `RUST_BACKTRACE`-gated backtraces travel as `e.nativeStack`.
 The loader JSON carries the `errors` table (name, docs,
 variants with hex codes and payload fields) for typed codegen.
+
+## Native error diagnostics
+
+The JS type `BffiNativeError` extends `Error` structurally. Check the
+optional `code`, variant `name`, `payload` and `nativeStack` after narrowing
+the caught value. Native status takes priority over an optional user code.
+The optional `stage` identifies `async.attach`, `async.reject` or `stream.next`.
+Async rejection carries text only in this ABI. Synchronous rich error fields
+are read independently when their accessors exist. The JS metadata adds
+no required C symbols. Payloads can contain bigint and application data.
+Avoid logging them wholesale.

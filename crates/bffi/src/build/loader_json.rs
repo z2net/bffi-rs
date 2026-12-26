@@ -60,6 +60,8 @@
 //! `String`.
 
 // Internal module aliases (the pre-merge crate names).
+pub mod v2;
+
 use crate::bffi_dts;
 use std::path::Path;
 
@@ -743,7 +745,7 @@ fn push_escaped(out: &mut String, value: &str) {
 /// payloads, `"task"` for async task handles, and `"void"` for the
 /// unit return. Future `AbiOut` variants fall back to their own
 /// canonical `as_str` name.
-fn ret_abi_str(ret: TsType, abi: &AbiSig) -> &'static str {
+pub(crate) fn ret_abi_str(ret: TsType, abi: &AbiSig) -> &'static str {
     let Some(out) = abi.out else {
         return "void";
     };

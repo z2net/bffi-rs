@@ -8,11 +8,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 
-import {
-  platformTriple,
-  resolvePlatformBinary,
-  tripleWithLibc,
-} from "#bffi";
+import { platformTriple, resolvePlatformBinary, tripleWithLibc } from "#bffi";
 
 /** The expected binary path, built with the SAME join the
  * implementation uses (dirname + "/" + file), so the assertions are
@@ -91,15 +87,19 @@ describe("resolvePlatformBinary", () => {
   });
 
   test("a missing platform package produces an actionable error", async () => {
-    await expect(
-      resolvePlatformBinary("@z2net/mylib", {
-        triple: "linux-x64-gnu",
-        binary: "bffi_mylib",
-        resolveSync: () => {
-          throw new Error("MODULE_NOT_FOUND");
-        },
-      }),
-    ).rejects.toThrow(/@z2net\/mylib-linux-x64-gnu is not installed/);
+    const cause = new Error("MODULE_NOT_FOUND");
+    const result = resolvePlatformBinary("@z2net/mylib", {
+      triple: "linux-x64-gnu",
+      binary: "bffi_mylib",
+      resolveSync: (_name, from) => {
+        expect(from).toBe(process.cwd());
+        throw cause;
+      },
+    });
+    await expect(result).rejects.toMatchObject({ cause });
+    await expect(result).rejects.toThrow(
+      /@z2net\/mylib-linux-x64-gnu is not installed.*optional dependencies.*lockfile.*clean project/,
+    );
   });
   test("a missing binary option is rejected up front", async () => {
     // The binary check runs BEFORE any resolution, so no default
@@ -109,9 +109,9 @@ describe("resolvePlatformBinary", () => {
       base: string,
       options: Record<string, unknown>,
     ) => Promise<string>;
-    await expect(
-      untyped("@z2net/mylib", { triple: "win32-x64-msvc" }),
-    ).rejects.toThrow(/options\.binary is required/);
+    await expect(untyped("@z2net/mylib", { triple: "win32-x64-msvc" })).rejects.toThrow(
+      /options\.binary is required/,
+    );
   });
 });
 
@@ -148,10 +148,7 @@ describe("resolvePlatformBinary integrity", () => {
 
   test("a mismatching integrity digest throws", async () => {
     await Bun.write(BINARY, BYTES);
-    await Bun.write(
-      `${PKG_DIR}/package.json`,
-      JSON.stringify({ integrity: `sha256-${"0".repeat(64)}` }),
-    );
+    await Bun.write(`${PKG_DIR}/package.json`, JSON.stringify({ integrity: `sha256-${"0".repeat(64)}` }));
     await expect(resolve()).rejects.toThrow(
       `integrity mismatch for @z2net/mylib-win32-x64-msvc: expected sha256-${"0".repeat(64)}, got sha256-${DIGEST}`,
     );
@@ -159,10 +156,7 @@ describe("resolvePlatformBinary integrity", () => {
 
   test("a tampered binary throws against a good manifest", async () => {
     await Bun.write(BINARY, new Uint8Array([1]));
-    await Bun.write(
-      `${PKG_DIR}/package.json`,
-      JSON.stringify({ integrity: `sha256-${DIGEST}` }),
-    );
+    await Bun.write(`${PKG_DIR}/package.json`, JSON.stringify({ integrity: `sha256-${DIGEST}` }));
     await expect(resolve()).rejects.toThrow(/integrity mismatch for @z2net\/mylib-win32-x64-msvc/);
   });
 

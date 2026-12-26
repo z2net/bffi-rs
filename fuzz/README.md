@@ -7,7 +7,7 @@ This directory is a **self-contained cargo workspace**, deliberately
 detached from the repository workspace: cargo-fuzz requires a **nightly**
 Rust toolchain, while the repository workspace is pinned to 1.98.0 via
 `rust-toolchain.toml` at the repo root (which this directory never
-touches). `fuzz/rust-toolchain.toml` pins `channel = "nightly"`, and
+touches). `fuzz/rust-toolchain.toml` pins `channel = "nightly-2026-08-21"`, and
 rustup resolves the closest toolchain file - so every command below,
 run from inside `fuzz/`, automatically uses nightly and leaves the
 repository pin alone.
@@ -31,27 +31,28 @@ repository pin alone.
 
 ## Run locally
 
+From the repository root on a supported host with rustup and Bun 1.5.0,
+install [cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) once.
+The runner selects the detached nightly and its actual Rust host triple,
+including when the cargo-fuzz executable was built for another libc.
+
 ```sh
-# one-time
 cargo install cargo-fuzz --locked
-
-# from this directory - nightly is picked up from rust-toolchain.toml
-cd fuzz
-cargo fuzz run wire_decode
-cargo fuzz run utf8_validate
-cargo fuzz run handle_ops
-cargo fuzz run callback_args
-
-# bounded smoke run, the same shape CI uses
-cargo fuzz run wire_decode -- -max_total_time=120
+bun run fuzz:smoke
 ```
+
+Each of the four targets gets seed 1, a ten-second input timeout and up to
+1,000 executions or ten seconds of fuzzing, whichever comes first. Build
+time is separate. The runner stops on failure. Sanitizers require a compatible
+host. Treat a sanitizer startup failure as a failed run and retry on a host
+that supports it. Keep sanitizer checks enabled.
 
 Crashing inputs land in `artifacts/<target>/`, the growing corpus in
 `corpus/<target>/` (both gitignored).
 
 ## CI
 
-`.github/workflows/fuzz.yml` runs each target for 120 seconds on a
+`.github/workflows/fuzz.yml` uses `bun run fuzz:smoke --scheduled` for up to 120 seconds per target on a
 weekly schedule (plus manual dispatch) as a smoke/continuity check and
 uploads crash artifacts on failure. The workflow is intentionally
 separate from `ci.yml` and not wired into it, because it needs nightly

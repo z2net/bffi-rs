@@ -9,9 +9,6 @@ let debugEnabled = false;
 /** Applies the config's debug flag; returns the effective state. */
 export function applyDebug(debug: boolean | undefined): boolean {
   debugEnabled = debug === true;
-  if (debugEnabled) {
-    process.env.BFFI_DEBUG = "1";
-  }
   return debugEnabled;
 }
 
@@ -23,6 +20,6 @@ export function isDebug(): boolean {
 /** Verbose log (printed only in debug mode). */
 export function debugLog(...parts: unknown[]): void {
   if (debugEnabled) {
-    console.info("[bffi]", ...parts);
+    console.error("[bffi]", ...parts);
   }
 }

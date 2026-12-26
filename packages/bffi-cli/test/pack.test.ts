@@ -63,21 +63,12 @@ describe("bffi pack", () => {
     ]);
     expect(code).toBe(0);
     expect(
-      await Bun.file(
-        `${ROOT}/platform-default/bffi-native-linux-x64-gnu/libbffi_native.so`,
-      ).exists(),
+      await Bun.file(`${ROOT}/platform-default/bffi-native-linux-x64-gnu/libbffi_native.so`).exists(),
     ).toBeTrue();
   });
 
   test("an unknown triple fails (exit 2)", async () => {
-    const code = await pack([
-      "--src",
-      SRC,
-      "--triple",
-      "freebsd-x64",
-      "--out",
-      `${ROOT}/platform`,
-    ]);
+    const code = await pack(["--src", SRC, "--triple", "freebsd-x64", "--out", `${ROOT}/platform`]);
     expect(code).toBe(2);
   });
 

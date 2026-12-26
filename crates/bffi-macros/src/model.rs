@@ -32,6 +32,8 @@ pub(crate) struct FnParam {
 /// generate the C ABI shim and the `bffi_meta` descriptor.
 #[derive(Clone)]
 pub(crate) struct FnModel {
+    /// Exact pre-projection evidence.
+    pub evidence: proc_macro2::TokenStream,
     /// Function name.
     pub ident: syn::Ident,
     /// Doc-comment lines with exactly one leading space trimmed
@@ -85,6 +87,7 @@ impl FnModel {
         };
 
         Ok(FnModel {
+            evidence: crate::support::evidence::signature(&func.sig, &paths.dts, None, false),
             ident: func.sig.ident,
             docs: extract_docs(&func.attrs),
             params,

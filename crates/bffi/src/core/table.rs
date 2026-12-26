@@ -17,10 +17,10 @@
 //!
 //! - **Cells** live in pinned two-level pages (4096 cells per page,
 //!   installed once via CAS, addresses stable for the table lifetime) so
-//!   readers can atomically load a `(generation, value)` pair without
-//!   tearing. The generation and the value pointer must be validated as a
-//!   pair, which is why they share a cell rather than sitting in separate
-//!   arrays.
+//!   each cell holds a generation state and value pointer. A separate
+//!   LIVE bit in the generation state is the publication/removal gate.
+//!   Removers atomically claim the exact live generation before unlinking;
+//!   readers validate the same live generation around the protected pointer.
 //! - **Readers** (`get`) publish the value pointer as a hazard
 //!   ([`super::hazard`]), re-validate the pair, then take an owned
 //!   refcount - removers scan hazard slots before freeing, so a validated
@@ -36,7 +36,7 @@
 //! # Unsafe policy
 //!
 //! This module contains audited `unsafe` blocks (refcount surgery, pinned
-//! page dereferences). Public API remains 100% safe; see the crate
+//! page dereferences). Safe table methods encapsulate these operations. See the crate
 //! documentation for the invariant.
 
 use super::handle::{Handle, MAX_GENERATION, MAX_INDEX, TypeTag};
@@ -51,6 +51,13 @@ const PAGE: usize = 4096;
 
 /// Sentinel index inside the freelist word meaning "no more entries".
 const FREE_END: u32 = u32::MAX;
+
+/// Internal publication bit; not part of the 24-bit ABI generation.
+/// Clear while a newly allocated slot is unpublished, free, being removed,
+/// or retired. Only the freelist owner may publish; only the CAS winner
+/// may unlink a live generation.
+const LIVE: u32 = 1 << 31;
+const _: () = assert!(LIVE & MAX_GENERATION == 0);
 
 /// Error returned by [`HandleTable`] operations.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,8 +92,8 @@ pub(crate) fn next_generation(current: u32) -> Option<u32> {
     }
 }
 
-/// One pinned slot: an atomically validated `(generation, value)` pair
-/// plus the freelist link.
+/// One pinned slot: a publication state (generation plus LIVE bit),
+/// value pointer, and freelist link.
 struct SlotCell<T> {
     generation: AtomicU32,
     value: AtomicPtr<T>,
@@ -206,8 +213,8 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
         let Some(cell) = self.cell(index) else {
             return false;
         };
-        let current = cell.generation.load(Ordering::SeqCst);
-        current == generation && !cell.value.load(Ordering::SeqCst).is_null()
+        // The atomic live-generation state is the linearization point.
+        cell.generation.load(Ordering::SeqCst) == (generation | LIVE)
     }
 
     /// Stores `value` and returns a fresh handle for it.
@@ -219,11 +226,13 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
         let index = match self.pop_free() {
             Some(index) => index,
             None => {
-                let index = self.next_index.fetch_add(1, Ordering::Relaxed);
-                if index as usize >= self.capacity {
-                    return Err(TableError::Full);
-                }
-                index
+                // Saturate at capacity; failed inserts must never wrap
+                // the allocation cursor back to an occupied index.
+                self.next_index
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |index| {
+                        ((index as usize) < self.capacity).then_some(index + 1)
+                    })
+                    .map_err(|_| TableError::Full)?
             }
         };
         let cell = self.cell_create(index);
@@ -231,16 +240,18 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
             cell.value.load(Ordering::Relaxed).is_null(),
             "a freelist or fresh slot must not hold a value"
         );
+        let generation = cell.generation.load(Ordering::SeqCst);
+        debug_assert_eq!(generation & LIVE, 0);
         // SAFETY: the table now owns this strong count; it is released
         // either by `remove` (via the hazard scan) or by `Drop`.
         let ptr = Arc::into_raw(value) as *mut T;
-        cell.value.store(ptr, Ordering::Release);
-        self.live.fetch_add(1, Ordering::Relaxed);
-        Ok(Handle::new(
-            self.tag,
-            cell.generation.load(Ordering::Relaxed),
-            index,
-        ))
+        cell.value.store(ptr, Ordering::SeqCst);
+        self.live.fetch_add(1, Ordering::SeqCst);
+        // Publish only after pointer and accounting are initialized. Save
+        // our generation locally: even a concurrent removal of a guessed
+        // handle cannot make this insert return a different generation.
+        cell.generation.store(generation | LIVE, Ordering::SeqCst);
+        Ok(Handle::new(self.tag, generation, index))
     }
 
     /// Clones the `Arc<T>` behind `handle`, if it is live and belongs to
@@ -255,7 +266,7 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
         loop {
             let g1 = cell.generation.load(Ordering::SeqCst);
             let p1 = cell.value.load(Ordering::SeqCst);
-            if p1.is_null() || g1 != generation {
+            if p1.is_null() || g1 != (generation | LIVE) {
                 return None;
             }
             // Publish, then re-validate: if the pair survived, the remover
@@ -292,64 +303,45 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
             return None;
         }
         let cell = self.cell(index)?;
-        loop {
-            let g1 = cell.generation.load(Ordering::SeqCst);
-            if g1 != generation {
-                return None;
-            }
-            let p1 = cell.value.load(Ordering::SeqCst);
-            if p1.is_null() {
-                return None;
-            }
-            match cell.value.compare_exchange(
-                p1,
-                std::ptr::null_mut(),
+        // Atomically claim this exact live generation, not merely the
+        // pointer. A stale remover cannot unlink a recycled occupant even
+        // if it was descheduled before touching the slot.
+        cell.generation
+            .compare_exchange(
+                generation | LIVE,
+                generation,
                 Ordering::SeqCst,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => {
-                    // Unlink succeeded; this thread now owns the slot.
-                    if let Some(next_gen) = next_generation(g1) {
-                        cell.generation.store(next_gen, Ordering::Release);
-                        self.push_free(cell, index);
-                    }
-                    // else: generation exhausted - the slot is retired and
-                    // never reused; its generation intentionally stays at
-                    // MAX so every stale handle keeps failing.
-                    self.live.fetch_sub(1, Ordering::SeqCst);
-
-                    // Hand one strong count to the caller.
-                    //
-                    // SAFETY: the table still holds its own reference, so
-                    // `p1` is alive; both calls below only move/return the
-                    // counts we own.
-                    unsafe { Arc::increment_strong_count(p1) };
-                    // SAFETY: we own exactly one strong count from the
-                    // increment above.
-                    let caller = unsafe { Arc::from_raw(p1) };
-
-                    // Release the table's reference under the hazard scan:
-                    // a reader still validating `p1` forces a deferral.
-                    if hazard::is_protected(p1.cast()) {
-                        self.retired
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .push(p1 as usize);
-                    } else {
-                        // SAFETY: no hazard points at `p1` and the caller
-                        // holds a separate strong count, so dropping the
-                        // table's count cannot free it.
-                        drop(unsafe { Arc::from_raw(p1) });
-                    }
-                    self.drain_retired();
-                    return Some(caller);
-                }
-                Err(_) => {
-                    // Unlinked concurrently with the same handle; the loop
-                    // re-checks the (already bumped) generation.
-                }
-            }
+                Ordering::SeqCst,
+            )
+            .ok()?;
+        // No other remover/insert can access the slot until it is pushed
+        // onto the freelist. Readers that already validated hold hazards.
+        let ptr = cell.value.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        debug_assert!(!ptr.is_null(), "a live slot must hold a value");
+        self.live.fetch_sub(1, Ordering::SeqCst);
+        if let Some(next_gen) = next_generation(generation) {
+            cell.generation.store(next_gen, Ordering::SeqCst);
+            self.push_free(cell, index);
         }
+        // At MAX_GENERATION the slot stays unpublished forever.
+
+        // SAFETY: this remover exclusively owns the former table reference;
+        // it remains alive even after the slot is recycled.
+        unsafe { Arc::increment_strong_count(ptr) };
+        // SAFETY: this transfers the one additional strong count above.
+        let caller = unsafe { Arc::from_raw(ptr) };
+        if hazard::is_protected(ptr.cast()) {
+            self.retired
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(ptr as usize);
+        } else {
+            // SAFETY: no hazard points at ptr, and the caller owns a strong
+            // reference. Dropping this count cannot free the caller's value.
+            drop(unsafe { Arc::from_raw(ptr) });
+        }
+        self.drain_retired();
+        Some(caller)
     }
 
     /// Pops an index from the Treiber freelist, if any.
@@ -394,6 +386,9 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
 
     /// Returns the cell for `index`, if its page has been allocated.
     fn cell(&self, index: u32) -> Option<&SlotCell<T>> {
+        if index as usize >= self.capacity {
+            return None;
+        }
         let page_idx = index as usize / PAGE;
         let page = self.pages.get(page_idx)?.load(Ordering::Acquire);
         if page.is_null() {
@@ -451,12 +446,17 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
         if list.len() < 2 * hazard::count() {
             return;
         }
-        self.scan_retired(&mut list);
+        let reclaimed = self.scan_retired(&mut list);
+        drop(list);
+        // User destructors may call back into this same table: never
+        // run them while holding the retire-list mutex.
+        drop(reclaimed);
     }
 
-    /// Frees every retired entry whose pointer is no longer published as
-    /// a hazard; protected entries stay for a later pass.
-    fn scan_retired(&self, list: &mut Vec<usize>) {
+    /// Transfers retired entries whose hazards cleared into owned Arcs;
+    /// the caller must drop them AFTER unlocking the retire list.
+    fn scan_retired(&self, list: &mut Vec<usize>) -> Vec<Arc<T>> {
+        let mut reclaimed = Vec::new();
         list.retain(|entry| {
             // SAFETY: entries are owned table references installed by
             // `remove`; this pass verifies no hazard points at them.
@@ -466,10 +466,11 @@ impl<T: Send + Sync + 'static> HandleTable<T> {
             } else {
                 // SAFETY: entries are owned table references installed by
                 // `remove`; the hazard scan just cleared this one.
-                drop(unsafe { Arc::from_raw(*entry as *mut T) });
+                reclaimed.push(unsafe { Arc::from_raw(*entry as *mut T) });
                 false
             }
         });
+        reclaimed
     }
 }
 
@@ -581,6 +582,65 @@ mod tests {
     }
 
     #[test]
+    fn unpublished_values_are_not_reachable_by_guessed_handles() {
+        let tag = TypeTag(0x8210);
+        let arena = HandleTable::with_capacity(tag, 1);
+        let cell = arena.cell_create(0);
+        let value = Arc::new(4_u64);
+        cell.value
+            .store(Arc::into_raw(value) as *mut u64, Ordering::SeqCst);
+        // Model the insert publication window: a pointer is installed but
+        // the slot is not yet live. No caller may acquire or remove it.
+        let handle = Handle::new(tag, 0, 0);
+        assert!(!arena.contains(handle));
+        assert!(arena.get(handle).is_none());
+        assert!(arena.remove(handle).is_none());
+        // The table's Drop reclaims the installed reference.
+    }
+
+    #[test]
+    fn full_insert_does_not_advance_the_cursor() {
+        let arena = HandleTable::with_capacity(TypeTag(0x8211), 1);
+        let h = arena.insert(Arc::new(1)).unwrap();
+        for _ in 0..10 {
+            assert_eq!(arena.insert(Arc::new(2)), Err(TableError::Full));
+        }
+        assert_eq!(arena.next_index.load(Ordering::Relaxed), 1);
+        assert_eq!(*arena.get(h).unwrap(), 1);
+    }
+
+    #[test]
+    fn stale_generation_claim_cannot_unlink_reused_pointer() {
+        let tag = TypeTag(0x8212);
+        let arena = HandleTable::with_capacity(tag, 1);
+        let value = Arc::new(5_u64);
+        let old = arena.insert(Arc::clone(&value)).unwrap();
+        let cell = arena.cell(0).unwrap();
+        let observed = cell.generation.load(Ordering::SeqCst);
+        let old_ptr = cell.value.load(Ordering::SeqCst);
+        arena.remove(old).unwrap();
+        // Reinstall the very same Arc: pointer equality cannot distinguish
+        // the new generation, even without allocator address reuse.
+        let new = arena.insert(value).unwrap();
+        assert_eq!(cell.value.load(Ordering::SeqCst), old_ptr);
+        assert!(
+            cell.generation
+                .compare_exchange(
+                    observed,
+                    old.generation(),
+                    Ordering::SeqCst,
+                    Ordering::SeqCst
+                )
+                .is_err()
+        );
+        assert!(!arena.contains(old));
+        assert!(arena.get(old).is_none());
+        assert!(arena.remove(old).is_none());
+        assert_eq!(*arena.get(new).unwrap(), 5);
+        assert_eq!(arena.len(), 1);
+    }
+
+    #[test]
     fn foreign_tag_handles_are_rejected() {
         let ours = fresh::<u32>(TypeTag(0x8203));
         let theirs = fresh::<u32>(TypeTag(0x8204));
@@ -637,7 +697,8 @@ mod tests {
         // Drive the slot's generation to MAX directly (same-crate access):
         // after the next removal the slot must be retired, never reused.
         let cell = arena.cell_create(index);
-        cell.generation.store(MAX_GENERATION, Ordering::SeqCst);
+        cell.generation
+            .store(MAX_GENERATION | LIVE, Ordering::SeqCst);
 
         assert!(
             arena
@@ -752,8 +813,9 @@ mod tests {
         // scan directly now that the hazard is cleared.
         let mut list = arena.retired.lock().unwrap();
         assert!(!list.is_empty(), "the deferred entry must be on the list");
-        arena.scan_retired(&mut list);
+        let reclaimed = arena.scan_retired(&mut list);
         drop(list);
+        drop(reclaimed);
         assert_eq!(
             LIVE.load(Ordering::Relaxed),
             0,

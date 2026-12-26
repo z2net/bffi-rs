@@ -1,0 +1,190 @@
+# CI and release delivery
+
+## Development
+
+Use Bun 1.5.0 and Rust 1.98.0. Runtime compatibility with Bun 1.4.2
+is a test target. Do not silently introduce a 1.5-only runtime API.
+
+```sh
+bun install --frozen-lockfile
+bun run ci
+bun run test:native
+python3 .github/scripts/test-ci-plan.py
+python3 .github/scripts/check-release.py
+```
+
+See the [root scripts](CONTRIBUTING.md#useful-commands). The Rust job runs
+debug tests on each planned OS and adds release, Tokio and feature checks on
+Linux. The native job selects v1 and v2 independently.
+The v1 step builds the reference cdylib, checks both generated copies,
+builds the async fixture and runs the existing isolated suites. The plugin
+suites share one process. The scaffold and plugin tests build temporary
+trusted projects.
+
+Locally, `bun run test:native` runs both ABI suites on Linux, Windows and
+macOS. Run only v2 with `bun scripts/test-native.ts --v2-only`. It builds the
+locked `packages/bffi/test/testdata/runtime-v2` manifest once per configuration.
+CI schedules selected v2 profiles on Linux, Windows and macOS and selects v1 independently. The local v1 command is `bun run test:native --v1-only`.
+Fixed, typed, mixed, push, classes and extended each have a separate release directory
+under `target/`. The CLI comparison needs typed and classes together.
+Registry tests use fixed, classes and push, plus a no-companion build.
+
+The compatibility build reconstructs the Wave10 fixed fixture by omitting
+the final registry export in a temporary copy. The runner checks the SHA256
+of both Rust sources against tree `ff16c3cd757988f1ce149a1382e4464aa76de994`.
+It uses current workspace dependencies to test the missing optional symbol.
+If the source check fails, review the reference fixture before changing the
+pins. Historical binary compatibility needs a separate release check.
+
+All seven emitters and libraries must exist and be nonempty. Linux uses
+`runtime-v2` and `libruntime_v2.so`, Windows uses `runtime-v2.exe` and
+`runtime_v2.dll`, and macOS uses `runtime-v2` and `libruntime_v2.dylib`.
+The runner sets
+`BFFI_V2_E2E`, `BFFI_TYPED_E2E`, `BFFI_MIXED_E2E`, `BFFI_PUSH_E2E`,
+`BFFI_CLASSES_E2E`, `BFFI_EXTENDED_E2E` and `BFFI_OLD_FIXTURE` for isolated
+processes. The classes suite must run both the original Counter and the
+[extended Reader and Filter](TYPE-SUPPORT.md#experimental-async-methods-and-native-callables).
+Each suite must meet its JUnit test minimum with zero skips and failures.
+The runtime-v2 suite requires at least nine tests, including owner rotation,
+nested completion and opt-in activity. The previous-companion fixture omits
+the registry macro on the same sources. It checks missing symbols only.
+`bun scripts/test-native.ts --v2-reuse` runs against those same outputs
+without Cargo. Reuse artifacts from the same candidate and native host.
+The Linux BE step reuses only the selected artifacts.
+
+The blocking `bun run deny` applies [deny.toml](../deny.toml) to the locked
+workspace including optional features such as Tokio. RustSec vulnerabilities
+fail the check. Unmaintained and unsound advisories use cargo-deny's direct
+workspace dependency scope. Yanked crates and duplicate versions warn.
+Unapproved licenses and unknown sources fail. Only the additional
+`bun run audit:rust` is advisory. Both commands need their Cargo subcommands
+and access to the advisory database. No ignore list is maintained.
+
+[Bounded fuzzing](../fuzz/README.md) runs weekly or on manual dispatch
+in its own nightly workspace. It is outside the PR gate.
+
+### Candidate evidence
+
+The [RC staging workflow](../.github/workflows/release-staging.yml) checks
+the exact checkout and builds all eight platform packages without publication.
+Its receipts distinguish build, install, load and execute. The musl rows
+are built on GNU runners, so execution requires matching musl hosts. See
+[local acceptance](../scripts/distribution/README.md) for native v2, pinned
+downstream examples, relocation and the interactive Windows WebView2 check.
+A missing runner leaves the affected claim unverified.
+
+For W14-V (`aad3e4c58e27fdc87af08428b90cacbcb7814d19`), [CI 51406020099](https://github.com/z2net/bffi-rs/actions/runs/51406020099)
+passed Linux, Windows and macOS v1, Linux v2 and the Linux Bun 1.4.2 BE step.
+Windows and macOS v2 were skipped by that workflow. The entire 1.4.x
+range, Wry and full platform installation were unverified on that SHA.
+W14-V also passed the local Linux GNU v2, installation and 500-replacement
+Worker soak. W15 requires its own receipts.
+
+### Change-aware pull requests
+
+The planner (`.github/scripts/ci-plan.py`) compares the PR head with
+its merge base; mainline pushes use the before/after commit. It never
+runs a path-filtered workflow that would leave a required check absent.
+
+| Changes | Validation |
+| --- | --- |
+| Documentation only, including root `llm.txt` and `llm.md` | Planner, stable gate |
+| JS mock tests, static-only inspector helpers, unrelated CLI commands | Bun lint, format check, typecheck, unit tests |
+| Profiler code or fixture | JS plus one bounded Linux JIT smoke in the JS job |
+| Plugin registry, aliases and plugin fixtures | JS plus single and multi-crate E2E in the native plan |
+| Feature check runner | JS and Rust |
+| V2 fixture, gated v2 suites, diagnostics and bounded Inspector | JS and Linux, Windows and macOS v2 within native E2E |
+| Shared native test runner | JS, v1 native matrix and Linux, Windows and macOS v2 |
+| Loader benchmark | JS and v1 native smoke |
+| Distribution runner | JS checks only, installation rehearsal stays manual |
+| Fuzz runner TypeScript | JS checks only, fuzzing stays scheduled or manual |
+| Rust tests only | Rust lint/tests and feature checks on Linux |
+| Rust core, macros and shared ABI | Rust, JS, v1 native on Linux and Windows, v2 on Linux, Windows and macOS |
+| JS loader, runtime, generator or root barrel | JS, v1 native on Linux and Windows, v2 on Linux, Windows and macOS |
+| Reference wrapper, v1 fixture or CLI build path | JS and v1 native on Linux and Windows |
+| Dependency/config/workflow or unknown paths | Full checks, including dependency policy |
+| Code push to main/dev/main; release | Full Linux, Windows, macOS matrix |
+
+Unknown paths or missing git refs fail open to the full plan. The
+**CI gate** fails if a selected job fails, is cancelled, or skips.
+In branch protection for `dev/main` and `main`, require this stable
+check and the review policy in AGENTS.md. Do not require dynamic
+matrix job names that are deliberately absent on unrelated changes.
+
+## Local package acceptance
+
+Run the [pinned downstream rehearsal](../scripts/distribution/README.md) on
+each native host before claiming an installation result. It uses fresh Cargo
+output directories, a temporary loopback registry and a copy of the examples.
+Its JSON records the candidate tree, native execution through the installed
+packages, including a separate ABI v2 consumer, and downstream results.
+The manual rehearsal and platform upload are separate from the CI gate.
+
+## Release
+
+1. Land feature PRs in `dev/main`, then the owner's PR into `main`.
+2. Before release, update Cargo and npm family versions and locks,
+   exact internal dependencies, eight platform pins, changelog and
+   registry-rendered README files. Create an annotated tag `vX.Y.Z`
+   pointing to `main` and publish a corresponding GitHub Release.
+3. `release.yml` gates the exact tagged commit against the version
+   checks and complete CI, then builds all eight platform npm packages. Only after all uploads
+   succeed does publication start with Rust crates in dependency
+   order, followed by platform packages,
+   then the JS loader, native base, and CLI. Standalone CLI artifacts
+   are attached only after the registry stages succeed.
+4. Check the release workflow and downstream `bffi-examples` CI (if
+   configured). A registry publication can partially complete if the
+   network fails; rerun the same tagged workflow to fill missing
+   versions rather than changing the released tag.
+
+Configure `CRATES_TOKEN`, `NPM_TOKEN` and optionally
+`EXAMPLES_DISPATCH_TOKEN` under repository Actions secrets. Never put
+these credentials in files. Manual artifact-only native builds remain
+available without publication. No workflow should publish from a PR.
+
+## Declaration smoke check
+
+The JS job runs `bun run check:library` on Bun 1.5.0. It checks the six
+public entries, declarations, AOT sources and a shared disposal registry
+in a temporary build. Changing `scripts/check-library.ts` alone selects JS.
+This step needs no Rust build and has no publication side effects.
+`bun run check:aot` is a local CLI compatibility probe.
+
+## Runtime policy
+
+bffi designates Bun 1.5.x as its LTS line for active development.
+Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
+from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
+legacy implementation or dependencies. These labels describe bffi policy
+and imply no upstream LTS designation or guarantee for untested versions.
+
+| Tested on Linux x64 | Role | Local evidence |
+| --- | --- | --- |
+| 1.5.0 | LTS, required | Developer checks, fixtures, CLI, plugin, JIT and AOT profiling |
+| 1.4.2 | BE | JS tests, mixed native, callbacks, inspector, plugin, JIT profile and scaffold |
+| 1.4.3, 1.4.4, 1.4.5 | BE | Mixed native, callbacks, inspector, plugin and JIT profile |
+
+The minimum remains 1.4.2. Native PRs add an advisory Linux x64 smoke
+on 1.4.2. Mainline and release checks include all four listed 1.4 builds.
+They reuse the selected native outputs and any relocated JS bundle, without an
+OS-by-version matrix. The required 1.5.0 build and tests run independently
+of legacy results. Legacy failures produce warnings. The trusted v1 inspector
+test uses the same mixed fixture. Plugin
+E2E runs on selected native hosts. Linux checks standalone sidecars.
+Windows and macOS are planned checks, pending actual execution.
+
+Changes to the shared runtime, generator and Rust producers also select
+the profile smoke. The planner sets `profile` only with `js`. The existing
+CI gate checks the JS job, including the selected profile steps. The short
+test checks counters and output integrity with five operations per batch.
+There are no performance thresholds. The manual bench workflow runs the
+full measurements and paired JIT/AOT test.
+
+Use `bun run fmt` for authored JS/TS and rustfmt, `bun run fmt:check` for
+verification, and `bun run test` for Rust plus JS. `test:rust` and `test:js`
+keep CI jobs separate. Bun lint reads .oxlintrc.json directly. The pinned
+tools use `--no-script` to avoid recursion. Generated types and committed
+declaration snapshots are checked through their generators. The optional
+`bun lint --no-script --type-aware` rules extend the historical baseline
+and are outside the required lint gate.

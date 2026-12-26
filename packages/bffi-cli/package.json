@@ -19,7 +19,7 @@
   "engines": {
     "bun": ">=1.4.2"
   },
-  "packageManager": "bun@1.4.2",
+  "packageManager": "bun@1.5.0",
   "type": "module",
   "imports": {
     "#cli": "./src/index.ts",

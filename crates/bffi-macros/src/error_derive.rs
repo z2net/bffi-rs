@@ -20,12 +20,12 @@ use crate::derive::FieldKind;
 use crate::support::util::extract_docs;
 
 /// The `#[derive(BffiError)]` entry point (declared in `lib.rs`).
-pub(crate) fn error(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+pub(crate) fn error(input: proc_macro::TokenStream, typed: bool) -> proc_macro::TokenStream {
     let item: syn::DeriveInput = match syn::parse(input) {
         Ok(item) => item,
         Err(err) => return err.to_compile_error().into(),
     };
-    match expand(&item) {
+    match expand(&item, typed) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }
@@ -47,7 +47,7 @@ struct ErrorField {
 }
 
 /// The enum expansion.
-fn expand(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
+fn expand(item: &syn::DeriveInput, typed: bool) -> syn::Result<TokenStream2> {
     let name = &item.ident;
     if !item.generics.params.is_empty() || item.generics.where_clause.is_some() {
         return Err(syn::Error::new(
@@ -55,7 +55,7 @@ fn expand(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
             format!("bffi[E013]: error enum `{name}`: generics are not supported (B3 v1)"),
         ));
     }
-    let syn::Data::Enum(syn::DataEnum { variants, .. }) = &item.data else {
+    let syn::Data::Enum(data @ syn::DataEnum { variants, .. }) = &item.data else {
         return Err(syn::Error::new(
             item.span(),
             format!("bffi[E013]: `{name}`: BffiError derives on enums only"),
@@ -163,6 +163,7 @@ fn expand(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
     // The descriptor table entry: variant name/code/fields. Field
     // types go through the same matrix as records; a rejection
     // carries the E014 code (the error-enum flavor of E010).
+    let types = crate::support::evidence::variants(data);
     let mut variant_defs = Vec::new();
     for def in &defs {
         let vname = def.ident.to_string();
@@ -193,9 +194,72 @@ fn expand(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
         });
     }
 
+    let mut attrs = item
+        .attrs
+        .iter()
+        .filter(|a| a.path().is_ident("bffi_family"));
+    let family = if let Some(attr) = attrs.next() {
+        if let Some(a) = attrs.next() {
+            return Err(syn::Error::new_spanned(a, "duplicate error family"));
+        }
+        let id = attr.parse_args::<syn::LitStr>()?;
+        let arms = defs.iter().map(|d| {
+            let variant = &d.ident;
+            let code = d.code;
+            let n = d.fields.len();
+            let keys = d.fields.iter().map(|f| &f.ident);
+            let vars = (0..n)
+                .map(|i| quote::format_ident!("v{i}"))
+                .collect::<Vec<_>>();
+            let paths = d
+                .fields
+                .iter()
+                .map(|f| format!("$.error.payload.{}", f.ident));
+            let write = (n != 0).then(|| {
+                quote! {
+                    w.record(#n,"$.error.payload")?;
+                    #(::bffi::v2::codec::Typed::write(#vars,w,#paths)?;)*
+                    w.leave();
+                }
+            });
+            quote! {Self::#variant{#(#keys:#vars),*}=>{#write Ok((#code,stringify!(#variant)))}}
+        });
+        quote! {
+            impl ::bffi::v2::Family for #name{
+                const DEF: ::bffi::v2::FamilyDef=::bffi::v2::FamilyDef{id:#id,declaration:Self::BFFI_V2};
+                fn payload(&self,w:&mut ::bffi::v2::codec::Writer)->::bffi::v2::codec::Checked<(u32,&'static str)>{
+                    match self{#(#arms),*}
+                }
+            }
+        }
+    } else if typed {
+        return Err(syn::Error::new_spanned(
+            name,
+            "provide #[bffi_family(...)] with a stable ID",
+        ));
+    } else {
+        quote!()
+    };
+    let legacy = (!typed).then(|| {
+        quote! {
+            #[automatically_derived]
+            impl ::std::convert::From<#name> for ::bffi::BffiError {
+                fn from(value: #name) -> Self {
+                    match value {
+                        #(#from_arms)*
+                    }
+                }
+            }
+        }
+    });
     Ok(quote! {
+        #family
         #[automatically_derived]
         impl #name {
+            /// Experimental exact payload evidence.
+            pub const BFFI_V2: ::bffi::dts::v2::Declaration =
+                ::bffi::dts::v2::Declaration::Error(Self::BFFI_ERROR_DEF, #types);
+
             /// The descriptor table entry for `ModuleDef::errors`.
             pub const BFFI_ERROR_DEF: ::bffi::dts::ErrorDef =
                 ::bffi::dts::ErrorDef {
@@ -218,14 +282,7 @@ fn expand(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
         #[automatically_derived]
         impl ::std::error::Error for #name {}
 
-        #[automatically_derived]
-        impl ::std::convert::From<#name> for ::bffi::BffiError {
-            fn from(value: #name) -> Self {
-                match value {
-                    #(#from_arms)*
-                }
-            }
-        }
+        #legacy
     })
 }
 

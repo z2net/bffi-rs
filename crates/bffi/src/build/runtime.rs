@@ -10,7 +10,9 @@
 //! side stores a [`CopiedBuf`] and hands out an opaque [`Handle`]; the
 //! JS side reads the bytes through the `bffi_buffer` /
 //! `bffi_buffer_length` pointer pair and releases the slot with
-//! `bffi_types_free`.
+//! `bffi_types_free`. Callers can opt into `bffi_buffer_copy_release_v1`
+//! after reading the length to copy into their own allocation and
+//! release the handle in the same call.
 //!
 //! # Last-error transport (tag `0x0400`)
 //!
@@ -39,7 +41,7 @@ use crate::bffi_types;
 use std::error::Error as _;
 use std::sync::{Arc, OnceLock};
 
-use bffi_core::{Handle, Registry, TypeTag};
+use bffi_core::{BffiError, ErrorCode, Handle, Registry, TypeTag, set_last_error};
 use bffi_error::{JsErrorExt, JsErrorName, JsErrorShape};
 use bffi_types::CopiedBuf;
 
@@ -155,6 +157,49 @@ pub fn free_buffer(handle: Handle) -> bool {
     Registry::global()
         .remove_typed::<CopiedBuf>(handle)
         .is_some()
+}
+
+/// Takes a transient-buffer handle and copies its bytes into caller-owned storage.
+///
+/// A live handle is consumed even if the destination is too small or null.
+/// On failure, no bytes are written and the status is recorded as the last error.
+///
+/// # Safety
+///
+/// For a nonempty payload that fits, `destination` must point to a live,
+/// writable range of at least `capacity` bytes that does not overlap the
+/// native buffer. The caller must allow exclusive writes for this call.
+#[doc(hidden)]
+#[must_use]
+pub unsafe fn copy_release_buffer(
+    handle: Handle,
+    destination: *mut u8,
+    capacity: u64,
+) -> ErrorCode {
+    fn fail(code: ErrorCode) -> ErrorCode {
+        set_last_error(BffiError::new(code, code.to_string()));
+        code
+    }
+
+    if handle.tag() != BUFFER_TAG {
+        return fail(ErrorCode::InvalidHandle);
+    }
+    let Some(bytes) = Registry::global().remove_typed::<CopiedBuf>(handle) else {
+        return fail(ErrorCode::InvalidHandle);
+    };
+    let bytes = bytes.as_slice();
+    if capacity < bytes.len() as u64 {
+        return fail(ErrorCode::BufferTooSmall);
+    }
+    if !bytes.is_empty() {
+        if destination.is_null() {
+            return fail(ErrorCode::NullPointer);
+        }
+        // SAFETY: the removed buffer stays live through this call, and the
+        // caller guarantees a writable, nonoverlapping destination range.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), destination, bytes.len()) };
+    }
+    ErrorCode::Ok
 }
 
 /// Drains the thread-local [last error](bffi_core), converts it into a

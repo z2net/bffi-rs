@@ -18,10 +18,10 @@ export const CONFIG_FILE = "bffi.json";
  * duplicated inline versions drifted: one sliced `slice(0, -1)` on a
  * path without the segment). */
 export function rootFromConfigPath(configPath: string): string {
-  const normalized = configPath.replaceAll("\\", "/");
+  const normalized = joinOut(process.cwd(), configPath).replaceAll("\\", "/");
   const cut = normalized.lastIndexOf(`/${BFFI_DIR}/`);
-  if (cut > 0) {
-    return normalized.slice(0, cut);
+  if (cut >= 0) {
+    return normalized.slice(0, cut) || "/";
   }
   return normalized.slice(0, normalized.lastIndexOf("/"));
 }

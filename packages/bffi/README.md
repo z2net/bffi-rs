@@ -1,5 +1,10 @@
 # @z2net/bffi
 
+ABI and schema v1 are the default stability candidate in the 0.x series.
+For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+
+**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Regenerate wrappers with the matching CLI and loader. Generated and generic APIs check the ABI before use. Release classes, iterators and APIs with `using`. API disposal requests cancellation. Continue pumping the owning event loop until outstanding promises settle. Libraries without `bffi_stream_set_wake_v2` use polling.
+
 Bun-only typed loader and build pipeline for
 [bffi-rs](https://github.com/z2net/bffi-rs) native modules. You write
 a Rust `cdylib`, annotate its functions with `#[bffi]` / `#[bffi_async]`
@@ -16,7 +21,7 @@ Rust crate  ──cargo build──►  cdylib (.dll/.so/.dylib)
 ```
 
 - **Bun only** (>= 1.4.2, enforced at import time - see
-  [Version gate](#version-gate)); no Node.js or Deno support.
+  [Version gate](#11-the-version-gate)); no Node.js or Deno support.
 - **Zero runtime dependencies.** Everything is built on `bun:ffi`,
   `Bun.file`/`Bun.write`, `Bun.resolveSync` and standard Web APIs.
 - License: MIT ([LICENSE](./LICENSE)).
@@ -81,15 +86,18 @@ const api: Api = await bffi({ config: ".bffi/bffi.json" });
 1. **Locate the project root** - an explicit `config` path wins;
    otherwise the working directory is walked UPWARDS until a
    directory containing `.bffi/bffi.json` is found.
-2. **`cargo build --release -p <crate.name>`** - spawned with
-   `stdout/stderr: "inherit"` from the project root (so a workspace
-   `target/` is shared between examples). Skipped entirely with
-   `{ skipBuild: true }`. When the config sets `debug: true`, the
+2. **Cargo build** - selects `<crate.dir>/Cargo.toml` via
+   `--manifest-path`, and the configured package via `-p <crate.name>`.
+   Both Cargo and artifact lookup use `crate.targetDir` (project-root
+   relative) or `<crate.dir>/target` by default. If `crate.emitJsonBin`
+   is configured, Cargo runs it after compilation with the absolute loader
+   JSON path; otherwise the crate retains its own JSON generation workflow.
+   Both subprocesses stream output and are skipped with `{ skipBuild: true }`. When the config sets `debug: true`, the
    subprocess receives `BFFI_DEBUG=1` (Rust-side debug shims run
    WITHOUT the `catch_unwind` boundary - panics abort and are easy to
    debug; release shims convert panics into `ErrorCode::Panic`).
 3. **Read + validate the loader JSON** (`.bffi/bffi.api.json` by
-   default; configurable through `crate.files[0]`). Schema version
+   default; configurable through `files[0]`). Schema version
    mismatch (`bffi !== 1`) is a hard error.
 4. **Generate `.bffi/api.gen.ts`** - a deterministic render of the
    schema (fixed header, LF endings, canonicalized field order; the
@@ -118,8 +126,9 @@ Live walkthrough:
 | `crate.dir` | string | crate directory relative to the root (`"."` when the crate IS the root) |
 | `crate.name` | string | cargo package name (the `-p` flag) |
 | `crate.binary` | string | cdylib base name WITHOUT extension/lib prefix (`bffi_mylib`) |
-| `crate.targetDir` | string? | relative target dir - set it when a WORKSPACE relocates `target/` (monorepos: `"../../target"`) |
-| `features` | object? | which built-in export groups the crate actually expands: `runtime` (default true), `async`, `callbacks` - **must match the `*_abi!()` macros the crate expands**, because `bun:ffi` throws at dlopen on any declared-but-missing symbol |
+| `crate.targetDir` | string? | target dir relative to the project root; default `<crate.dir>/target`; shared workspaces can point to their target dir |
+| `crate.emitJsonBin` | string? | Cargo binary to run after build; receives the absolute loader JSON output path as its first argument. Omit for a custom `build.rs` workflow. |
+| `features` | object? | which built-in export groups the crate actually expands: `runtime` (default true), `callbacks` (opt-in), `async` and `stream` (inferred from descriptors unless configured) - **must match the `*_abi!()` macros the crate expands**, because `bun:ffi` throws at dlopen on any declared-but-missing symbol |
 | `generate.apiGen` / `generate.outFile` | boolean / string | codegen on/off (default on) and the output file (`api.gen.ts`) |
 | `files` | string[] | the working files inside `.bffi` (`[bffi.api.json, api.gen.ts]`); `files[0]` is the loader JSON the pipeline reads |
 | `libraryPath` | string \| null | explicit dlopen path - skips resolution entirely (tests, prebuilt platform packages) |
@@ -163,15 +172,14 @@ then flows:
 4. **The out-slot is read** and transported by the RETURN ABI:
    - `void` -> `undefined`;
    - primitive slots (`i32`, `u64`, ...) -> `number` / `bigint`;
-   - `buffer` (String / Vec<u8> / CopiedBuf returns) -> the `__ret`
-     handle is READ IMMEDIATELY: `bffi_buffer_length` +
-     `bffi_buffer` copy the bytes into a fresh JS `Uint8Array` and
-     `bffi_types_free` releases the native slot (copy-before-free;
-     the JS side never holds native memory). `string` returns are
-     `TextDecoder`-decoded; `string | null` / `Uint8Array | null`
-     map an EMPTY payload to `null` (an empty payload is
-     indistinguishable from `Option::None` - a documented v1
-     limitation);
+   - `buffer` returns a transient handle. The default reader queries length,
+     copies from the native view into a fresh JS array and frees the
+     handle. With a rebuilt library, pass `{ bufferCopyRelease: true }`
+     to `createApi(manifest, path, options)` or to a regenerated
+     `createApiFromJson(path, options)`. The reader then obtains the length
+     and transfers the handle with the native copy-and-release call.
+     Strings use UTF-8. Nullable descriptors distinguish a zero handle
+     (`None`) from a live handle holding zero bytes.
    - `task` (async returns) -> the `u64` handle goes to
      [`wrapTask`](#7-async-tasks-promises-and-the-pump) and the call
      returns a `Promise`.
@@ -248,12 +256,16 @@ loader wraps every handle into a `Promise` via `wrapTask(lib, task)`:
   and the rejector `(cstring) -> void` (JSCallback does not know
   `"undefined"`, so `void` it is);
 - `bffi_async_attach(task, resolvePtr, rejectPtr, __ret)` registers
-  the pair; the second attach on one task is rejected
-  (`InvalidArgument`, "already attached");
+  the pair; a second attach on a running task is rejected
+  (`InvalidArgument`, "already attached"). Completed attached handles
+  are retired, so later operations return `InvalidHandle`;
 - when the Rust future completes, the value is wire-encoded into a
   transient buffer and a job is enqueued onto the EVENT LOOP; the job
   runs on the JS thread during a drain and calls the trampolines;
-  the promise settles and the payload is decoded + freed.
+  the promise settles and the payload is decoded + freed. Both
+  trampolines stay rooted until delivery, and are closed on a later
+  macrotask (never on the native callback stack). A failed attach
+  closes the newly created pair immediately.
 
 **The pump contract.** Bun's tick cannot be hooked from native code,
 so deliveries happen ONLY while the JS side drains the loop. The
@@ -273,6 +285,11 @@ errors, panics, timeouts, cancellation, the raw-handle path):
 Cancellation is COOPERATIVE: `bffi_async_cancel` drops the future at
 its next poll boundary (blocking code inside is not interrupted) and
 rejects the attached promise with "task cancelled".
+API disposal requests cancellation of outstanding async tasks but
+does not retract already queued deliveries: continue pumping until
+their promises settle before stopping the loop or terminating the isolate.
+An unattached Rust task is retained for late attachment; Rust callers
+that do not intend to attach must explicitly call `discard(handle)`.
 
 ## 8. Callbacks: both directions, one thread rule
 
@@ -330,6 +347,16 @@ while YOU pump (see §7). The mechanics, including the exactly-once
 guarantee and the sticky stop:
 [event-loop](https://github.com/z2net/bffi-examples/tree/main/event-loop).
 
+### Closing an owned API
+
+Import `manageSession` from `@z2net/bffi/runtime` or `@z2net/bffi`.
+Transfer an API exclusively and start work synchronously inside `session.run`.
+Observe promise rejections before requesting shutdown. On the owner thread,
+`await session.close({ pump, timeoutMs: 500 })` drains with the supplied
+nonblocking pump. After `pending` or `timeout` keep the isolate alive and
+retry. `closed` covers tracked JS resources only. The library stays loaded.
+Dispose class instances separately. See [session ownership](https://github.com/z2net/bffi-rs/blob/dev/main/docs/SESSION-LIFECYCLE.md).
+
 ## 10. Platform packages (napi-rs style)
 
 Prebuilt binaries ship as per-platform npm packages, napi-rs style:
@@ -362,12 +389,17 @@ const path = await resolvePlatformBinary("@scope/mylib", { binary: "bffi_mylib" 
   convention `[lib]<binary>.<ext>` - `bffi pack`
   ([@z2net/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli))
   renames the cdylib accordingly;
-- everything missing/not-installed is one loud error with the
-  package name, never a silent wrong-path dlopen.
+- direct `resolvePlatformBinary` calls default to `process.cwd()`. Pass
+  `from: import.meta.dir` in a package that owns the optional dependency,
+  as the reference `createNative()` does. Linux defaults to GNU even with
+  `libc: "auto"`. Select musl explicitly when needed.
+- If resolution fails, check the package name, lookup directory, pinned
+  version and optional dependency settings. Compare a clean install before
+  updating a lockfile that omits the platform package.
 
 A published, installable reference:
 [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native)
-(`@z2net/bffi-native` + seven platform packages).
+(`@z2net/bffi-native` + eight platform packages).
 
 ## 11. The version gate
 
@@ -389,9 +421,8 @@ rejects). The CLI prints the same message and exits `2`.
    `bffi::unsafe_zero_copy`, and is never the default.)
 3. **Empty `Uint8Array` arguments travel as a NULL pointer with
    `len == 0`** - bun:ffi rejects empty TypedArrays as pointers.
-4. **Empty payload == `Option::None`**: a `null`-able return maps an
-   empty buffer to `null`. v1 cannot distinguish "empty Some" from
-   "None" - do not rely on it.
+4. **Zero handle means `Option::None`** for a nullable buffer return.
+   A nonzero handle can represent a present payload of zero bytes.
 5. **Strings are UTF-8, canonical.** bun:ffi cstrings handle the NUL
    termination; invalid UTF-8 is Rust-side `InvalidUtf8`.
 6. **64-bit integers are `bigint`** - they never pass through
@@ -445,3 +476,96 @@ building, resolution and the API factory over a mock symbol table.
 - [wry](https://github.com/z2net/bffi-examples/tree/main/wry)
   - a webview window driven from Bun - the GUI-binding reference
     ([docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md)).
+
+## Native error diagnostics
+
+The JS type `BffiNativeError` extends `Error` structurally. Check the
+optional `code`, variant `name`, `payload` and `nativeStack` after narrowing
+the caught value. Native status takes priority over an optional user code.
+The optional `stage` identifies `async.attach`, `async.reject` or `stream.next`.
+Async rejection carries text only in this ABI. Synchronous rich error fields
+are read independently when their accessors exist. The JS metadata adds
+no required C symbols. Payloads can contain bigint and application data.
+Avoid logging them wholesale.
+
+## Local tooling
+
+`await inspect("manifest.json", { compare: "other.json" })` from
+`@z2net/bffi` reads metadata without loading a binary. Optional `library`
+explicitly executes a trusted cdylib against the first schema. The v1
+manifest contains ABI and TypeScript metadata. Rust signatures are absent.
+Read `comparison?.structuredChanges` for classified differences. See the
+[inspector contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/ABI-INSPECTOR.md).
+
+For the separate [experimental static contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/SCHEMA-V2.md),
+seal the Rust body with `sealContractV2` and read it with `inspectV2`.
+This API rejects a library argument. CLI inspection defaults to v1.
+Use `bffi inspect --v2 module.json --json` for a bounded-1 manifest.
+Only pass `--library` for a trusted local binary. The optional
+[registry-v1 snapshots](https://github.com/z2net/bffi-rs/blob/dev/main/docs/RUNTIME-DIAGNOSTICS.md)
+require a live owner and a library exporting the companion.
+For additional observations open the owner with `diagnostics: "activity-v1"`
+and call `runtimeSnapshot({ api, activity: true, memory: false })`. Native
+poll counts require a live companion. Loader counts cover registered Rust
+handlers and delivered errors only. Missing native counts remain unavailable.
+
+For a trusted local library implementing the separate
+[bounded-1 profile](https://github.com/z2net/bffi-rs/blob/dev/main/docs/RUNTIME-V2.md),
+use `inspectRuntimeV2`, `loadRuntimeV2` or `renderRuntimeV2` from the package
+root. The original aggregation accepts one u64 bigint, returns u32 numbers and
+supports one error family with positional u64 fields. A pull stream can
+yield an error item and continue. Producer failure rejects a pull and ends
+the stream. Keep pumping after disposal until tasks settle and allow the
+next turn for callback cleanup. Disposal does not confirm native shutdown.
+
+For a rebuilt library, pass `{ lifecycle: "owner-v1", limit: 32 }` as the
+third argument of `loadRuntimeV2` or second argument of generated `load`.
+With this experimental option, `await manageSession(api).close({ pump: api.pump, timeoutMs: 500 })`
+returns `"closed"` after native acknowledgement and JS cleanup for this
+context. Retry `"pending"` or `"timeout"` on the owning isolate. The shared
+executor keeps running. Old libraries reject the explicit option. The
+manifest digest does not advertise these symbols.
+
+For the alternative [typed aggregation](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md),
+use `loadRuntimeV2(source, library, { typed: true })`. For managed calls
+include `typed: true` alongside `lifecycle` and `limit` in the same options.
+Generated `load` selects the typed form from the manifest and accepts
+the usual owner options. The sync-only fixture uses framework E1 errors.
+Mixed bindings support sync, tasks and ready pull iterators in one typed
+aggregation. Check `moduleId`, `errorId` and `code` together. An error item
+can be followed by a value. A producer failure rejects one pull and ends
+the iterator. Typed pull returns up to 1,024 items per native chunk,
+with a 64 MiB ceiling including framing. JS still consumes one item per
+`next()`. A push binding requires `owner-v1` for the entire aggregation.
+Use `pumpUntil` for pending reads and continue pumping through managed
+close. Each push stream drives one cooperative Rust iterator with a
+queue limited to 256 entries and 64 MiB of serialized items. Typed
+classes also require owner-v1. Experimental `async_owned` methods keep an
+admitted task alive after instance release. Registered `callback` handlers
+are synchronous JS-to-Rust calls with a revocable owner ticket. Regenerate
+bindings for the matching manifest. Arbitrary JS callback parameters,
+external senders and native stacks remain unsupported.
+
+The optional second argument of `bffiPlugin` receives `modules` and
+`compilerOptions.paths` for the imported aliases after a successful build.
+Keep declaration snapshots while projects reference them. Use
+`maintainBffiCache` only offline with an explicit selection.
+
+Import `bffiPlugin` from `@z2net/bffi/plugin` for Bun.build. Install
+`@types/bun@1.5.0` as a dev dependency for Bun 1.5 registry declarations. Register
+aliases in `modules` with an absolute project `root`, `trust: "explicit"`
+and a `crateDir`, `package`, `binary` and `emitter` per entry. Import
+`open` from the chosen alias. For the original single-crate form specify
+`trust: "explicit"`, absolute `crateDir`, Cargo `name`, `binary` and
+`emitJsonBin`. Import `open` from `bffi:local` in the entry point and
+ship the generated library beside the bundle by default. Experimental
+`assetBase: "embedded"` targets trusted Linux x64 AOT builds on Bun 1.5.x.
+Install explicitly in a private directory and retire offline only after
+all readers exit. Only Bun 1.5.0 was exercised. Cargo may execute build
+scripts. See the [guide](https://github.com/z2net/bffi-rs/blob/dev/main/docs/BUN-PLUGIN.md).
+
+bffi designates Bun 1.5.x as its LTS line for active development.
+Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
+from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
+legacy implementation or dependencies. These labels describe bffi policy
+and imply no upstream LTS designation or guarantee for untested versions.

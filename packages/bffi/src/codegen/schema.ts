@@ -1,32 +1,29 @@
 /**
- * The loader-schema validator used by the codegen CLI: a full
+ * The v1 validator shared by codegen, the inspector and the loader: a full
  * structural pass over the parsed JSON with precise `path: message`
- * diagnostics. Validation is value-level (unknown `abi`/`ts` names
- * are rejected) so the renderer can trust the shape afterwards.
+ * diagnostics. WireTypes resolves references and
+ * checks transport compatibility before the renderer receives the schema.
  */
 import {
   ABI_NAMES,
+  expectedOut,
   OUT_NAMES,
   RET_ABI_NAMES,
-  TS_NAMES,
-} from "#bffi/loader/loader.ts";
+  SCHEMA_VERSION,
+  type AbiName,
+  type OutName,
+  type RetAbiName,
+} from "#bffi/loader/schema-types.ts";
+import { WireTypes, type SchemaIssue } from "./wire-types.ts";
 
-/** One validation failure: the JSON path plus the reason. */
-export interface SchemaIssue {
-  path: string;
-  message: string;
-}
+export type { SchemaIssue } from "./wire-types.ts";
 
 /** Raised by `validateModule`: `issues` is never empty. */
 export class SchemaValidationError extends Error {
   readonly issues: SchemaIssue[];
 
   constructor(issues: SchemaIssue[]) {
-    super(
-      issues
-        .map((issue) => `${issue.path}: ${issue.message}`)
-        .join("\n"),
-    );
+    super(issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n"));
     this.name = "SchemaValidationError";
     this.issues = issues;
   }
@@ -56,21 +53,18 @@ function checkEnum(
   path: string,
   value: unknown,
   allowed: ReadonlySet<string>,
-): void {
+): value is string {
   if (typeof value !== "string" || !allowed.has(value)) {
     issues.push({
       path,
-      message: `unknown name ${JSON.stringify(value)} (expected one of ${[...allowed].join(", ")})`,
+      message: `unknown name ${typeof value === "string" && /^[A-Za-z0-9_]+$/.test(value) && value.length <= 24 ? JSON.stringify(value) : typeof value} (expected one of ${[...allowed].join(", ")})`,
     });
+    return false;
   }
+  return true;
 }
 
-function checkParams(
-  issues: SchemaIssue[],
-  path: string,
-  value: unknown,
-  named: (ts: string) => boolean,
-): void {
+function checkParams(issues: SchemaIssue[], path: string, value: unknown, types: WireTypes): void {
   if (!Array.isArray(value)) {
     issues.push({ path, message: "expected an array of parameter entries" });
     return;
@@ -82,8 +76,9 @@ function checkParams(
       continue;
     }
     checkString(issues, `${at}.name`, param.name);
-    checkTs(issues, `${at}.ts`, param.ts, named);
-    checkEnum(issues, `${at}.abi`, param.abi, ABI_NAMES);
+    if (checkEnum(issues, `${at}.abi`, param.abi, ABI_NAMES)) {
+      types.check(`${at}.ts`, param.ts, param.abi as AbiName);
+    } else checkString(issues, `${at}.ts`, param.ts);
   }
 }
 
@@ -91,37 +86,27 @@ function checkRet(
   issues: SchemaIssue[],
   path: string,
   value: unknown,
-  named: (ts: string) => boolean,
-): void {
+  types: WireTypes,
+): RetAbiName | undefined {
   if (!isRecord(value)) {
     issues.push({ path, message: "expected an object" });
     return;
   }
-  checkTs(issues, `${path}.ts`, value.ts, named);
-  checkEnum(issues, `${path}.abi`, value.abi, RET_ABI_NAMES);
-}
-
-/** A `ts` name is a known literal, or a named composite (module
- * table entry, optionally the `[]` form). */
-function checkTs(
-  issues: SchemaIssue[],
-  path: string,
-  value: unknown,
-  named: (ts: string) => boolean,
-): void {
-  if (typeof value === "string" && named(value)) {
-    return;
+  if (checkEnum(issues, `${path}.abi`, value.abi, RET_ABI_NAMES)) {
+    const abi = value.abi as RetAbiName;
+    types.check(`${path}.ts`, value.ts, abi);
+    return abi;
   }
-  checkEnum(issues, path, value, TS_NAMES);
+  checkString(issues, `${path}.ts`, value.ts);
+  return undefined;
 }
-
-const OUT_NAMES_SET: ReadonlySet<string> = OUT_NAMES;
 
 function checkFunctionLike(
   issues: SchemaIssue[],
   path: string,
   value: unknown,
-  named: (ts: string) => boolean,
+  types: WireTypes,
+  isConstructor = false,
 ): void {
   if (!isRecord(value)) {
     issues.push({ path, message: "expected an object" });
@@ -130,19 +115,23 @@ function checkFunctionLike(
   checkString(issues, `${path}.name`, value.name);
   checkString(issues, `${path}.export`, value.export);
   checkStringArray(issues, `${path}.docs`, value.docs);
-  checkParams(issues, `${path}.params`, value.params, named);
-  checkRet(issues, `${path}.ret`, value.ret, named);
+  checkParams(issues, `${path}.params`, value.params, types);
+  const abi = checkRet(issues, `${path}.ret`, value.ret, types);
+  if (abi !== undefined) {
+    if (isConstructor && abi !== "handle") {
+      issues.push({ path: `${path}.ret.abi`, message: "expected a class instance handle" });
+    }
+    const expected = expectedOut(abi);
+    if (value.out !== expected) {
+      issues.push({ path: `${path}.out`, message: `expected ${expected ?? "no slot"} for ${abi}` });
+    }
+  }
   if (value.out !== undefined) {
-    checkEnum(issues, `${path}.out`, value.out, OUT_NAMES_SET);
+    checkEnum(issues, `${path}.out`, value.out, OUT_NAMES);
   }
 }
 
-function checkClass(
-  issues: SchemaIssue[],
-  path: string,
-  value: unknown,
-  named: (ts: string) => boolean,
-): void {
+function checkClass(issues: SchemaIssue[], path: string, value: unknown, types: WireTypes): void {
   if (!isRecord(value)) {
     issues.push({ path, message: "expected an object" });
     return;
@@ -150,7 +139,7 @@ function checkClass(
   checkString(issues, `${path}.name`, value.name);
   checkString(issues, `${path}.release`, value.release);
   checkStringArray(issues, `${path}.docs`, value.docs);
-  checkFunctionLike(issues, `${path}.constructor`, value.constructor, named);
+  checkFunctionLike(issues, `${path}.constructor`, value.constructor, types, true);
   if (!Array.isArray(value.fields)) {
     issues.push({ path: `${path}.fields`, message: "expected an array of field entries" });
   } else {
@@ -163,107 +152,66 @@ function checkClass(
       checkString(issues, `${at}.name`, field.name);
       checkString(issues, `${at}.export`, field.export);
       checkStringArray(issues, `${at}.docs`, field.docs);
-      checkTs(issues, `${at}.ts`, field.ts, named);
-      checkEnum(issues, `${at}.out`, field.out, OUT_NAMES_SET);
+      if (checkEnum(issues, `${at}.out`, field.out, OUT_NAMES)) {
+        types.check(`${at}.ts`, field.ts, field.out as OutName);
+      } else checkString(issues, `${at}.ts`, field.ts);
     }
   }
   if (!Array.isArray(value.methods)) {
     issues.push({ path: `${path}.methods`, message: "expected an array of method entries" });
   } else {
     for (const [index, method] of value.methods.entries()) {
-      checkFunctionLike(issues, `${path}.methods[${index}]`, method, named);
+      checkFunctionLike(issues, `${path}.methods[${index}]`, method, types);
     }
   }
 }
 
-function checkRecords(issues: SchemaIssue[], path: string, value: unknown, named: (ts: string) => boolean): void {
-  if (!Array.isArray(value)) {
-    issues.push({ path, message: "expected an array of record entries" });
-    return;
-  }
-  for (const [index, entry] of value.entries()) {
-    const at = `${path}[${index}]`;
-    if (!isRecord(entry)) {
-      issues.push({ path: at, message: "expected an object" });
-      continue;
-    }
-    checkString(issues, `${at}.name`, entry.name);
-    checkStringArray(issues, `${at}.docs`, entry.docs);
-    if (!Array.isArray(entry.fields)) {
-      issues.push({ path: `${at}.fields`, message: "expected an array of field entries" });
-    } else {
-      for (const [fieldIndex, field] of entry.fields.entries()) {
-        const fieldAt = `${at}.fields[${fieldIndex}]`;
-        if (!isRecord(field)) {
-          issues.push({ path: fieldAt, message: "expected an object" });
-          continue;
-        }
-        checkString(issues, `${fieldAt}.name`, field.name);
-        checkStringArray(issues, `${fieldAt}.docs`, field.docs);
-        checkTs(issues, `${fieldAt}.ts`, field.ts, named);
-      }
-    }
-  }
-}
-
-function checkEnums(
+/** Record fields and enum payloads share FieldKind. Typed errors additionally
+ * require an item encoder. Only a data enum owns the JS discriminant. */
+function checkFields(
   issues: SchemaIssue[],
   path: string,
   value: unknown,
-  named: (ts: string) => boolean,
+  types: WireTypes,
+  kind: "record" | "enum" | "error",
+  owner: unknown,
 ): void {
   if (!Array.isArray(value)) {
-    issues.push({ path, message: "expected an array of enum entries" });
+    issues.push({ path, message: "expected an array of fields" });
     return;
   }
-  for (const [index, entry] of value.entries()) {
+  const names = new Set<string>();
+  for (const [index, field] of value.entries()) {
     const at = `${path}[${index}]`;
-    if (!isRecord(entry)) {
+    if (!isRecord(field)) {
       issues.push({ path: at, message: "expected an object" });
       continue;
     }
-    checkString(issues, `${at}.name`, entry.name);
-    checkStringArray(issues, `${at}.docs`, entry.docs);
-    if (!Array.isArray(entry.variants)) {
-      issues.push({ path: `${at}.variants`, message: "expected an array of variant entries" });
-    } else {
-      for (const [variantIndex, variant] of entry.variants.entries()) {
-        const variantAt = `${at}.variants[${variantIndex}]`;
-        if (!isRecord(variant)) {
-          issues.push({ path: variantAt, message: "expected an object" });
-          continue;
-        }
-        checkString(issues, `${variantAt}.name`, variant.name);
-        checkStringArray(issues, `${variantAt}.docs`, variant.docs);
-        // Payload fields are optional (unit variants omit the key);
-        // when present they validate like record fields.
-        if (variant.fields !== undefined) {
-          if (!Array.isArray(variant.fields)) {
-            issues.push({ path: `${variantAt}.fields`, message: "expected an array of fields" });
-          } else {
-            for (const [fieldIndex, field] of variant.fields.entries()) {
-              const fieldAt = `${variantAt}.fields[${fieldIndex}]`;
-              if (!isRecord(field)) {
-                issues.push({ path: fieldAt, message: "expected an object" });
-                continue;
-              }
-              checkString(issues, `${fieldAt}.name`, field.name);
-              checkStringArray(issues, `${fieldAt}.docs`, field.docs);
-              checkTs(issues, `${fieldAt}.ts`, field.ts, named);
-            }
-          }
-        }
+    checkString(issues, `${at}.name`, field.name);
+    if (typeof field.name === "string") {
+      if (kind === "enum" && field.name === "kind") {
+        issues.push({ path: `${at}.name`, message: "payload shadows the enum kind discriminant" });
+      } else if (names.has(field.name)) {
+        issues.push({ path: `${at}.name`, message: "duplicate field name" });
       }
+      names.add(field.name);
     }
+    checkStringArray(issues, `${at}.docs`, field.docs);
+    types.check(`${at}.ts`, field.ts, kind === "error" ? "error" : "field", owner);
   }
 }
 
-/** The hex user-code shape carried by every error variant. */
 const HEX_CODE = /^0x[0-9A-F]{4}$/;
 
-function checkErrors(issues: SchemaIssue[], path: string, value: unknown): void {
+function checkTable(
+  issues: SchemaIssue[],
+  kind: "record" | "enum" | "error",
+  value: unknown,
+  types: WireTypes,
+): void {
+  const path = `$.${kind}s`;
   if (!Array.isArray(value)) {
-    issues.push({ path, message: "expected an array of error entries" });
+    issues.push({ path, message: `expected an array of ${kind} entries` });
     return;
   }
   for (const [index, entry] of value.entries()) {
@@ -274,41 +222,42 @@ function checkErrors(issues: SchemaIssue[], path: string, value: unknown): void 
     }
     checkString(issues, `${at}.name`, entry.name);
     checkStringArray(issues, `${at}.docs`, entry.docs);
+    if (kind === "record") {
+      checkFields(issues, `${at}.fields`, entry.fields, types, kind, entry.name);
+      continue;
+    }
     if (!Array.isArray(entry.variants)) {
       issues.push({ path: `${at}.variants`, message: "expected an array of variant entries" });
-    } else {
-      for (const [variantIndex, variant] of entry.variants.entries()) {
-        const variantAt = `${at}.variants[${variantIndex}]`;
-        if (!isRecord(variant)) {
-          issues.push({ path: variantAt, message: "expected an object" });
-          continue;
-        }
-        checkString(issues, `${variantAt}.name`, variant.name);
-        checkStringArray(issues, `${variantAt}.docs`, variant.docs);
-        if (
-          typeof variant.code !== "string" ||
+      continue;
+    }
+    const names = new Set<string>();
+    for (const [i, variant] of entry.variants.entries()) {
+      const variantAt = `${at}.variants[${i}]`;
+      if (!isRecord(variant)) {
+        issues.push({ path: variantAt, message: "expected an object" });
+        continue;
+      }
+      checkString(issues, `${variantAt}.name`, variant.name);
+      if (typeof variant.name === "string") {
+        if (names.has(variant.name))
+          issues.push({ path: `${variantAt}.name`, message: "duplicate variant name" });
+        names.add(variant.name);
+      }
+      checkStringArray(issues, `${variantAt}.docs`, variant.docs);
+      if (
+        kind === "error" &&
+        (typeof variant.code !== "string" ||
           !HEX_CODE.test(variant.code) ||
-          Number.parseInt(variant.code, 16) < 0x1000
-        ) {
-          issues.push({
-            path: `${variantAt}.code`,
-            message: "expected a hex user code in the reserved range (0x1000..=0xFFFF)",
-          });
-        }
-        if (variant.fields !== undefined && !Array.isArray(variant.fields)) {
-          issues.push({ path: `${variantAt}.fields`, message: "expected an array of fields" });
-        } else if (Array.isArray(variant.fields)) {
-          for (const [fieldIndex, field] of variant.fields.entries()) {
-            const fieldAt = `${variantAt}.fields[${fieldIndex}]`;
-            if (!isRecord(field)) {
-              issues.push({ path: fieldAt, message: "expected an object" });
-              continue;
-            }
-            checkString(issues, `${fieldAt}.name`, field.name);
-            checkStringArray(issues, `${fieldAt}.docs`, field.docs);
-            checkString(issues, `${fieldAt}.ts`, field.ts);
-          }
-        }
+          Number.parseInt(variant.code, 16) < 0x1000)
+      ) {
+        issues.push({
+          path: `${variantAt}.code`,
+          message: "expected a hex user code in the reserved range (0x1000..=0xFFFF)",
+        });
+      }
+      // Unit enum variants omit fields. Error descriptors always carry an array.
+      if (kind === "error" || variant.fields !== undefined) {
+        checkFields(issues, `${variantAt}.fields`, variant.fields, types, kind, entry.name);
       }
     }
   }
@@ -321,78 +270,58 @@ function checkErrors(issues: SchemaIssue[], path: string, value: unknown): void 
 export function validateModule(raw: unknown): ModuleJsonLike {
   const issues: SchemaIssue[] = [];
   if (!isRecord(raw)) {
-    throw new SchemaValidationError([
-      { path: "$", message: "expected a JSON object" },
-    ]);
+    throw new SchemaValidationError([{ path: "$", message: "expected a JSON object" }]);
   }
-  if (raw.bffi !== 1) {
+  if (raw.bffi !== SCHEMA_VERSION) {
     issues.push({
       path: "$.bffi",
-      message: `unsupported schema version ${JSON.stringify(raw.bffi)} (expected 1)`,
+      message: `unsupported bffi loader schema: ${typeof raw.bffi === "number" ? raw.bffi : typeof raw.bffi} (expected ${SCHEMA_VERSION})`,
     });
   }
+  if (raw.abiVersion !== undefined && (!Number.isSafeInteger(raw.abiVersion) || Number(raw.abiVersion) < 1)) {
+    issues.push({ path: "$.abiVersion", message: "expected a positive integer ABI version" });
+  }
+  if (
+    raw.exportsHash !== undefined &&
+    (typeof raw.exportsHash !== "string" ||
+      !/^[0-9]{1,20}$/.test(raw.exportsHash) ||
+      BigInt(raw.exportsHash) > 0xffff_ffff_ffff_ffffn)
+  ) {
+    issues.push({ path: "$.exportsHash", message: "expected a decimal u64 string from emit-json" });
+  }
   checkString(issues, "$.module", raw.module);
-  const records = Array.isArray(raw.records) ? raw.records : [];
-  const enums = Array.isArray(raw.enums) ? raw.enums : [];
-  const recordNames = new Set(
-    records
-      .filter(isRecord)
-      .map((entry) => entry.name)
-      .filter((name): name is string => typeof name === "string"),
-  );
-  const enumNames = new Set(
-    enums
-      .filter(isRecord)
-      .map((entry) => entry.name)
-      .filter((name): name is string => typeof name === "string"),
-  );
-  const named = (ts: string): boolean => {
-    // A stream return wraps one element type (plain or the Result
-    // form `<T | Error>`).
-    if (ts.startsWith("AsyncIterableIterator<") && ts.endsWith(">")) {
-      let inner = ts.slice("AsyncIterableIterator<".length, -1);
-      if (inner.endsWith(" | Error")) {
-        inner = inner.slice(0, -" | Error".length);
-      }
-      return named(inner);
+  const types = new WireTypes(issues);
+  for (const table of ["records", "enums"] as const) {
+    const entries = raw[table];
+    if (!Array.isArray(entries)) continue;
+    for (const [index, entry] of entries.entries()) {
+      if (isRecord(entry)) types.declare(entry.name, `$.${table}[${index}].name`);
     }
-    // A promise return wraps one element type (`Promise<Sample>`).
-    if (ts.startsWith("Promise<") && ts.endsWith(">")) {
-      return named(ts.slice("Promise<".length, -1));
-    }
-    // A nullable return wraps one element type (`<T> | null`).
-    if (ts.endsWith(" | null")) {
-      return named(ts.slice(0, -" | null".length));
-    }
-    const name = ts.endsWith("[]") ? ts.slice(0, -2) : ts;
-    if (TS_NAMES.has(name)) {
-      return true;
-    }
-    return recordNames.has(name) || enumNames.has(name);
-  };
+  }
   if (!Array.isArray(raw.functions)) {
     issues.push({ path: "$.functions", message: "expected an array" });
   } else {
     for (const [index, fn] of raw.functions.entries()) {
-      checkFunctionLike(issues, `$.functions[${index}]`, fn, named);
+      checkFunctionLike(issues, `$.functions[${index}]`, fn, types);
     }
   }
   if (!Array.isArray(raw.classes)) {
     issues.push({ path: "$.classes", message: "expected an array" });
   } else {
     for (const [index, cls] of raw.classes.entries()) {
-      checkClass(issues, `$.classes[${index}]`, cls, named);
+      checkClass(issues, `$.classes[${index}]`, cls, types);
     }
   }
   if (raw.records !== undefined) {
-    checkRecords(issues, "$.records", raw.records, named);
+    checkTable(issues, "record", raw.records, types);
   }
   if (raw.enums !== undefined) {
-    checkEnums(issues, "$.enums", raw.enums, named);
+    checkTable(issues, "enum", raw.enums, types);
   }
   if (raw.errors !== undefined) {
-    checkErrors(issues, "$.errors", raw.errors);
+    checkTable(issues, "error", raw.errors, types);
   }
+  types.checkCycles();
   if (issues.length > 0) {
     throw new SchemaValidationError(issues);
   }

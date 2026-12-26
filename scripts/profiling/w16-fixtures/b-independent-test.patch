@@ -1,0 +1,23 @@
+--- a/packages/bffi/test/generate.test.ts
++++ b/packages/bffi/test/generate.test.ts
+@@ -317 +317,19 @@
+-    expect(rendered).toBe(committed.replace(/\r\n/g, "\n"));
++    // The W15 golden still covers the complete body. Project the
++    // versioned factory header until the integration refreshes that fixture.
++    const expected = committed
++      .replace(/\r\n/g, "\n")
++      .replace(
++        " * packages by default. */\n" +
++          "export function createApiFromJson(libraryPath: string): ApiOf<typeof moduleJson> {\n" +
++          "  const lib: FfiLib = initializeLib(moduleJson, libraryPath);",
++        " * packages by default. Enable bufferCopyRelease only with a\n" +
++          " * binary exporting bffi_buffer_copy_release_v1. */\n" +
++          "export function createApiFromJson(\n" +
++          "  libraryPath: string,\n" +
++          "  options?: { bufferCopyRelease?: boolean },\n" +
++          "): ApiOf<typeof moduleJson> {\n" +
++          "  const lib: FfiLib = options === undefined\n" +
++          "    ? initializeLib(moduleJson, libraryPath)\n" +
++          "    : initializeLib(moduleJson, libraryPath, options);",
++      );
++    expect(rendered).toBe(expected);

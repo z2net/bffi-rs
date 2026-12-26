@@ -88,7 +88,12 @@ fn expand_record(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
             continue;
         };
         let kind = FieldKind::classify(&field.ty, ident)?;
-        fields.push((ident.clone(), kind, extract_docs(&field.attrs)));
+        fields.push((
+            ident.clone(),
+            kind,
+            extract_docs(&field.attrs),
+            crate::support::evidence::field(&field.ty),
+        ));
     }
 
     let self_ty = quote! { #name };
@@ -110,14 +115,15 @@ pub(crate) fn record_shape_tokens(
     self_ty: &TokenStream2,
     js_name: &str,
     docs: &[String],
-    fields: &[(syn::Ident, FieldKind, Vec<String>)],
+    fields: &[(syn::Ident, FieldKind, Vec<String>, TokenStream2)],
 ) -> TokenStream2 {
     let mut field_defs = Vec::new();
     let mut encode_stmts = Vec::new();
     let mut decode_stmts = Vec::new();
     let mut construct_fields = Vec::new();
 
-    for (ident, kind, field_docs) in fields {
+    let types = fields.iter().map(|f| &f.3);
+    for (ident, kind, field_docs, _) in fields {
         let field_name = ident.to_string();
         let ty_expr = kind.ts_expr();
 
@@ -141,6 +147,10 @@ pub(crate) fn record_shape_tokens(
             /// The TS-facing reference to this record.
             pub const BFFI_TS_TYPE: ::bffi::dts::TsType =
                 ::bffi::dts::TsType::Record(#js_name);
+
+            /// Experimental exact field evidence.
+            pub const BFFI_V2: ::bffi::dts::v2::Declaration =
+                ::bffi::dts::v2::Declaration::Record(Self::BFFI_RECORD_DEF, &[#(#types),*]);
 
             /// The descriptor table entry for `ModuleDef::records`.
             pub const BFFI_RECORD_DEF: ::bffi::dts::RecordDef =
@@ -617,7 +627,7 @@ fn expand_enum(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
             "generic enums",
         ));
     }
-    let syn::Data::Enum(syn::DataEnum { variants, .. }) = &item.data else {
+    let syn::Data::Enum(data @ syn::DataEnum { variants, .. }) = &item.data else {
         return Err(enum_shape_error(
             item.span(),
             &name.to_string(),
@@ -625,6 +635,7 @@ fn expand_enum(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
         ));
     };
 
+    let types = crate::support::evidence::variants(data);
     let mut variant_defs = Vec::new();
     let mut has_payload = false;
     // The unit-only shape (below) needs the bare name list; the
@@ -850,6 +861,10 @@ fn expand_enum(item: &syn::DeriveInput) -> syn::Result<TokenStream2> {
             /// The TS-facing reference to this enum.
             pub const BFFI_TS_TYPE: ::bffi::dts::TsType =
                 ::bffi::dts::TsType::Enum(#js_name);
+
+            /// Experimental exact variant evidence.
+            pub const BFFI_V2: ::bffi::dts::v2::Declaration =
+                ::bffi::dts::v2::Declaration::Enum(Self::BFFI_ENUM_DEF, #types);
 
             /// The descriptor table entry for `ModuleDef::enums`.
             pub const BFFI_ENUM_DEF: ::bffi::dts::EnumDef =

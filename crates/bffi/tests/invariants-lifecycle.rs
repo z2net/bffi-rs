@@ -17,8 +17,7 @@
 //!   last_error_can_be_set_and_taken`.
 //!
 //! Isolation model: this binary NEVER binds a JS thread and NEVER
-//! pumps/runs the loop, so delivery jobs (which carry fake resolver
-//! pointers) only accumulate in the queue and are observed by COUNT
+//! pumps/runs the loop, so delivery jobs (whose resolver functions are inert) only accumulate in the queue and are observed by COUNT
 //! (`bffi::pending()` deltas) - they never execute. While unbound,
 //! `invoke` admits every thread (pure-Rust usage mode).
 
@@ -34,6 +33,23 @@ use bffi::bffi_callback::{CallbackError, CallbackSig, Value, ValueType, invoke, 
 use bffi::bffi_core::{BffiError, ErrorCode};
 use bffi::bffi_error::{JsErrorName, take_last_error_shape};
 use bffi::{attach, cancel, pending_tasks, set_last_error, spawn, take_last_error};
+
+// These C-callable test trampolines have static lifetime and the
+// exact ABI required by attach. They are never executed in this binary.
+extern "C" fn resolve_noop(_: u64) {}
+extern "C" fn reject_noop(_: *const std::ffi::c_char) {}
+
+fn attach_test(task: bffi::Handle) -> Result<(), AsyncError> {
+    // SAFETY: both trampolines are valid for the life of the process;
+    // this isolated test binary never registers or drains a JS queue.
+    unsafe {
+        attach(
+            task,
+            resolve_noop as *const () as usize,
+            reject_noop as *const () as usize,
+        )
+    }
+}
 
 /// Waits (with a deadline) until `check` holds.
 fn wait_for(what: &str, check: impl Fn() -> bool) {
@@ -172,7 +188,7 @@ fn cancel_delivers_cancelled_exactly_once() {
     // Attach while running: no outcome yet, so NOTHING may be enqueued
     // (an attach-time attempt must not consume the delivery slot).
     let before = bffi::pending();
-    attach(task, 1, 2).expect("attach to a running task");
+    attach_test(task).expect("attach to a running task");
     assert_eq!(
         bffi::pending() - before,
         0,
@@ -207,7 +223,7 @@ fn cancel_delivers_cancelled_exactly_once() {
     );
 
     // A resolver pair attaches at most once: no second delivery path.
-    assert_eq!(attach(task, 3, 4).err(), Some(AsyncError::AlreadyAttached));
+    assert_eq!(attach_test(task).err(), Some(AsyncError::InvalidHandle));
     assert_eq!(bffi::pending() - before, 1);
 
     // Bogus and foreign handles never win a cancel.
@@ -294,7 +310,7 @@ fn cancel_during_poll_never_double_delivers() {
     wait_for("the future entered poll", || entered.load(Ordering::SeqCst));
 
     let before = bffi::pending();
-    attach(task, 1, 2).expect("attach while parked in poll");
+    attach_test(task).expect("attach while parked in poll");
     assert!(cancel(task), "cancel wins while the worker is inside poll");
     assert!(!cancel(task));
     assert_eq!(
@@ -346,7 +362,7 @@ fn late_attach_after_cancel_delivers_the_stored_outcome_once() {
 
     // No resolvers were attached at cancel time: nothing queued yet.
     let before = bffi::pending();
-    attach(task, 1, 2).expect("late attach delivers the stored outcome");
+    attach_test(task).expect("late attach delivers the stored outcome");
     assert_eq!(
         bffi::pending() - before,
         1,
@@ -354,8 +370,8 @@ fn late_attach_after_cancel_delivers_the_stored_outcome_once() {
     );
 
     assert_eq!(
-        attach(task, 3, 4).err(),
-        Some(AsyncError::AlreadyAttached),
+        attach_test(task).err(),
+        Some(AsyncError::InvalidHandle),
         "a second attach cannot produce a second delivery"
     );
     assert_eq!(bffi::pending() - before, 1);

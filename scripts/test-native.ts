@@ -1,4 +1,5 @@
 // Native tests keep process-global callbacks. Use a fresh Bun process per suite.
+import { strict as assert } from "node:assert";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { suffix } from "bun:ffi";
@@ -37,30 +38,38 @@ const suites: { args: string[]; minimum: number; filter?: FilteredNativeTests }[
       excluded: ["inspect process: human output, JSON drift, missing files, bad input and usage"],
     },
   },
-  {
-    args: [
-      "packages/bffi/test/e2e-plugin.test.ts",
-      "packages/bffi/test/e2e-plugin-registry.test.ts",
-      "-t",
-      "bundle a trusted|two same-name cdylibs",
-    ],
-    minimum: 2,
-    filter: {
-      selected: [
-        "bundle a trusted local cdylib and run a relocated typed consumer",
-        "two same-name cdylibs, typed mixed API, Worker and mismatched binary",
-      ],
-      excluded: [
-        "require explicit trust and concrete local Cargo targets",
-        "reject non-Bun targets before reading a manifest",
-        "unsupported build modes fail during setup before Cargo",
-        "host builds reject an explicit Cargo target before resolving the crate",
-        "validate aliases, options and all manifests before starting Cargo",
-        "shared jobs, independent targets and recovery after a rejected writer",
-      ],
-    },
-  },
 ];
+
+const pluginFiles = [
+  "packages/bffi/test/e2e-plugin.test.ts",
+  "packages/bffi/test/e2e-plugin-registry.test.ts",
+];
+const pluginE2E = [
+  "bundle a trusted local cdylib and run a relocated typed consumer",
+  "two same-name cdylibs, typed mixed API, Worker and mismatched binary",
+];
+const embedded = "open full-1 from an offline embedded installation";
+const pluginUnitTests = [
+  "require explicit trust and concrete local Cargo targets",
+  "reject non-Bun targets before reading a manifest",
+  "unsupported build modes fail during setup before Cargo",
+  "host builds reject an explicit Cargo target before resolving the crate",
+  "validate aliases, options and all manifests before starting Cargo",
+  "shared jobs, independent targets and recovery after a rejected writer",
+];
+suites.push({
+  args: [...pluginFiles, "-t", "bundle a trusted|two same-name cdylibs"],
+  minimum: 2,
+  filter: { selected: pluginE2E, excluded: [...pluginUnitTests, embedded] },
+});
+// Match the embedded fixture's gate. The runner supplies BFFI_E2E=1 to each child.
+if (process.platform === "linux" && process.arch === "x64" && Bun.version.startsWith("1.5.")) {
+  suites.push({
+    args: [...pluginFiles, "-t", `^${embedded}$`],
+    minimum: 1,
+    filter: { selected: [embedded], excluded: [...pluginUnitTests, ...pluginE2E] },
+  });
+}
 const reports = await mkdtemp("target/v1-junit-");
 const cases: Record<string, ReturnType<typeof nativeJUnitCases> & { plannedSkips?: readonly string[] }> = {};
 try {
@@ -69,10 +78,15 @@ try {
     await Bun.$`${process.execPath} test ${args} --reporter=junit --reporter-outfile=${report}`.env(env);
     const suite = args.join(" ");
     await checkNativeJUnit(report, suite, minimum, filter);
-    cases[suite] = {
-      ...nativeJUnitCases(await Bun.file(report).text(), suite),
-      plannedSkips: filter?.excluded,
-    };
+    const rows = nativeJUnitCases(await Bun.file(report).text(), suite);
+    if (filter && args[0] === pluginFiles[0]) {
+      assert.deepEqual(
+        rows.skipped.toSorted(),
+        filter.excluded.toSorted(),
+        "Wrong plugin filters in " + suite,
+      );
+    }
+    cases[suite] = { ...rows, plannedSkips: filter?.excluded };
   }
 } finally {
   await Bun.write(join(reports, "cases.json"), JSON.stringify(cases, null, 2));

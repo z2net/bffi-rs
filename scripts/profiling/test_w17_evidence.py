@@ -269,6 +269,21 @@ class Verification(unittest.TestCase):
 
 
 class SyntheticProvenance(unittest.TestCase):
+    def test_checkout_records(self):
+        stamp = "2026-12-25T18:31:31.7236100Z "
+        for exe in ("/usr/bin/git", "/opt/homebrew/bin/git", r'"C:\Program Files\Git\bin\git.exe"'):
+            cmd = stamp + "[command]" + exe + " log -1 --format=%H"
+            result = stamp + e.MERGE
+            log = cmd + "\r\n" + result + "\r\n"
+            e.checkout(log, e.MERGE)
+            for bad in (result, "echo " + log, log.replace(exe, "$(echo git)"),
+                        log.replace("%H", "%H HEAD"), log.replace("%H", "%h"),
+                        log.replace(e.MERGE, e.S), log.replace(e.MERGE, "prefix " + e.MERGE),
+                        log.replace(e.MERGE, e.MERGE + "0"), log.replace(result, "\n" + result),
+                        log + result, log + stamp + e.S, log + log, cmd + "\n" + log):
+                with self.subTest(log=bad), self.assertRaises(ValueError):
+                    e.checkout(bad, e.MERGE)
+
     def test_job_and_upload(self):
         for route, (branch, head, tree, workflow_hash) in e.ROUTES.items():
             checkout = "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
@@ -304,11 +319,13 @@ class SyntheticProvenance(unittest.TestCase):
             for delta in (dict(expired=True), dict(expires_at=AT), dict(digest=FAKE)):
                 with self.assertRaises(ValueError):
                     e.artifact_check(a | delta, RID, branch, head, job)
-            lines = ["SYNTHETIC", "Image: ubuntu-24.04", "Version: synthetic", "git log -1 --format=%H",
-                     e.S, job["runner_name"]]
+            lines = ["##[group]Runner Image Provisioner", "Version: 20261111.635", "##[endgroup]",
+                     "##[group]Runner Image", "Image: ubuntu-24.04", "Version: 20261129.29.1",
+                     "##[endgroup]", "[command]/usr/bin/git log -1 --format=%H", e.S,
+                     "##[group]Removing auth", "##[endgroup]", job["runner_name"]]
             if route == "push":
                 lines += [str(RID), "1", f"{e.REPO}/{e.WORKFLOW}@refs/heads/{branch}", head,
-                          job["runner_name"], "ubuntu24", "synthetic", e.S + " " + e.TREE,
+                          job["runner_name"], "ubuntu24", "20261129.29.1", e.S + " " + e.TREE,
                           head + " " + tree, e.S_HASH + "  " + e.WORKFLOW,
                           raw.SCRIPT + "  scripts/profiling/w16.py", workflow_hash + "  -"]
             with tempfile.TemporaryDirectory() as tmp:
@@ -321,7 +338,18 @@ class SyntheticProvenance(unittest.TestCase):
                       "SHA256 digest of uploaded artifact zip is " + FAKE,
                       f"{e.URL}/actions/runs/{RID}/artifacts/123"]
             log = "\n".join(lines)
-            e.job_log(log, job, route, artifact)
+            self.assertEqual(e.job_log(log, job, route, artifact), "20261129.29.1")
+            version = "Version: 20261129.29.1"
+            invalid = ["", "Version: 20261111.635", version + "\n" + version,
+                       "##[endgroup]\n" + version, "##[group]Other\n" + version,
+                       "Image: ubuntu-24.04\n" + version, "##[group]Runner Image\n" + version]
+            if route == "push":
+                invalid.append("Version: 20261129.29.2")
+            for replacement in invalid:
+                with self.subTest(replacement=replacement), self.assertRaises(ValueError):
+                    e.job_log(log.replace(version, replacement), job, route, artifact)
+            with self.assertRaises(ValueError):
+                e.job_log(log.replace("Image: ubuntu-24.04", "Image: ubuntu-22.04"), job, route, artifact)
             for delta in (dict(id=124), dict(size_in_bytes=1235), dict(digest="sha256:" + "b" * 64)):
                 with self.assertRaises(ValueError):
                     e.job_log(log, job, route, artifact | delta)

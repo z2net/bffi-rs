@@ -114,17 +114,38 @@ def artifact_check(a, rid, branch, head, job):
 
 
 def checkout(log, commit):
-    require(re.search(r"git(?:\.exe)? log -1 --format=%H[^\n]*\n[^\n]*" + commit + r"\s", log),
-            "Checkout log")
+    # Match the checkout action's command record and its entire output.
+    commands = {f"[command]{exe} log -1 --format=%H" for exe in
+                ("/usr/bin/git", "/opt/homebrew/bin/git", r'"C:\Program Files\Git\bin\git.exe"')}
+    stamp = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+Z ")
+    lines = [stamp.sub("", line) for line in log.replace("\r\n", "\n").removesuffix("\n").split("\n")]
+    hits = [i for i, line in enumerate(lines) if line in commands]
+    require(len(hits) == 1, "Checkout command")
+    i = hits[0] + 1
+    require(i < len(lines) and lines[i] == commit and
+            (i + 1 == len(lines) or lines[i + 1].startswith("##[group]")), "Checkout log")
+
+
+def runner_image(lines):
+    # Runner Image Provisioner has its own, unrelated Version field.
+    marker = "##[group]Runner Image"
+    require(lines.count(marker) == 1, "Runner image group")
+    block = lines[lines.index(marker) + 1:]
+    end = next((i for i, line in enumerate(block) if line.startswith("##[")), None)
+    require(end is not None and block[end] == "##[endgroup]", "Runner image boundary")
+    images = [s for s in block[:end] if s.startswith("Image:")]
+    versions = [s for s in block[:end] if s.startswith("Version:")]
+    require(images == ["Image: ubuntu-24.04"] and len(versions) == 1 and
+            re.fullmatch(r"Version: [0-9]{8}\.[0-9]+\.[0-9]+", versions[0]), "Runner image")
+    return versions[0].removeprefix("Version: ")
 
 
 def job_log(log, job, route, artifact):
     checkout(log, S)
     branch, head, tree, workflow_hash = ROUTES[route]
     lines = [re.sub(r"^\S+Z ", "", line).strip() for line in log.splitlines()]
-    version = next((s.removeprefix("Version: ") for s in lines if s.startswith("Version: ")), None)
-    require("Image: ubuntu-24.04" in lines and version and job["runner_name"] in log,
-            "Runner image")
+    version = runner_image(lines)
+    require(job["runner_name"] in log, "Runner name")
     if route == "push":
         expected = [str(job["run_id"]), "1", f"{REPO}/{WORKFLOW}@refs/heads/{branch}", head,
                     job["runner_name"], "ubuntu24", version, S + " " + TREE, head + " " + tree,

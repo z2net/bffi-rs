@@ -1,6 +1,6 @@
 # Привязка GUI и событийных библиотек из Bun
 
-[Проверка G5](../../../scripts/w17-gui/README.md) для 0.3.0-rc.1 требует настоящего окна WebView2 в Windows, ответа в DOM, отзыва callback и повторного открытия. Оба режима ещё не запускали. AppKit требует главного потока, описан только подход.
+[Проверка G5](https://github.com/z2net/bffi-examples/tree/67be0253474f4147551a8887ca70490a50ee374c/wry/g5) для 0.3.0-rc.1 требует настоящего окна WebView2 в Windows, ответа в DOM, отзыва callback и повторного открытия. Оба режима ещё не запускали. AppKit требует главного потока, описан только подход.
 
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md) | **[Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/BINDING-GUI.md)** | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/BINDING-GUI.md)
 

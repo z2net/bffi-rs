@@ -62,7 +62,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 | Bun 1.5.x | Primary project line. CI pins 1.5.0. |
 | Bun 1.4.2–1.4.5 | Best effort. See the [runtime policy](docs/CI-CD.md#runtime-policy). |
 | Native packages | Eight build targets. Consult the [host acceptance procedure](scripts/distribution/README.md) for execution evidence. |
-| Worker and GUI | See [session lifecycle](docs/SESSION-LIFECYCLE.md) and the [interactive Wry procedure](scripts/w17-gui/README.md) (WebView2 NOT RUN, AppKit design only). |
+| Worker and GUI | See [session lifecycle](docs/SESSION-LIFECYCLE.md) and the [interactive Wry procedure](https://github.com/z2net/bffi-examples/tree/67be0253474f4147551a8887ca70490a50ee374c/wry/g5) (WebView2 NOT RUN, AppKit design only). |
 
 ## Requirements
 

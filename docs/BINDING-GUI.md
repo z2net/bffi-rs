@@ -2,7 +2,7 @@
 
 ## W17 verification boundary
 
-The [G5 harness](../scripts/w17-gui/README.md) requires interactive Windows
+The [G5 harness](https://github.com/z2net/bffi-examples/tree/67be0253474f4147551a8887ca70490a50ee374c/wry/g5) requires interactive Windows
 WebView2. Both legacy and full-1 runs are **NOT RUN**. Verify a real
 in-process library, local navigation, IPC, owner callback, evaluated DOM
 reply, revoke, acknowledged close and reopen. Console or child process
@@ -143,6 +143,24 @@ another (one in-flight call per page keeps the protocol trivial).
   JavaScript observe it (`webview_poll_exit` in the example). On
   Bun exit, registered `Drop` guards on the loop thread run - do
   not rely on atexit for threads you spawned.
+
+## macOS host route (design only)
+
+AppKit window creation, the winit/AppKit event loop, WKWebView,
+`evaluate_script`, and window destruction belong on the process main
+thread. A macOS host would enter the native UI loop via an in-process
+Bun main-thread call, guarded by `pthread_main_np()`. A dedicated Bun
+Worker would start first and load the same cdylib in the same process.
+It would own the bffi session, bind its callback, and keep an explicit
+pump running while the main thread is in AppKit. The boot handshake
+would complete before entering the blocking UI call. The Worker would
+send window commands via the event-loop proxy and own callback
+revocation. Shutdown would close the window on main, acknowledge loop
+exit, retire the session on the Worker and only then release the Worker
+and return from the host. While the AppKit loop is running, the Worker
+must have no dependency on a turn of the Bun main isolate. macOS support
+requires its own implementation and real desktop run, including checking
+the blocking call against Bun Worker startup and teardown behavior.
 
 ## Packaging notes
 

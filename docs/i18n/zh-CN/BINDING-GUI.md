@@ -1,6 +1,6 @@
 # 从 Bun 绑定 GUI 与事件驱动库
 
-0.3.0-rc.1 的 [G5 验证](../../../scripts/w17-gui/README.md)需要实际 Windows WebView2 窗口、DOM 响应、回调撤销和重新打开。两种模式均未运行。AppKit 需要主线程，目前只有设计。
+0.3.0-rc.1 的 [G5 验证](https://github.com/z2net/bffi-examples/tree/67be0253474f4147551a8887ca70490a50ee374c/wry/g5)需要实际 Windows WebView2 窗口、DOM 响应、回调撤销和重新打开。两种模式均未运行。AppKit 需要主线程，目前只有设计。
 
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/BINDING-GUI.md) | **简体中文**
 

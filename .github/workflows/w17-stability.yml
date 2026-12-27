@@ -1,0 +1,85 @@
+name: W17 stability
+on:
+  push:
+    branches: [review/w17-fast-stability-ci]
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.run_attempt == '1' && github.event.created && github.repository == 'z2net/bffi-rs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 46
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Host and source gate
+        run: |
+          set -euo pipefail
+          mkdir raw
+          echo 'CI fresh builds, local acceptance OPEN. Initial D Dprime C M NOT RUN unless superseded below. GP OPEN.' >raw/status
+          cp .github/workflows/w17-stability.yml raw/
+          cp -r .github/w17 raw/source
+          test "$(git show -s --format=%P)" = c885ee3457b4331fe807c30579f04a6d431bc21d
+          sudo mkdir -p /workspace
+          sudo chown "$(id -u)" /workspace
+          cp -r .github/w17 /workspace/evidence
+          ln -s "$PWD/raw" /workspace/evidence/raw
+          cd /workspace/evidence
+          lscpu >raw/topology; cat /proc/self/limits >raw/limits; cat /sys/devices/system/cpu/cpu2/cpufreq/scaling_governor >raw/governor || echo UNKNOWN >raw/governor
+          python3 host.py 2>&1 | tee raw/preflight
+          for item in fast:c885ee3457b4331fe807c30579f04a6d431bc21d C2:7a9c18092f311327feb3ee62339c2f992628fd0d S:446b2559dcec74885d673658358a56f740f2d788; do
+            git -C "$GITHUB_WORKSPACE" worktree add --detach "/workspace/${item%:*}" "${item#*:}"
+          done
+          python3 setup.py verify 2>raw/verification-errors
+      - name: Restore exact Bun and prepare external supervisor
+        timeout-minutes: 4
+        working-directory: /workspace/evidence
+        run: |
+          set -euo pipefail
+          curl --fail --location --max-time 90 https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip -o ../bun.zip
+          echo "a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e  ../bun.zip" | sha256sum -c -
+          unzip -q ../bun.zip bun-linux-x64/bun -d ../tools
+          echo '323303f7f3d43ff465f76d452a6a3a4a95c1493f76a4441b3f819f9a4e197f63  ../tools/bun-linux-x64/bun' | sha256sum -c -
+          cc -O2 -Wall -Werror supervisor.c -o supervisor
+          ../tools/bun-linux-x64/bun --revision | tee raw/bun-version
+          grep -Fx '1.5.0+9749a871a' raw/bun-version
+      - name: Build fresh diagnostic images from pinned source
+        working-directory: /workspace/evidence
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          export PATH="/workspace/tools/bun-linux-x64:$PATH"
+          rustup toolchain install 1.101.0 --profile minimal --no-self-update
+          {
+            rustc +1.101.0 -Vv
+            cargo +1.101.0 -Vv
+            rustc +1.101.0 --print cfg
+            sha256sum "$(rustup which --toolchain 1.101.0 rustc)" "$(rustup which --toolchain 1.101.0 cargo)"
+          } | tee raw/toolchain
+          grep -F 'rustc 1.101.0 (4fe83d837' raw/toolchain
+          grep -F 'cargo 1.101.0 (6b5fa4792' raw/toolchain
+          grep -Fx 'panic="unwind"' raw/toolchain
+          bash ci-build.sh Sadd Sscalar C2 F Ffull Fadd Fscalar 2>&1 | tee raw/build-log
+          python3 setup.py seal 2>raw/seal-errors
+      - name: Run once
+        working-directory: /workspace/evidence
+        run: python3 run.py
+      - name: Independent replay
+        if: always()
+        run: |
+          if test -f raw/seal; then python3 /workspace/evidence/check.py; fi
+      - if: always()
+        run: |
+          mkdir -p raw
+          cd raw
+          cat status >> "$GITHUB_STEP_SUMMARY"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum >SHA256SUMS
+          sha256sum -c --quiet SHA256SUMS
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: w17-stability
+          path: raw
+          if-no-files-found: error

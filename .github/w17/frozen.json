@@ -1,0 +1,83 @@
+{
+  "rows": [
+    [
+      "generic",
+      "Sadd",
+      "F"
+    ],
+    [
+      "generic",
+      "C2",
+      "F"
+    ],
+    [
+      "generated",
+      "Sadd",
+      "F"
+    ],
+    [
+      "generated",
+      "C2",
+      "F"
+    ],
+    [
+      "getter",
+      "Sscalar",
+      "F"
+    ],
+    [
+      "getter",
+      "C2",
+      "F"
+    ],
+    [
+      "bigint",
+      "Sscalar",
+      "F"
+    ],
+    [
+      "bigint",
+      "C2",
+      "F"
+    ],
+    [
+      "stale",
+      "C2",
+      "F"
+    ]
+  ],
+  "affinity": [
+    2
+  ],
+  "env": {
+    "HOME": "/home/agent",
+    "PATH": "/workspace/tools/bin:/workspace/tools/bun-linux-x64:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback",
+    "LANG": "C.UTF-8",
+    "TZ": "UTC"
+  },
+  "bun": "/workspace/tools/bun-linux-x64/bun",
+  "seed": "deterministic inputs, default Bun JIT/allocator",
+  "warm": 2,
+  "timed": 7,
+  "AA": [
+    "12",
+    "21"
+  ],
+  "AB": [
+    "AB",
+    "BA"
+  ],
+  "time": [
+    0.95,
+    1.05
+  ],
+  "rss": [
+    0.9,
+    1.1
+  ],
+  "strict": [
+    "C2/getter",
+    "C2/stale"
+  ],
+  "max": 72
+}

@@ -153,11 +153,11 @@ impl ReservedBuffer {
 
 #[doc(hidden)]
 pub fn reserve_buffer() -> Result<ReservedBuffer, BuildError> {
-    reserve_with_header(None)
+    reserve_with_header(&mut None)
 }
 
 pub(crate) fn reserve_with_header(
-    header: Option<Arc<CopiedBuf>>,
+    header: &mut Option<Arc<CopiedBuf>>,
 ) -> Result<ReservedBuffer, BuildError> {
     tables()?;
     let slot = Registry::global()
@@ -165,7 +165,7 @@ pub(crate) fn reserve_with_header(
         .map_err(|_| BuildError::TableFull(BUFFER_TAG))?;
     Ok(ReservedBuffer {
         slot,
-        bytes: header.unwrap_or_default(),
+        bytes: header.take().unwrap_or_default(),
     })
 }
 

@@ -374,3 +374,7 @@ Repeat with Bun 1.4.2 for the regular bundle. The harness copies
 `packages/bffi/test/testdata/plugin-fixture` to a fresh directory, uses
 this checkout's Rust facade, checks the generated types on Bun 1.5, relocates the
 outputs and executes them in child processes.
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](FAST-1.md).

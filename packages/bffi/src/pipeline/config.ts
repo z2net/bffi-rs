@@ -5,7 +5,7 @@
  * The config is the ONLY thing a consumer maintains - everything else
  * (pipeline, generation, binary resolution) is derived from it.
  */
-import type { Abi } from "../loader/full-options.ts";
+import type { Abi, Profile } from "../loader/full-options.ts";
 import { BFFI_DIR, CONFIG_FILE } from "#bffi/pipeline/paths.ts";
 
 /** The config schema version this package understands. */
@@ -35,6 +35,7 @@ export interface BffiConfig {
   bffi: number;
   /** Public ABI selection. Omission uses full-1. */
   abi?: Abi;
+  profile?: Profile;
   /** Version of the bffi stack (crate/package compatibility). */
   version: string;
   /** The module name (the generated file's header). */
@@ -113,6 +114,11 @@ function validate(raw: unknown, issues: ConfigIssue[], path: string): void {
   if (raw.abi !== undefined && raw.abi !== 1 && raw.abi !== 2) {
     issues.push({ path: `${path}.abi`, message: "expected ABI 1 or 2" });
   }
+  if (
+    raw.profile !== undefined &&
+    (raw.abi === 1 || !["full-1", "fast-1"].includes(String(raw.profile)) || typeof raw.profile !== "string")
+  )
+    issues.push({ path: `${path}.profile`, message: "expected full-1 or fast-1 with ABI 2" });
   str(issues, `${path}.version`, raw.version);
   str(issues, `${path}.module`, raw.module);
   if (raw.os !== undefined && raw.os !== "auto") {

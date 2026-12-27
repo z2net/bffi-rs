@@ -24,3 +24,7 @@ tokio = ["bffi/tokio"]
 [[example]]
 name = "full_resources"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "fast_resources"
+crate-type = ["cdylib"]

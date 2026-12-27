@@ -1,8 +1,8 @@
-import type { FullContract, FullProjection } from "../codegen/full.ts";
+import type { Contract, Projection } from "../codegen/full.ts";
 import { fullStatusError, fullTransportError, type FullSlot, type makeFullSync } from "./full-sync.ts";
 
-type Row = FullProjection["rows"][number];
-type Class = FullContract["classes"][number];
+type Row = Projection["rows"][number];
+type Class = Contract["classes"][number];
 type Sync = ReturnType<typeof makeFullSync>;
 type TicketResult = (owner: bigint, ticket: bigint, out: FullSlot, err: FullSlot) => number;
 type TicketRelease = (owner: bigint, ticket: bigint, err: FullSlot) => number;
@@ -52,7 +52,7 @@ function positive(value: unknown): value is bigint {
 }
 
 export function fullClasses(
-  contract: FullContract,
+  contract: Contract,
   rows: readonly Row[],
   native: FullClassTransport | undefined,
   owner: bigint,
@@ -127,7 +127,12 @@ export function fullClasses(
     const members = rows.filter((row) => row.classIndex === classIndex && row.row.receiver !== "none");
     const callable = members.find((row) => row.row.name === "invoke");
     const getterIds = new Set(klass.getters.map((getter) => getter.id));
-    return { members, callable, getterIds };
+    const reads = new Map(
+      members
+        .filter((r) => getterIds.has(r.row.id) && contract.profile === "fast-1")
+        .map((r) => [r, sync.bindGetter(r)]),
+    );
+    return { members, callable, getterIds, reads };
   });
   function wrap(classIndex: number, klass: Class, raw: bigint): Wrapper {
     const state = managed();
@@ -139,6 +144,8 @@ export function fullClasses(
     const invoke = (row: Row, args: readonly unknown[]) =>
       use(() => {
         try {
+          const read = shape?.reads.get(row);
+          if (read) return read(raw);
           return row.row.mode === "sync"
             ? sync.frameCall(row, args, raw, () => {
                 if (row.row.receiver === "take" || row.row.receiver === "box") retire(state);

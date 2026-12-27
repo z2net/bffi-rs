@@ -2,10 +2,11 @@
 import { findProjectRoot, rootFromConfigPath } from "@z2net/bffi";
 import { flagBool, flagString, parseArgs } from "#cli/args.ts";
 import { runProjectChecks, runDoctorChecks, type CheckResult } from "#cli/checks.ts";
-import { abiFlag } from "./abi.ts";
+import { profileFlag, abiFlag } from "./abi.ts";
 import { EXIT, writeOut, describeError } from "#cli/output.ts";
 
-export const usage = "bffi check [--config <p>] [--root <d>] [--json] [--diff] [--abi 1|2]";
+export const usage =
+  "bffi check [--config <p>] [--root <d>] [--json] [--diff] [--abi 1|2] [--profile full-1|fast-1]";
 
 export function printResults(results: CheckResult[]): void {
   for (const r of results) {
@@ -38,7 +39,7 @@ export async function diagnose(command: "check" | "doctor", argv: string[]): Pro
       ];
     } else {
       const run = command === "doctor" ? runDoctorChecks : runProjectChecks;
-      results = (await run(root, diff, abiFlag(args))).results;
+      results = (await run(root, diff, abiFlag(args), profileFlag(args))).results;
     }
   } catch (error) {
     results = [{ id: "project", name: "project", ok: false, detail: describeError(error) }];

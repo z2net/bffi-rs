@@ -21,6 +21,10 @@ use crate::build::runtime;
 
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(test)]
+thread_local! {
+ pub(super) static FAIL_SCALAR:std::cell::Cell<u8>=const{std::cell::Cell::new(0)};
+}
 pub(super) fn generation() -> Result<u64, u32> {
     #[allow(deprecated, reason = "Atomic try_update is unstable on Rust 1.88")]
     let previous = GENERATION.fetch_update(Relaxed, Relaxed, |id| {
@@ -422,6 +426,10 @@ impl Drop for Reservation<'_> {
 impl Reservation<'_> {
     /// Publish once while the owner is live. A spent credit has no slot to return.
     pub fn publish(&mut self, bytes: Vec<u8>) -> Result<super::hooks::Transient, u32> {
+        #[cfg(test)]
+        if FAIL_SCALAR.get() == 3 {
+            return Err(5);
+        }
         self.accounting
             .with(|ledger, counters| {
                 let mut ledger = lock(ledger);
@@ -459,12 +467,12 @@ pub(super) fn reserve(
     let state = records
         .state(owner.raw())
         .map_err(|code| reason(code, stage, "$.owner"))?;
-    admit(state, counters, owner.raw(), batch, extra, stage, || {
+    admit::<false>(state, counters, owner.raw(), batch, extra, stage, || {
         Accounting::Owned(Arc::downgrade(ledger), Arc::clone(counters))
     })
 }
 
-pub(super) fn direct<'a>(
+pub(super) fn direct<'a, const SCALAR: bool>(
     ledger: &'a Shared,
     counters: &'a Counters,
     owner: Owner,
@@ -474,7 +482,7 @@ pub(super) fn direct<'a>(
     let state = records
         .state(owner.raw())
         .map_err(|code| reason(code, stage, "$.owner"))?;
-    admit(state, counters, owner.raw(), false, false, stage, || {
+    admit::<SCALAR>(state, counters, owner.raw(), false, false, stage, || {
         Accounting::Local(ledger, counters)
     })
 }
@@ -492,14 +500,14 @@ pub(super) fn pool(
     if state.closing {
         return Ok(None);
     }
-    admit(state, counters, owner.raw(), false, false, stage, || {
+    admit::<false>(state, counters, owner.raw(), false, false, stage, || {
         Accounting::Owned(Arc::downgrade(ledger), Arc::clone(counters))
     })
     .map(Some)
 }
 
 // Caller holds the ledger only through admission, never across user code.
-fn admit<'a>(
+fn admit<'a, const SCALAR: bool>(
     state: &mut State,
     counters: &Counters,
     owner: u64,
@@ -518,6 +526,13 @@ fn admit<'a>(
         used
     };
     if pressure >= state.limit {
+        if SCALAR {
+            return Err(super::error::Failure {
+                code: 5,
+                bytes: Vec::new(),
+                stops_batch: false,
+            });
+        }
         return Err(reason(5, stage, "$.owner"));
     }
     let buffer_capacity = state.buffers.capacity();
@@ -532,12 +547,32 @@ fn admit<'a>(
             state.buffers.capacity() * size_of::<u64>(),
         );
     }
-    let slot = runtime::reserve_with_header(state.header.take())
+    #[cfg(test)]
+    if SCALAR && FAIL_SCALAR.get() == 1 {
+        return Err(reason(5, stage, "$.buffer"));
+    }
+    let slot = runtime::reserve_with_header(&mut state.header)
         .map_err(|_| reason(5, stage, "$.buffer"))?;
+    #[cfg(test)]
+    if SCALAR && FAIL_SCALAR.get() == 2 {
+        state.header = Some(slot.cancel());
+        return Err(reason(18, stage, "$.error"));
+    }
     let compact = match state.compact.take() {
         Some(writer) => writer,
         None => {
-            super::sync::result_writer(counters, super::error::COMPACT_ERROR, stage, "$.error")?
+            match super::sync::result_writer(
+                counters,
+                super::error::COMPACT_ERROR,
+                stage,
+                "$.error",
+            ) {
+                Ok(writer) => writer,
+                Err(error) => {
+                    state.header = Some(slot.cancel());
+                    return Err(error);
+                }
+            }
         }
     };
     if extra {

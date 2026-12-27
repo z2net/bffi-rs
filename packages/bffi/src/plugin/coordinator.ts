@@ -44,16 +44,17 @@ async function dropReleaseAlias(item: Resolved) {
   const hasDeps = lstatSync(deps, { throwIfNoEntry: false });
   if (hasDeps) directory(deps);
   const original = hasDeps && lstatSync(source, { throwIfNoEntry: false });
-  // Cargo can store intermediates outside the target directory. Only a
-  // byte-identical published asset can vouch for the alias in their absence.
-  const reference = original ? source : currentAsset(item);
+  // Running the emitter can rebuild deps without updating the release alias.
+  // In that case (or with external intermediates) require an exact match
+  // against the fully verified, previously published snapshot.
+  const matches = (reference?: string) => !!reference && readFileSync(reference).equals(readFileSync(path));
   if (
     !alias.isFile() ||
-    !reference ||
     (original && !original.isFile()) ||
     !(
       (original && alias.ino && alias.ino === original.ino && alias.dev === original.dev) ||
-      readFileSync(reference).equals(readFileSync(path))
+      (original && matches(source)) ||
+      matches(currentAsset(item))
     )
   ) {
     throw new Error(`unrecognized Cargo release alias ${path}`);

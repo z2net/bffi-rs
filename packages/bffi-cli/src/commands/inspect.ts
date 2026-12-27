@@ -6,7 +6,7 @@ import { parseAbi, projectAbi } from "./abi.ts";
 import { failV2, inspectV2Cmd } from "./inspect-v2.ts";
 
 export const usage =
-  "bffi inspect <manifest.json> [--compare <other.json>] [--library <trusted-cdylib>] [--json] [--abi 1|2]";
+  "bffi inspect <manifest.json> [--compare <other.json>] [--library <trusted-cdylib>] [--json] [--abi 1|2] [--profile full-1|fast-1]";
 
 const fields = (items: { name: string; ts: string }[]) => items.map((f) => `${f.name}: ${f.ts}`).join(", ");
 
@@ -76,7 +76,7 @@ function renderFull({
   limits,
   verification,
   comparison,
-}: FullInspection) {
+}: FullInspection | import("@z2net/bffi").FastInspection) {
   const lines = [
     `${m.module} | ${m.profile} | ABI ${m.abiVersion} | schema ${m.bffi} | Wire ${m.wireVersion} | E${m.errorVersion}`,
     `Contract ${m.contractHash} | verification ${verification}`,
@@ -87,10 +87,11 @@ function renderFull({
       (klass) =>
         `class ${klass.id} ${klass.ownership}/${klass.flavor} clone=${klass.clone} pool=${JSON.stringify(klass.pool)}`,
     ),
-    ...rows.map(({ index, classIndex, row, entry }) => {
+    ...rows.map((item) => {
+      const { index, classIndex, row, entry } = item;
       const klass = classIndex === null ? undefined : m.classes[classIndex];
       if (classIndex !== null && !klass) throw new TypeError("invalid projected class index");
-      return `[${index}] ${klass ? klass.id + "." : ""}${row.id} ${row.mode}/${row.receiver}/${row.resource} ${row.route} via ${entry} batch=${row.batch} ${JSON.stringify(row.params)} -> ${JSON.stringify(row.result)}`;
+      return `[${index}] ${klass ? klass.id + "." : ""}${row.id} ${row.mode}/${row.receiver}/${row.resource} ${row.route} via ${"symbol" in item ? item.symbol : entry} batch=${row.batch} ${JSON.stringify(row.params)} -> ${JSON.stringify(row.result)}`;
     }),
     ...callbacks.map(
       ({ callback }) =>
@@ -126,6 +127,7 @@ export async function inspectCmd(argv: string[]): Promise<number> {
   };
   let sawV2 = false,
     typed = false;
+  let profile: "full-1" | "fast-1" | undefined;
   let requestedAbi: string | undefined;
   let compareV1: string | undefined;
   let sawJson = false;
@@ -148,6 +150,12 @@ export async function inspectCmd(argv: string[]): Promise<number> {
       sawJson = true;
       continue;
     }
+    if (arg === "--profile" || arg.startsWith("--profile=")) {
+      const p = arg === "--profile" ? argv[++i] : arg.slice(10);
+      if (v2 || profile !== undefined || (p !== "fast-1" && p !== "full-1")) return fail(EXIT.usage, usage);
+      profile = p;
+      continue;
+    }
     if (arg === "--abi" || arg.startsWith("--abi=")) {
       if (v2 || requestedAbi !== undefined) return fail(EXIT.usage, usage);
       requestedAbi = arg === "--abi" ? argv[++i] : arg.slice(6);
@@ -167,8 +175,8 @@ export async function inspectCmd(argv: string[]): Promise<number> {
   if (!path) return fail(EXIT.usage, usage);
   if (v2) return inspectV2Cmd(path, { typed, compare, compareV1, ...(library ? { library } : {}) }, json);
   try {
-    const { abi } = await projectAbi(path, parseAbi(requestedAbi));
-    const report = await inspectContract(path, { abi, compare, library });
+    const { abi, profile: selected } = await projectAbi(path, parseAbi(requestedAbi), profile);
+    const report = await inspectContract(path, { abi, profile: selected, compare, library });
     const ok = report.comparison?.equal ?? true;
     const verification = report.version === 1 ? report.libraryCheck : report.verification;
     writeOut(

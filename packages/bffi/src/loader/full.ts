@@ -5,11 +5,14 @@ import {
   CompatibilityError,
   fullBunSymbols,
   fullProbeDeclaration,
-  parseFullContract,
+  parseProfile,
+  parseLiteral,
+  type FastContract,
+  type Contract,
   requireFullCapabilities,
   verifyFullProbe,
   type FullContract,
-  type FullProjection,
+  type Projection,
 } from "../codegen/full.ts";
 import { validateModule } from "../codegen/schema.ts";
 import { openFullSession, type FullDeliveryTransport } from "../runtime/full-delivery.ts";
@@ -19,17 +22,20 @@ import { fullValueTypes } from "../runtime/full-value.ts";
 import { createApi } from "./api.ts";
 import type { ApiOf } from "./api-types.ts";
 import type { ModuleJson } from "./loader.ts";
-import type { DynamicFullApi, FullApi } from "./full-types.ts";
+import type { DynamicFullApi, FullApi, FastApi, DynamicFastApi } from "./full-types.ts";
 
 import {
   checkFullFeatures,
-  selectAbi,
+  selectProfile,
+  type FastLoadOptions,
   type FullLoadOptions,
   type LegacyLoadOptions,
   type LoadOptions,
 } from "./full-options.ts";
 
-export function openFullImage(projection: FullProjection, library: string) {
+// Retain the handle even if open throws before an API can keep it alive.
+const quarantinedImages = new Set<ReturnType<typeof openFullImage>>();
+export function openFullImage(projection: Projection, library: string) {
   const declarations = fullBunSymbols(projection);
   let image: { symbols: Record<string, unknown>; close(): void };
   try {
@@ -72,11 +78,12 @@ export function openFullImage(projection: FullProjection, library: string) {
 }
 
 export function openProjectedFullBinding(
-  projection: FullProjection,
+  projection: Projection,
   library: string,
-  options: FullLoadOptions,
-): DynamicFullApi {
-  if (selectAbi(options.abi) !== 2) throw new TypeError("the prepared binding requires ABI 2");
+  options: FullLoadOptions | FastLoadOptions,
+): DynamicFullApi | DynamicFastApi {
+  if (selectProfile(options, { abi: 2, profile: projection.contract.profile }).abi !== 2)
+    throw new TypeError("the prepared binding requires ABI 2");
   const limit = options.limit ?? 64;
   if (!Number.isInteger(limit) || limit < 1 || limit > 0xffffffff)
     throw new RangeError("invalid owner limit");
@@ -104,6 +111,8 @@ export function openProjectedFullBinding(
       bufferCopyRelease: get("buffer_copy_release"),
       bufferFree: get("buffer_free"),
       batch: get("batch"),
+      fastGet: get("fast1_get"),
+      fastDirect: (index) => get(`fast1_direct_${index}`),
       direct: (index) => get(`direct_${index}`),
       taskAttach: get("task_attach"),
       taskCancel: get("task_cancel"),
@@ -115,6 +124,7 @@ export function openProjectedFullBinding(
       streamTrampoline: fullStreamTrampoline,
       uncertainOutcome() {
         uncertain = true;
+        if (projection.contract.profile === "fast-1") quarantinedImages.add(image);
       },
     };
     session = openFullSession(
@@ -129,6 +139,7 @@ export function openProjectedFullBinding(
     // An ambiguous native owner creation can have retained live state.
     if (!uncertain && !(error instanceof Error && "outcomeUnknown" in error && error.outcomeUnknown))
       image.close();
+    else if (projection.contract.profile === "fast-1") quarantinedImages.add(image);
     throw error;
   }
   const batch: Record<string, (rows: readonly unknown[]) => unknown> = Object.create(null);
@@ -166,21 +177,12 @@ export function openProjectedFullBinding(
     get state() {
       return session.state;
     },
-  });
+  }) as DynamicFullApi | DynamicFastApi;
 }
 
 /** A generated binding passes a canonical literal that determines its public types. */
 export function prepareFullBinding<const C extends FullContract>(contract: C) {
-  const projection = parseFullContract(
-    JSON.stringify(contract, (_key, value: unknown) => {
-      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-      return Object.fromEntries(
-        Object.keys(value)
-          .toSorted()
-          .map((key) => [key, Reflect.get(value, key)]),
-      );
-    }),
-  );
+  const projection = parseLiteral(contract, "full-1");
   return Object.freeze({
     contract: projection.contract as C,
     load: (library: string, options: FullLoadOptions = {}): FullApi<C> =>
@@ -189,19 +191,43 @@ export function prepareFullBinding<const C extends FullContract>(contract: C) {
 }
 
 // Keep the signatures together when Bun splits the implementation into an AOT chunk.
+export function prepareFastBinding<const C extends FastContract>(contract: C) {
+  const projection = parseLiteral(contract, "fast-1");
+  return Object.freeze({
+    contract: projection.contract as C,
+    load: (
+      library: string,
+      options: Omit<FastLoadOptions, "profile"> & { profile?: "fast-1" } = {},
+    ): FastApi<C> => {
+      selectProfile(options, { abi: 2, profile: "fast-1" });
+      return openProjectedFullBinding(projection, library, {
+        ...options,
+        profile: "fast-1",
+      }) as unknown as FastApi<C>;
+    },
+  });
+}
 type Load = {
+  <const C extends FastContract>(source: C, library: string, options: FastLoadOptions): FastApi<C>;
+  (source: string, library: string, options: FastLoadOptions): DynamicFastApi;
   <const C extends FullContract>(source: C, library: string, options?: FullLoadOptions): FullApi<C>;
   (source: string, library: string, options: LegacyLoadOptions): ApiOf<ModuleJson>;
   (source: string, library: string, options?: FullLoadOptions): DynamicFullApi;
-  (source: string, library: string, options: LoadOptions): DynamicFullApi | ApiOf<ModuleJson>;
+  (
+    source: string,
+    library: string,
+    options: LoadOptions,
+  ): DynamicFullApi | DynamicFastApi | ApiOf<ModuleJson>;
 };
 
-export const load = function (source: string | FullContract, library: string, options: LoadOptions = {}) {
-  const abi = selectAbi(options.abi);
+export const load = function (source: string | Contract, library: string, options: LoadOptions = {}) {
+  const { abi, profile } = selectProfile(options);
   if (abi === 1) {
     if (typeof source !== "string") throw new TypeError("legacy load requires source text");
     return createApi(validateModule(JSON.parse(source)) as unknown as ModuleJson, library, options.features);
   }
-  if (typeof source !== "string") return prepareFullBinding(source).load(library, options as FullLoadOptions);
-  return openProjectedFullBinding(parseFullContract(source), library, options as FullLoadOptions);
+  const selected = profile ?? "full-1";
+  const projection =
+    typeof source === "string" ? parseProfile(source, selected) : parseLiteral(source, selected);
+  return openProjectedFullBinding(projection, library, options as FullLoadOptions | FastLoadOptions);
 } as Load;

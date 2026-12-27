@@ -172,3 +172,7 @@ Stages include shape, semantics, canonical-hash, load, probe and negotiate.
 Unsupported profiles or versions are explicit. CLI summaries omit raw
 diff values, exception causes, native paths, addresses and stack traces.
 Human output is bounded at 65,536 UTF-16 code units.
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](FAST-1.md).

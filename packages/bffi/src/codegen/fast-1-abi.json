@@ -1,0 +1,5 @@
+{
+  "bits": ["scalar-get", "caller-e2", "scalar-direct"],
+  "get": "owner index self reply capacity",
+  "tail": "reply capacity"
+}

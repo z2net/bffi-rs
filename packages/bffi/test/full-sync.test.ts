@@ -1,6 +1,11 @@
 import { requirePresent } from "./require-present.ts";
 import { describe, expect, test } from "bun:test";
-import { parseFullContract, sealFullContract, type FullBody } from "../src/codegen/full.ts";
+import {
+  parseFastContract,
+  parseFullContract,
+  sealFullContract,
+  type FullBody,
+} from "../src/codegen/full.ts";
 import { fullValueCodec, fullValueTypes } from "../src/runtime/full-value.ts";
 import { makeFullSync, readFullError, type FullSyncTransport } from "../src/runtime/full-sync.ts";
 import source from "./testdata/full-1/mixed.json" with { type: "json" };
@@ -446,4 +451,240 @@ describe("full-1 sync adapter", () => {
     ).toThrow();
     expect(calls).toBe(2);
   });
+});
+
+import { dlopen, ptr } from "bun:ffi";
+const fastSource = await Bun.file(new URL("./testdata/fast-1/add.json", import.meta.url)).text();
+const fastPlan = parseFastContract(fastSource);
+const fastAdd = requirePresent(fastPlan.rows[0], "fast add");
+function fastTransport(): FullSyncTransport {
+  const unexpected = (): never => {
+    throw new Error("unexpected base call");
+  };
+  return {
+    pointer: ptr,
+    call: unexpected,
+    direct: () => unexpected,
+    bufferLength: unexpected,
+    bufferCopyRelease: unexpected,
+    bufferFree: unexpected,
+    uncertainOutcome() {},
+  };
+}
+const fastLib = process.env.BFFI_FAST_LIBRARY;
+test.skipIf(!fastLib)(
+  "Bun native reply addresses match retained views on first use, reuse and nesting",
+  () => {
+    const image = dlopen(requirePresent(fastLib, "fast library"), {
+      bffi_full1_open: { args: ["u32", "ptr", "ptr"], returns: "u32" },
+      bffi_full1_close: { args: ["u64", "ptr", "ptr"], returns: "u32" },
+      bffi_fast1_direct_0: { args: ["u64", "u32", "u32", "ptr", "u32"], returns: "u32" },
+    });
+    const owner = new BigUint64Array(1),
+      error = new BigUint64Array(1);
+    expect(image.symbols.bffi_full1_open(4, ptr(owner), ptr(error))).toBe(0);
+    const token = requirePresent(owner[0], "opened");
+    const ffi = fastTransport(),
+      views = new Map<number, Uint8Array>();
+    ffi.pointer = (bytes) => {
+      const address = ptr(bytes);
+      expect(address % 8).toBe(0);
+      views.set(address, bytes);
+      return address;
+    };
+    let add: (...args: unknown[]) => unknown;
+    ffi.fastDirect = () => (o, x, y, p) => {
+      const view = requirePresent(views.get(Number(p)), "retained reply");
+      const status = image.symbols.bffi_fast1_direct_0(
+        o,
+        Number(x),
+        Number(y),
+        p as ReturnType<typeof ptr>,
+        4120,
+      );
+      expect(Number(ptr(view))).toBe(Number(p));
+      if (x === 20) {
+        const saved = view.slice();
+        expect(add(0x12345600, 0x78)).toBe(0x12345678);
+        expect(view).toEqual(saved);
+      }
+      return status;
+    };
+    const sync = makeFullSync(fastPlan.contract, ffi, token);
+    add = sync.bind(fastAdd);
+    expect(add.length).toBe(0);
+    expect(Object.hasOwn(add, "prototype")).toBe(false);
+    expect(() => Reflect.construct(add, [])).toThrow();
+    expect(() => add(1)).toThrow();
+    expect(() => add(true, 1)).toThrow();
+    expect(views.size).toBe(0);
+    expect(add(2, 3)).toBe(5);
+    expect(add(20, 22)).toBe(42);
+    expect(add(100, 101)).toBe(201);
+    expect(views.size).toBe(2);
+    expect(sync.stats.peakSlotDepth).toBe(2);
+    sync.dispose();
+    const ack = new BigUint64Array(1);
+    expect(image.symbols.bffi_full1_close(token, ptr(ack), ptr(error))).toBe(0);
+    expect(ack[0]).toBe(1n);
+    image.close();
+  },
+);
+test("fast E2 leases, overflow consumption and malformed replies", () => {
+  const ffi = fastTransport();
+  let reply: Uint8Array = new Uint8Array(),
+    dest: Uint8Array = new Uint8Array(),
+    free = 0,
+    copy = 0,
+    signals = 0;
+  const unit = bytes("00");
+  function detail(n: number) {
+    const encode = (msg: string) =>
+      envelope(
+        codec.encode(u64, 4n),
+        str("framework"),
+        unit,
+        str("InvalidHandle"),
+        str(msg),
+        unit,
+        unit,
+        str("sync.call"),
+        unit,
+        unit,
+      );
+    return encode("x".repeat(n - encode("").length));
+  }
+  let payload = detail(4096),
+    status = 4,
+    mode = "";
+  ffi.pointer = (b) => {
+    if (!reply.length) reply = b;
+    else dest = b;
+    return 8;
+  };
+  ffi.uncertainOutcome = () => {
+    signals++;
+    throw new Error("observer");
+  };
+  ffi.fastDirect = () => () => {
+    const v = new DataView(reply.buffer);
+    if (mode === "throw") throw new Error("native entry");
+    if (mode === "empty") return status;
+    if (payload.length <= 4096) {
+      v.setUint32(8, 1, true);
+      v.setUint32(12, payload.length, true);
+      reply.set(payload, 24);
+    } else {
+      v.setUint32(8, 2, true);
+      v.setBigUint64(16, 22n, true);
+    }
+    return status;
+  };
+  ffi.bufferLength = (_o, _t, out) => {
+    if (mode === "length") throw new Error("length");
+    out[0] = BigInt(payload.length);
+    return mode === "foreign" ? 4 : 0;
+  };
+  ffi.bufferFree = () => {
+    free++;
+    return mode === "cleanup" ? 4 : 0;
+  };
+  ffi.bufferCopyRelease = () => {
+    copy++;
+    if (mode === "copy") throw new Error("copy");
+    dest.set(payload);
+    return 0;
+  };
+  const add = makeFullSync(fastPlan.contract, ffi, 1n).bind(fastAdd);
+  function fail() {
+    try {
+      add(1, 2);
+    } catch (e) {
+      return e as Error & {
+        code: number;
+        outcomeUnknown?: boolean;
+        cleanupError?: Error;
+        detailUnavailable: boolean;
+      };
+    }
+    throw new Error("unexpected success");
+  }
+  const first = fail();
+  expect(first.code).toBe(4);
+  const saved = first.message;
+  for (const n of [4097, 1048576]) {
+    payload = detail(n);
+    expect(fail().code).toBe(4);
+  }
+  expect([copy, free]).toEqual([2, 0]);
+  payload[0] = 0;
+  expect(fail().code).toBe(19);
+  expect([copy, free]).toEqual([3, 0]);
+  mode = "copy";
+  expect(fail().outcomeUnknown).toBe(true);
+  expect([copy, free]).toEqual([4, 0]);
+  mode = "length";
+  expect(fail().outcomeUnknown).toBe(true);
+  expect(free).toBe(1);
+  mode = "foreign";
+  expect(fail().outcomeUnknown).toBe(true);
+  expect(free).toBe(1);
+  payload = new Uint8Array(1048577);
+  mode = "cleanup";
+  expect(fail().cleanupError).toBeDefined();
+  expect(free).toBe(2);
+  mode = "";
+  payload = detail(4096);
+  status = 11;
+  expect(fail().code).toBe(19);
+  mode = "empty";
+  status = 5;
+  expect(fail().detailUnavailable).toBe(true);
+  status = 0;
+  expect(fail().code).toBe(19);
+  status = 14;
+  expect(fail().code).toBe(19);
+  mode = "throw";
+  expect(fail().outcomeUnknown).toBe(true);
+  expect(signals).toBeGreaterThan(0);
+  expect(first.message).toBe(saved);
+});
+
+import { openFullSession, type FullDeliveryTransport } from "../src/runtime/full-delivery.ts";
+test("uncertain scalar entry blocks new work and prevents a closed result", async () => {
+  let bodies = 0,
+    closed = 0;
+  const unused = (): never => {
+    throw new Error("unexpected control");
+  };
+  const ffi: FullDeliveryTransport = {
+    ...fastTransport(),
+    pointer: () => 8,
+    fastDirect: () => () => {
+      bodies++;
+      throw new Error("after side effect");
+    },
+    open: (_, out) => {
+      out[0] = 1n;
+      return 0;
+    },
+    close: (_, out) => {
+      closed++;
+      out[0] = 1n;
+      return 0;
+    },
+    lost: unused,
+    pump: unused,
+    snapshot: unused,
+    taskTrampoline: unused,
+    streamTrampoline: unused,
+  };
+  const session = openFullSession(fastPlan.contract, ffi);
+  const invoke = session.bind(fastAdd);
+  expect(() => invoke(1, 2)).toThrow("transport");
+  expect(() => invoke(1, 2)).toThrow("closing");
+  expect(bodies).toBe(1);
+  expect(await session.close({ timeoutMs: 50 })).toBe("pending");
+  expect(await session.close({ timeoutMs: 0, pump: session.pump })).toBe("timeout");
+  expect(closed).toBe(1);
 });

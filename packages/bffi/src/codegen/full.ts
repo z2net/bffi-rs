@@ -1,4 +1,5 @@
 /** Closed full-1 metadata. No library access or application calls. */
+import fastAbi from "./fast-1-abi.json" with { type: "json" };
 import abi from "./full-1-abi.json" with { type: "json" };
 
 export const fullVersions = Object.freeze([2, 3, 3, 2, 2] as const);
@@ -101,6 +102,14 @@ export type FullBody = {
 type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
 export type FullContract = DeepReadonly<FullBody & { contractHash: string }>;
 
+export type FastBody = Omit<FullBody, "bffi" | "wireVersion" | "errorVersion" | "profile"> & {
+  bffi: 4;
+  wireVersion: 4;
+  errorVersion: 3;
+  profile: "fast-1";
+};
+export type FastContract = DeepReadonly<FastBody & { contractHash: string }>;
+export type Contract = FullContract | FastContract;
 type Row = Record<string, unknown>;
 const idPattern = /^[a-zA-Z0-9._-]{1,128}$/;
 const namePattern = /^[a-zA-Z_$][a-zA-Z0-9_$]{0,127}$/;
@@ -692,18 +701,21 @@ function slot(role: string, ffi: FfiType, pointee?: "u64" | "u32" | "const" | "m
     c: pointee === "const" ? "const uint8_t *" : "uint8_t *",
   };
 }
+function scalarSlot(role: string) {
+  return role === "capacity" ? slot(role, "u32") : controlSlot(role);
+}
 function controlSlot(role: string): FullSlot {
   if (role.startsWith("out:") || role === "err") return slot(role, "ptr", "u64");
   if (role === "admitted") return slot(role, "ptr", "u32");
   if (role === "frame") return slot(role, "ptr", "const");
-  if (role === "destination") return slot(role, "ptr", "mut");
+  if (role === "destination" || role === "reply") return slot(role, "ptr", "mut");
   return slot(
     role,
     ["limit", "index", "max", "classIndex", "callbackIndex", "exportMode"].includes(role) ? "u32" : "u64",
   );
 }
 function operation(suffix: string, slots: FullSlot[]) {
-  const symbol = "bffi_full1_" + suffix;
+  const symbol = (suffix.startsWith("fast1_") ? "bffi_" : "bffi_full1_") + suffix;
   return {
     suffix,
     symbol,
@@ -737,7 +749,7 @@ function callbackSlot(type: DeepReadonly<FullType>, role: string): FullSlot {
   throw new CompatibilityError("schema", "$.callbacks", "CALLBACK_TYPE");
 }
 
-function project(body: DeepReadonly<FullBody>, extended: boolean) {
+function project(body: DeepReadonly<FullBody | FastBody>, extended: boolean) {
   const bits = new Set(["typed-wire", "error-frame", "bounded", "owner", "copy-release"]);
   for (const op of ["registry", "activity", "native-stack"]) if (body.required.includes(op)) bits.add(op);
   requireThat(!bits.has("activity") || bits.has("registry"), "$.required", "ACTIVITY_REQUIRES_REGISTRY");
@@ -818,9 +830,28 @@ function project(body: DeepReadonly<FullBody>, extended: boolean) {
     )
       operations.push(operation(suffix, roles.split(" ").map(controlSlot)));
   }
+  if (body.profile === "fast-1") {
+    const get = body.classes.some((c) => c.getters.length !== 0),
+      direct = bits.has("direct");
+    requireThat(get || direct, "$.profile", "NO_SCALAR_ROWS");
+    fastAbi.bits.forEach((bit, i) => {
+      if ([get, true, direct][i]) bits.add(bit);
+    });
+    if (get) operations.push(operation("fast1_get", fastAbi.get.split(" ").map(scalarSlot)));
+    for (const op of operations.filter((o) => o.suffix.startsWith("direct_")))
+      operations.push(
+        operation("fast1_" + op.suffix, [
+          ...op.slots.slice(0, -2),
+          ...fastAbi.tail.split(" ").map(scalarSlot),
+        ]),
+      );
+  }
   operations.sort((a, b) => compare(a.suffix, b.suffix));
   const required = [...bits].toSorted(compare);
-  const mask = abi.bits.reduce((value, bit, i) => (bits.has(bit) ? value | (1n << BigInt(i)) : value), 0n);
+  const mask = [...abi.bits, ...fastAbi.bits].reduce(
+    (value, bit, i) => (bits.has(bit) ? value | (1n << BigInt(i)) : value),
+    0n,
+  );
   return { rows, callbacks, operations, required, mask, controls: operations.map((op) => op.suffix) };
 }
 
@@ -883,7 +914,11 @@ function deepFreeze<T>(value: T): DeepReadonly<T> {
   return value as DeepReadonly<T>;
 }
 
-function normalize(input: unknown, sealed: boolean) {
+function normalize<P extends Contract["profile"]>(input: unknown, sealed: boolean, profile: P) {
+  const versions =
+    profile === "fast-1"
+      ? ({ abiVersion: 2, bffi: 4, wireVersion: 4, errorVersion: 3, profile: "fast-1" } as const)
+      : ({ abiVersion: 2, bffi: 3, wireVersion: 3, errorVersion: 2, profile: "full-1" } as const);
   const r = row(input, "$");
   keys(
     r,
@@ -891,13 +926,7 @@ function normalize(input: unknown, sealed: boolean) {
     "bffi abiVersion wireVersion errorVersion profile module moduleId required types functions classes callbacks controls" +
       (sealed ? " contractHash" : ""),
   );
-  for (const [key, version] of Object.entries({
-    abiVersion: 2,
-    bffi: 3,
-    wireVersion: 3,
-    errorVersion: 2,
-    profile: "full-1",
-  }))
+  for (const [key, version] of Object.entries(versions))
     requireThat(r[key] === version, "$." + key, "UNSUPPORTED_VERSION");
   const n = new Normalizer(sealed);
   const types = n.table(r.types, "$.types", (v, p) => n.declaration(v, p), true);
@@ -909,12 +938,8 @@ function normalize(input: unknown, sealed: boolean) {
     if (c.pool === null) unique(exports, c.name, pathAt("$.classes", i) + ".name");
   });
   n.graph(types, callbacks);
-  const body: FullBody = {
-    abiVersion: 2,
-    bffi: 3,
-    errorVersion: 2,
-    wireVersion: 3,
-    profile: "full-1",
+  const body: FullBody | FastBody = {
+    ...versions,
     module: name(r.module, "$.module"),
     moduleId: token(r.moduleId, "$.moduleId"),
     required: list(r.required, "$.required").map((v, i) => token(v, pathAt("$.required", i))),
@@ -933,12 +958,12 @@ function normalize(input: unknown, sealed: boolean) {
   const canonicalBody = canonical(body);
   scan(canonicalBody);
   const digest = new Bun.CryptoHasher("sha256")
-    .update("bffi.contract.full-1\0")
+    .update("bffi.contract." + profile + "\0")
     .update(canonicalBody)
     .digest("hex");
   const hash = "sha256:" + digest;
   if (sealed) requireThat(r.contractHash === hash, "$.contractHash", "DIGEST_MISMATCH");
-  const contract = { ...body, contractHash: hash };
+  const contract = { ...body, contractHash: hash } as unknown as Extract<Contract, { profile: P }>;
   const source = canonical(contract);
   scan(source);
   return deepFreeze({ contract, source, canonicalBody, ...projection });
@@ -956,15 +981,35 @@ function boundDescriptor(input: unknown) {
     const { value, depth } = next;
     if (depth > fullLimits.depth) throw new CompatibilityError("parse", "$", "STRUCTURE_LIMIT");
     if (value && typeof value === "object") {
+      const arr = Array.isArray(value);
+      const keys = Reflect.ownKeys(value);
+      if (
+        Object.getPrototypeOf(value) !== (arr ? Array.prototype : Object.prototype) ||
+        (arr && keys.length !== value.length + 1) ||
+        keys.some((key, i) => {
+          if (arr && key === "length") return false;
+          const desc = Object.getOwnPropertyDescriptor(value, key);
+          return (
+            typeof key !== "string" || (arr && key !== String(i)) || !desc?.enumerable || !("value" in desc)
+          );
+        })
+      )
+        throw new CompatibilityError("schema", "$", "EXPECTED_PLAIN_DATA");
       const entries = Object.entries(value);
       separators += 1 + Math.max(entries.length - 1, 0) + (Array.isArray(value) ? 0 : entries.length);
       if (separators > fullLimits.separators) throw new CompatibilityError("parse", "$", "STRUCTURE_LIMIT");
       size += 2 + Math.max(entries.length - 1, 0);
       for (const [key, child] of entries) {
-        if (!Array.isArray(value)) size += key.length + 3;
+        if (!arr) size += Buffer.byteLength(JSON.stringify(key)) + 1;
         stack.push({ value: child, depth: depth + 1 });
       }
-    } else if (typeof value === "string") size += value.length + 2;
+    } else if (typeof value === "string") size += Buffer.byteLength(JSON.stringify(value));
+    else if (
+      value !== null &&
+      typeof value !== "boolean" &&
+      !(typeof value === "number" && Number.isSafeInteger(value))
+    )
+      throw new CompatibilityError("schema", "$", "EXPECTED_PLAIN_DATA");
     else size += typeof value === "number" ? String(value).length : value === true || value === null ? 4 : 5;
     if (size > fullLimits.metadataBytes) throw new CompatibilityError("parse", "$", "METADATA_LIMIT_8388608");
   }
@@ -973,7 +1018,7 @@ function boundDescriptor(input: unknown) {
 /** Seal a complete Rust descriptor body; controls and capabilities are checked, not inferred from omissions. */
 export function sealFullContract(body: FullBody | DeepReadonly<FullBody>) {
   boundDescriptor(body);
-  return normalize(body, false);
+  return normalize(body, false, "full-1");
 }
 
 // Called only after JSON.parse and its depth/token preflight succeeded, so
@@ -1015,6 +1060,16 @@ function checkDuplicateKeys(source: string) {
 
 /** Accept only exact canonical text. The equality check also rejects duplicate JSON keys. */
 export function parseFullContract(source: string) {
+  return parseProfile(source, "full-1");
+}
+export function parseFastContract(source: string) {
+  return parseProfile(source, "fast-1");
+}
+export function parseLiteral(value: Contract, profile: Contract["profile"]) {
+  boundDescriptor(value);
+  return parseProfile(canonical(value), profile);
+}
+export function parseProfile<P extends Contract["profile"]>(source: string, profile: P) {
   scan(source);
   let value: unknown;
   try {
@@ -1023,23 +1078,25 @@ export function parseFullContract(source: string) {
     throw new CompatibilityError("parse", "$", "INVALID_JSON", cause);
   }
   checkDuplicateKeys(source);
-  const result = normalize(value, true);
+  const result = normalize(value, true, profile);
   if (result.source !== source) throw new CompatibilityError("parse", "$", "NONCANONICAL_JSON");
   return result;
 }
 
+export type FastProjection = ReturnType<typeof parseFastContract>;
+export type Projection = ReturnType<typeof parseProfile>;
 export type FullProjection = ReturnType<typeof parseFullContract>;
 
 function match(ok: boolean, path: string, reason: string): asserts ok {
   if (!ok) throw new CompatibilityError("negotiate", path, reason);
 }
 
-export function verifyFullProbe(bytes: Uint8Array, projection: FullProjection) {
+export function verifyFullProbe(bytes: Uint8Array, projection: Projection) {
   match(bytes.byteLength === 64, "$.probe", "PROBE_LENGTH");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   match(view.getUint32(0, true) === 0x32464642, "$.probe.magic", "PROBE_MAGIC");
   const versionKeys = ["abiVersion", "bffi", "wireVersion", "errorVersion", "profile"];
-  fullVersions.forEach((version, i) =>
+  (projection.contract.profile === "fast-1" ? [2, 4, 4, 3, 3] : fullVersions).forEach((version, i) =>
     match(view.getUint32(4 + 4 * i, true) === version, "$.probe." + versionKeys[i], "PROBE_VERSION"),
   );
   match(view.getBigUint64(24, true) === projection.mask, "$.probe.mask", "PROBE_MASK");
@@ -1048,13 +1105,13 @@ export function verifyFullProbe(bytes: Uint8Array, projection: FullProjection) {
 }
 
 /** H can request a producer diagnostic capability before loading a library. */
-export function requireFullCapabilities(projection: FullProjection, required: readonly string[]) {
+export function requireFullCapabilities(projection: Projection, required: readonly string[]) {
   for (const capability of required)
     requireThat(projection.required.includes(capability), "$.required." + capability, "CAPABILITY_REQUIRED");
 }
 
 /** Exact declarations for H's single dlopen. The probe is not a control. */
-export function fullBunSymbols(projection: FullProjection) {
+export function fullBunSymbols(projection: Projection) {
   return Object.freeze(
     Object.fromEntries([
       [fullProbeDeclaration.symbol, fullProbeDeclaration.bun],

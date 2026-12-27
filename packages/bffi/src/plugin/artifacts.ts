@@ -29,6 +29,8 @@ export async function nativeBytes(item: Resolved) {
 // Keep the generated declaration imports local even when Bun DTS resolves
 // the runtime to workspace source files outside the snapshot.
 function runtime(item: Resolved) {
+  if (item.profile === "fast-1")
+    return 'export { prepareFastBinding, type FastApi, type FastLoadOptions, type FastTypes } from "@z2net/bffi";\n';
   return item.abi === 2
     ? 'export { prepareFullBinding, type FullApi, type FullLoadOptions, type FullTypes } from "@z2net/bffi";\n'
     : 'export { initializeLib, makeLibDisposer, bindJsCallback } from "@z2net/bffi";\n';
@@ -37,7 +39,7 @@ function runtime(item: Resolved) {
 export function buildIdentity(item: Resolved) {
   return [
     item.abi,
-    item.abi === 2 ? "full-1" : "v1",
+    item.abi === 2 ? (item.profile ?? "full-1") : "v1",
     item.package,
     item.binary,
     item.emitter,
@@ -129,6 +131,7 @@ async function commit(item: Resolved, snapshot: Snapshot, id: string) {
     return {
       path: entry,
       artifact: {
+        ...(item.profile === "fast-1" ? { profile: item.profile, contractHash: snapshot.contractHash } : {}),
         alias,
         id,
         pointer,

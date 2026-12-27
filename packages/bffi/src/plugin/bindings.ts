@@ -2,7 +2,7 @@
 import { writeFile, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { embedded } from "./embedded.ts";
-import { parseFullContract } from "#bffi/codegen/full.ts";
+import { parseProfile } from "#bffi/codegen/full.ts";
 import { renderFullModule } from "#bffi/codegen/render-full.ts";
 import { renderModule } from "#bffi/codegen/generate.ts";
 import { validateModule } from "#bffi/codegen/schema.ts";
@@ -21,7 +21,7 @@ export async function generate(item: Resolved, file: string) {
   let render: () => string;
   try {
     if (item.abi === 2) {
-      const projection = parseFullContract(metadata);
+      const projection = parseProfile(metadata, item.profile ?? "full-1");
       contractHash = projection.contract.contractHash;
       render = () => renderFullModule(projection, "./runtime.ts");
     } else {

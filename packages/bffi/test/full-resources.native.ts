@@ -1,13 +1,18 @@
 import { requirePresent } from "./require-present.ts";
 import { dlopen, ptr } from "bun:ffi";
-import { fullBunSymbols, parseFullContract, verifyFullProbe } from "../src/codegen/full.ts";
+import { fullBunSymbols, parseProfile, verifyFullProbe } from "../src/codegen/full.ts";
 import { openFullSession, type FullDeliveryTransport } from "../src/runtime/full-delivery.ts";
 import type { FullDestination, FullHandoff } from "../src/runtime/full-classes.ts";
 import { fullResourceTransport } from "../src/runtime/full-resource-transport.ts";
 import { fullStreamTrampoline, fullTaskTrampoline } from "../src/runtime/full-trampoline.ts";
 
-export async function loadResources(library: string, descriptor: string, instrument = false) {
-  const projection = parseFullContract(await Bun.file(descriptor).text());
+export async function loadResources(
+  library: string,
+  descriptor: string,
+  instrument = false,
+  profile: "full-1" | "fast-1" = process.env.BFFI_TEST_PROFILE === "fast-1" ? "fast-1" : "full-1",
+) {
+  const projection = parseProfile(await Bun.file(descriptor).text(), profile);
   const image = dlopen(
     library,
     Object.fromEntries(
@@ -29,6 +34,8 @@ export async function loadResources(library: string, descriptor: string, instrum
   const scratch = new WeakSet<ArrayBufferLike>();
   const storage = {
     slots: 0,
+    replyDepth: 0,
+    peakReplyDepth: 0,
     slotBytes: 0,
     frameEntries: 0,
     frameBytes: 0,
@@ -83,9 +90,26 @@ export async function loadResources(library: string, descriptor: string, instrum
         ]),
       )
     : symbols;
+  function fastSymbol(name: string): FullDeliveryTransport["fastGet"] {
+    const fn = symbols[name] as unknown as FullDeliveryTransport["fastGet"];
+    if (!fn || !instrument) return fn;
+    return (...args) => {
+      storage.peakReplyDepth = Math.max(storage.peakReplyDepth, ++storage.replyDepth);
+      try {
+        return fn(...args);
+      } finally {
+        storage.replyDepth--;
+      }
+    };
+  }
   const ffi: FullDeliveryTransport = {
     ...fullResourceTransport(projection, projectedSymbols),
     pointer: (bytes) => {
+      if (instrument && bytes.byteLength === 4120 && !slots.has(bytes.buffer)) {
+        slots.add(bytes.buffer);
+        storage.slots++;
+        storage.slotBytes += bytes.byteLength;
+      }
       const address = ptr(bytes);
       if (instrument) views.set(address, bytes);
       return address;
@@ -96,6 +120,8 @@ export async function loadResources(library: string, descriptor: string, instrum
     close: symbol("close"),
     lost: symbol("lost"),
     snapshot: symbol("snapshot"),
+    fastGet: fastSymbol("bffi_fast1_get"),
+    fastDirect: (index) => fastSymbol("bffi_fast1_direct_" + index),
     direct: (index) => symbol("direct_" + index),
     batch: symbol("batch"),
     uncertainOutcome() {},

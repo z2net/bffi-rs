@@ -1,5 +1,5 @@
 /** `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>]
- * [--crate-name <n>] [--binary <b>] [--abi 1|2]`: scaffolds `.bffi/bffi.json`
+ * [--crate-name <n>] [--binary <b>] [--abi 1|2] [--profile full-1|fast-1]`: scaffolds `.bffi/bffi.json`
  * plus a minimal Rust crate (cdylib + emit-json). Refuses to
  * overwrite existing configuration or Rust sources. */
 import { mkdir, lstat, writeFile } from "node:fs/promises";
@@ -9,22 +9,24 @@ import {
   CONFIG_VERSION,
   defineConfig,
   joinOut,
-  selectAbi,
+  selectProfile,
+  type Profile,
   validateFullModuleName,
   type Abi,
 } from "@z2net/bffi";
 import { flagString, parseArgs } from "#cli/args.ts";
-import { abiFlag, MIN_RUST_VERSION } from "./abi.ts";
+import { profileFlag, abiFlag, MIN_RUST_VERSION } from "./abi.ts";
 import { EXIT, writeErr, writeOut } from "#cli/output.ts";
 
 // CLI and runtime can be released independently; scaffold the pinned stack.
 const STACK_VERSION = packageJson.dependencies["@z2net/bffi"];
 
-export const usage = `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>] [--abi 1|2]`;
+export const usage = `bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>] [--abi 1|2] [--profile full-1|fast-1]`;
 
 export async function init(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
-  const abi = selectAbi(abiFlag(args));
+  const requested = profileFlag(args);
+  const { abi } = selectProfile({ abi: abiFlag(args), profile: requested });
   const root = joinOut(process.cwd(), flagString(args, "root") ?? ".");
   const module = flagString(args, "module") ?? "native";
   const crateDir = flagString(args, "crate-dir") ?? module;
@@ -67,6 +69,7 @@ export async function init(argv: string[]): Promise<number> {
   const config = defineConfig({
     bffi: CONFIG_VERSION,
     abi,
+    ...(requested ? { profile: requested } : {}),
     version: STACK_VERSION,
     module,
     os: "auto",
@@ -78,7 +81,7 @@ export async function init(argv: string[]): Promise<number> {
     files: ["bffi.api.json", "api.gen.ts"],
     libraryPath: null,
   });
-  const files = scaffoldFiles(root, crateDir, crateName, binary, module, abi);
+  const files = scaffoldFiles(root, crateDir, crateName, binary, module, abi, requested);
   // Preflight all sources before writing anything. Existing .gitignore
   // files are left untouched, including a project's own ignore policy.
   for (const [path] of files) {
@@ -115,6 +118,7 @@ function scaffoldFiles(
   binary: string,
   module: string,
   abi: Abi,
+  profile?: Profile,
 ): [string, string][] {
   const crateRoot = joinOut(root, crateDir);
   const emitJsonName = `${binary}_emit_json`;
@@ -148,8 +152,14 @@ panic = "unwind"
 
   const libRs =
     abi === 2
-      ? `//! Sample full-1 crate scaffolded by bffi init.
-pub mod exports {
+      ? `//! Sample ${profile ?? "full-1"} crate scaffolded by bffi init.
+pub mod exports {${
+          profile === "fast-1"
+            ? `
+    #[bffi::bffi_export]
+    pub fn add(a:u32,b:u32)->u32 { a.wrapping_add(b) }`
+            : ""
+        }
     #[bffi::bffi_export]
     pub fn hello() -> String {
         "hello from bffi".to_owned()
@@ -162,9 +172,9 @@ fn sha256(source: &[u8]) -> [u8; 32] {
     Sha256::digest(source).into()
 }
 
-bffi::bffi_module!(
+bffi::bffi_module!(${profile === "fast-1" ? '\n    profile = "fast-1",' : ""}
     module = "${module}", id = "${module}", sha256 = sha256,
-    functions = [exports::hello], types = [], classes = [], callbacks = []
+    functions = [${profile === "fast-1" ? "exports::add, " : ""}exports::hello], types = [], classes = [], callbacks = []
 );
 `
       : `//! Sample crate scaffolded by \`bffi init\`. Replace the sample

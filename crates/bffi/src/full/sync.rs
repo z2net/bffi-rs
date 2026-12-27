@@ -131,7 +131,11 @@ enum ReceiverKind {
     Consume,
 }
 
+mod fast;
+pub use fast::{Getter, GetterTable, guard_export, scalar_export};
+
 struct ClassRoute {
+    getter: Option<fast::BoundGetter>,
     class: u32,
     offset: usize,
     receiver: ReceiverKind,
@@ -153,6 +157,7 @@ fn owner_ticket(raw: u64, stage: &str) -> Result<Owner, Failure> {
 pub struct Runtime {
     artifact: Arc<Artifact>,
     direct_routes: Box<[bool]>,
+    scalar_directs: Box<[u32]>,
     class_routes: Box<[ClassRoute]>,
     task_routes: Box<[bool]>,
     batch_paths: [String; 32],
@@ -393,6 +398,20 @@ impl Runtime {
         families: error::Families,
         callback_inputs: Option<&'static dyn CallbackInputs>,
     ) -> Result<Self, &'static str> {
+        Self::aggregate_profile(artifact, bindings, classes, families, callback_inputs, &[])
+    }
+    pub fn aggregate_profile(
+        artifact: Artifact,
+        bindings: &'static [Binding],
+        classes: &'static [instance::Class],
+        families: error::Families,
+        callback_inputs: Option<&'static dyn CallbackInputs>,
+        tables: &[GetterTable],
+    ) -> Result<Self, &'static str> {
+        let fast = super::shape::word(artifact.body(), "profile") == "fast-1";
+        if tables.len() != if fast { classes.len() } else { 0 } {
+            return Err("getter tables mismatch");
+        }
         let rows = &artifact.projection().rows;
         if rows.len()
             != bindings.len() + classes.iter().map(|class| class.rows.len()).sum::<usize>()
@@ -412,9 +431,41 @@ impl Runtime {
             .iter()
             .map(|row| word(&row.row, "mode") == "task")
             .collect();
+        let scalar_directs = if fast {
+            rows.iter()
+                .take(bindings.len())
+                .map(|r| {
+                    if word(&r.row, "route") != "direct" {
+                        return Ok(0);
+                    }
+                    let result = member(&r.row, "result");
+                    if word(result, "kind") == "unit" {
+                        Ok(16)
+                    } else {
+                        fast::kind(word(result, "repr"))
+                    }
+                })
+                .collect::<Result<Box<[_]>, _>>()?
+        } else {
+            Box::default()
+        };
+        let sealed_classes = list(member(artifact.body(), "classes"));
+        if sealed_classes.len() != classes.len() {
+            return Err("class count mismatch");
+        }
         let mut class_routes = Vec::with_capacity(rows.len() - bindings.len());
         let mut rows = rows[bindings.len()..].iter();
         for (index, class) in classes.iter().enumerate() {
+            let sealed = &sealed_classes[index];
+            let getters = list(member(sealed, "getters"));
+            if fast
+                && (tables[index].class != word(sealed, "id")
+                    || tables[index].rows.len() != getters.len()
+                    || class.rows.len()
+                        != 1 + getters.len() + list(member(sealed, "methods")).len())
+            {
+                return Err("getter class mismatch");
+            }
             for (offset, binding) in class.rows.iter().enumerate() {
                 let row = rows.next().ok_or("missing class row")?;
                 if row.class_index != Some(index as u32)
@@ -430,7 +481,26 @@ impl Runtime {
                     "take" | "box" => ReceiverKind::Consume,
                     _ => return Err("unknown sealed receiver"),
                 };
+                let getter = if fast && offset > 0 && offset <= getters.len() {
+                    let g = tables[index].rows[offset - 1];
+                    if getters[offset - 1] != row.row
+                        || row.entry != Entry::Call
+                        || g.id != word(&row.row, "id")
+                        || g.repr != word(result, "repr")
+                        || row.index as usize != bindings.len() + class_routes.len()
+                        || word(&row.row, "receiver") != "read"
+                    {
+                        return Err("getter projection mismatch");
+                    }
+                    Some(fast::BoundGetter {
+                        kind: fast::kind(g.repr)?,
+                        read: g.read,
+                    })
+                } else {
+                    None
+                };
                 class_routes.push(ClassRoute {
+                    getter,
                     class: index as u32,
                     offset,
                     receiver,
@@ -441,6 +511,7 @@ impl Runtime {
             }
         }
         Ok(Self {
+            scalar_directs,
             task_routes,
             class_routes: class_routes.into_boxed_slice(),
             direct_routes: artifact.projection().rows.iter().take(bindings.len()).map(|row| {
@@ -1073,7 +1144,12 @@ impl Runtime {
         unsafe {
             self.boundary(owner, out, err, stage, |credit| {
                 let token = owner_ticket(owner, stage)?;
-                *credit = Some(owner::direct(&self.ledger, &self.counters, token, stage)?);
+                *credit = Some(owner::direct::<false>(
+                    &self.ledger,
+                    &self.counters,
+                    token,
+                    stage,
+                )?);
                 if self.direct_routes.get(index as usize) != Some(&true) {
                     return Err(reason(11, stage, "$.index"));
                 }

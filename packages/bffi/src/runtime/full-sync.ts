@@ -1,8 +1,8 @@
-import { fullLimits, type FullContract, type FullProjection } from "../codegen/full.ts";
+import { fullLimits, type Contract, type Projection } from "../codegen/full.ts";
 import { bindScalar, fullValueCodec, fullWireTags as tag } from "./full-value.ts";
 import { WireScratchPool } from "./wire-pool.ts";
 
-type IndexedRow = FullProjection["rows"][number];
+type IndexedRow = Projection["rows"][number];
 type Failure = IndexedRow["row"]["failure"];
 type ValueCodec = ReturnType<typeof fullValueCodec>;
 type Reader = ReturnType<ValueCodec["reader"]>;
@@ -23,7 +23,10 @@ function outputSlot() {
 }
 type Pointer = FullPointer;
 
+type FastCall = (owner: bigint, ...args: (number | bigint)[]) => number;
 export interface FullSyncTransport {
+  fastGet?: FastCall;
+  fastDirect?(index: number): FastCall | undefined;
   pointer(bytes: Uint8Array): Pointer;
   call(
     owner: bigint,
@@ -131,7 +134,7 @@ function dynamic(reader: Reader, path: string, depth: number): unknown {
 }
 
 export function readFullError(
-  contract: Pick<FullContract, "moduleId" | "types" | "required">,
+  contract: Pick<Contract, "moduleId" | "types" | "required">,
   codec: ValueCodec,
   bytes: Uint8Array,
   status: number | undefined,
@@ -216,11 +219,12 @@ export function readFullError(
 }
 
 export function makeFullSync(
-  contract: FullContract,
+  contract: Contract,
   ffi: FullSyncTransport,
   owner: bigint,
   codec = fullValueCodec(contract),
   nativeStack = false,
+  signalUnknown?: () => void,
 ) {
   type Pair = { out: OutputSlot; err: OutputSlot; admitted?: Uint32Array<ArrayBuffer> };
   const scratch = new WireScratchPool();
@@ -279,7 +283,12 @@ export function makeFullSync(
 
   function uncertain() {
     stats.uncertain++;
-    ffi.uncertainOutcome();
+    signalUnknown?.();
+    try {
+      ffi.uncertainOutcome();
+    } catch {
+      /* Notification cannot replace the original exception. */
+    }
   }
 
   function entered(stage: string, call: () => number) {
@@ -291,32 +300,51 @@ export function makeFullSync(
     }
   }
 
-  function readBuffer(ticket: bigint, stage: string, maximum: number, slot: OutputSlot) {
+  function readBuffer(ticket: bigint, stage: string, maximum: number, slot: OutputSlot, minimum = 0) {
+    let primaryError: Error | undefined;
     let release = true;
     try {
+      slot[0] = 0n;
       const status = entered(stage, () => ffi.bufferLength(owner, ticket, slot));
-      if (status !== 0) throw fullTransportError(stage, fullStatusError(status, stage));
+      if (status !== 0) {
+        if (minimum) {
+          release = false;
+          return transportFailure(stage, fullStatusError(status, stage));
+        }
+        throw fullTransportError(stage, fullStatusError(status, stage));
+      }
       const length = slot[0];
-      if (length > BigInt(maximum)) throw fullTransportError(stage, "invalid native buffer length");
-      const bytes = new Uint8Array(Number(length));
+      if (length < BigInt(minimum) || length > BigInt(maximum))
+        throw fullTransportError(stage, "invalid native buffer length");
+      const bytes = new Uint8Array(new ArrayBuffer(Number(length)));
       stats.bufferAllocations++;
       stats.bufferBytes += bytes.length;
       const destination = bytes.length ? ffi.pointer(bytes) : null;
+      if (bytes.length && !destination) throw fullTransportError(stage, "invalid buffer pointer");
       release = false;
       stats.copyReleaseEntries++;
       const copied = entered(stage, () => ffi.bufferCopyRelease(owner, ticket, destination, length));
       if (copied === 0 || copied === 9 || copied === 10) stats.releases++;
+      if (minimum && copied !== 0 && copied !== 9 && copied !== 10)
+        return transportFailure(stage, fullStatusError(copied, stage));
       if (copied !== 0) throw fullTransportError(stage, fullStatusError(copied, stage));
       stats.copies++;
       stats.copyBytes += bytes.length;
       return bytes;
+    } catch (error) {
+      primaryError = error instanceof Error ? error : fullTransportError(stage, error);
     } finally {
       if (release) {
-        const status = entered(stage, () => ffi.bufferFree(owner, ticket));
-        if (status === 0) stats.releases++;
-        else uncertain();
+        try {
+          const status = entered(stage, () => ffi.bufferFree(owner, ticket));
+          if (status !== 0) transportFailure(stage, fullStatusError(status, stage));
+          stats.releases++;
+        } catch (cleanupError) {
+          primaryError = Object.assign(fullTransportError(stage, primaryError, true), { cleanupError });
+        }
       }
     }
+    throw primaryError;
   }
 
   function response(
@@ -545,6 +573,130 @@ export function makeFullSync(
     );
   }
 
+  const stageScalar = "sync.call";
+  function allocateReply() {
+    const backing = new ArrayBuffer(4120);
+    const bytes = new Uint8Array(backing);
+    const view = new DataView(backing);
+    const length = new BigUint64Array(backing, 0, 1);
+    checkSlot(length);
+    const pointer = ffi.pointer(bytes);
+    if (
+      !pointer ||
+      (typeof pointer === "number" && !Number.isSafeInteger(pointer)) ||
+      BigInt(pointer) <= 0n ||
+      BigInt(pointer) % 8n !== 0n
+    )
+      throw new TypeError("unaligned reply pointer");
+    stats.slots++;
+    stats.slotBytes += 4120;
+    return { backing, bytes, view, pointer, length };
+  }
+  type Reply = ReturnType<typeof allocateReply>;
+  let primaryReply: Reply | undefined;
+  let busy = false;
+  function bindReply(row: IndexedRow, call: FastCall) {
+    const type = row.row.result;
+    const repr = type.kind === "scalar" ? type.repr : type.kind === "unit" ? "unit" : "";
+    const expected =
+      16 + ["unit", "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64"].indexOf(repr);
+    if (expected < 16) throw new TypeError("invalid scalar projection");
+    const bad = (): never => {
+      throw fullTransportError(stageScalar, "noncanonical scalar reply");
+    };
+    function decode(view: DataView) {
+      if (expected >= 26) {
+        const bits = view.getBigUint64(0, true);
+        if ((bits & 0x7fffffffffffffffn) > 0x7ff0000000000000n && bits !== 0x7ff8000000000000n) bad();
+        const x = view.getFloat64(0, true);
+        return expected === 26 && !Object.is(x, Math.fround(x)) ? bad() : x;
+      }
+      if (expected === 21) return view.getBigInt64(0, true);
+      if (expected === 25) return view.getBigUint64(0, true);
+      const hi = view.getUint32(4, true);
+      if (expected >= 18 && expected <= 20) {
+        const x = view.getInt32(0, true);
+        if (
+          hi !== (x < 0 ? 0xffffffff : 0) ||
+          (expected === 18 && (x << 24) >> 24 !== x) ||
+          (expected === 19 && (x << 16) >> 16 !== x)
+        )
+          bad();
+        return x;
+      }
+      const x = view.getUint32(0, true);
+      if (hi || (expected === 22 && x > 255) || (expected === 23 && x > 65535)) bad();
+      if (expected === 16) return x === 0 ? undefined : bad();
+      if (expected === 17) return x <= 1 ? x === 1 : bad();
+      return x;
+    }
+    return (x?: number | bigint, y?: number | bigint) => {
+      const reply = busy ? allocateReply() : (primaryReply ??= allocateReply());
+      const { backing, view, bytes, pointer } = reply;
+      if (
+        backing.byteLength !== 4120 ||
+        bytes.byteLength !== 4120 ||
+        bytes.byteOffset !== 0 ||
+        view.byteLength !== 4120 ||
+        view.byteOffset !== 0
+      )
+        throw new TypeError("invalid reply");
+      busy = true;
+      stats.peakSlotDepth = Math.max(stats.peakSlotDepth, ++stats.slotDepth);
+      try {
+        bytes.fill(0, 0, 24);
+        const status = entered(stageScalar, () =>
+          x === undefined
+            ? call(owner, pointer, 4120)
+            : y === undefined
+              ? call(owner, x, pointer, 4120)
+              : call(owner, x, y, pointer, 4120),
+        );
+        const kind = view.getUint32(8, true),
+          n = view.getUint32(12, true),
+          ticket = view.getBigUint64(16, true);
+        if (status === 0 && kind === expected && !ticket && !n) return decode(view);
+        if (
+          !Number.isInteger(status) ||
+          status < 1 ||
+          status > 19 ||
+          status === 14 ||
+          view.getBigUint64(0, true) !== 0n ||
+          !(
+            (kind === 0 && !n && !ticket) ||
+            (kind === 1 && n >= 12 && n <= 4096 && !ticket) ||
+            (kind === 2 && !n && ticket)
+          )
+        ) {
+          return transportFailure(stageScalar, "ambiguous scalar reply");
+        }
+        if (kind === 0) throw fullStatusError(status, stageScalar);
+        const detail =
+          kind === 1
+            ? bytes.subarray(24, 24 + n)
+            : readBuffer(ticket, stageScalar, fullLimits.errorBytes, reply.length, 4097);
+        let decoded;
+        try {
+          decoded = readFullError(contract, codec, detail, status, stageScalar, null, nativeStack);
+        } catch (cause) {
+          throw fullTransportError(
+            stageScalar,
+            Object.assign(fullStatusError(status, stageScalar), { cause }),
+          );
+        }
+        throw decoded;
+      } finally {
+        busy = reply !== primaryReply;
+        stats.slotDepth--;
+      }
+    };
+  }
+  function bindGetter(row: IndexedRow) {
+    if (!ffi.fastGet) throw new TypeError("missing scalar getter");
+    const read = bindReply(row, ffi.fastGet);
+    return (self: bigint) => read(row.index, self);
+  }
+
   function bindDirect(
     row: IndexedRow,
     call: NonNullable<ReturnType<FullSyncTransport["direct"]>>,
@@ -581,6 +733,9 @@ export function makeFullSync(
       return invalidResult;
     }
     const decode = decoder();
+    const fast = contract.profile === "fast-1" ? ffi.fastDirect?.(row.index) : undefined;
+    if (contract.profile === "fast-1" && !fast) throw new TypeError("missing scalar direct");
+    const invoke = fast ? bindReply(row, fast) : undefined;
     const [first, second] = checks;
     if (checks.length > 2) throw new TypeError("invalid direct arity");
     // An extracted method has no [[Construct]] and the first default keeps length zero.
@@ -589,6 +744,7 @@ export function makeFullSync(
         scope?.enter();
         try {
           if (arguments.length !== checks.length) throw new TypeError("$.args wrong argument count");
+          if (invoke) return invoke(first?.(a), second?.(b));
           const slots = acquireSlots();
           try {
             const x = first?.(a),
@@ -691,8 +847,12 @@ export function makeFullSync(
     completion,
     chunk,
     frameCall,
+    bindGetter,
     callbackFrame,
-    dispose: () => scratch.close(),
+    dispose: () => {
+      primaryReply = undefined;
+      scratch.close();
+    },
     bind(
       row: IndexedRow,
       forceFrame = false,

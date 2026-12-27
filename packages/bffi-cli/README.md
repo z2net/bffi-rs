@@ -316,3 +316,7 @@ Debug mode forwards `BFFI_DEBUG=1` to build children. Common credentials
 are masked in CLI diagnostics. Paths and module names remain visible.
 Review logs before sharing, especially arbitrary tool output and native
 messages. Never put credentials in project names or paths.
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](../../docs/FAST-1.md).

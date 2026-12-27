@@ -21,7 +21,7 @@
  */
 
 import { stat } from "node:fs/promises";
-import type { Abi } from "./full-options.ts";
+import { selectProfile, type Profile, type Abi } from "./full-options.ts";
 
 /** The napi-rs style triple of the RUNNING platform. Throws for
  * platforms bffi does not ship. */
@@ -64,6 +64,7 @@ function artifactExt(triple: string): { ext: string; prefix: string } {
 export interface ResolveOptions {
   /** ABI 2 requires platform integrity and detects Linux libc in auto mode. */
   abi?: Abi;
+  profile?: Profile;
   /** Override the detected platform triple. */
   triple?: string;
   /** Linux libc override: `"musl"` turns the default `linux-*-gnu`
@@ -134,17 +135,23 @@ async function assertIntegrity(
   pkgDir: string,
   binaryPath: string,
   required: boolean,
+  profile?: Profile,
 ): Promise<void> {
   let expected: unknown;
+  let declared: unknown;
   try {
     const manifest = (await Bun.file(`${pkgDir}/package.json`).json()) as {
       integrity?: unknown;
+      profile?: unknown;
     };
     expected = manifest.integrity;
+    declared = manifest.profile;
   } catch (cause) {
     if (required) throw new Error(`cannot read integrity manifest for ${pkgName}`, { cause });
     return;
   }
+  if ((declared !== undefined && declared !== profile) || (profile === "fast-1" && declared !== profile))
+    throw new TypeError("platform manifest profile mismatch");
   if (required) {
     if (typeof expected !== "string" || !/^sha256-[0-9a-f]{64}$/.test(expected))
       throw new Error(`missing or invalid sha256 integrity for ${pkgName}`);
@@ -178,7 +185,8 @@ export async function resolvePlatformBinary(base: string, options: ResolveOption
         `(the cdylib base name, e.g. "bffi_mylib")`,
     );
   }
-  const full = options.abi === 2;
+  const { profile } = selectProfile(options);
+  const full = options.abi === 2 || options.profile !== undefined;
   const baseTriple = options.triple ?? platformTriple();
   let libc = options.libc ?? "auto";
   if (full && options.triple === undefined && baseTriple.startsWith("linux-") && libc === "auto")
@@ -203,6 +211,6 @@ export async function resolvePlatformBinary(base: string, options: ResolveOption
   const { ext, prefix } = artifactExt(triple);
   const pkgDir = dirnameOf(entry);
   const binaryPath = `${pkgDir}/${prefix}${options.binary}.${ext}`;
-  await assertIntegrity(packageName, pkgDir, binaryPath, full);
+  await assertIntegrity(packageName, pkgDir, binaryPath, full, profile);
   return binaryPath;
 }

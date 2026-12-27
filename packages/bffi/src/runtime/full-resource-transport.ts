@@ -1,4 +1,4 @@
-import type { FullProjection } from "../codegen/full.ts";
+import type { Projection } from "../codegen/full.ts";
 import type { FullDeliveryTransport } from "./full-delivery.ts";
 import { fullCallbackTrampoline, fullReadCString } from "./full-trampoline.ts";
 
@@ -9,7 +9,7 @@ type ResourceControls = Pick<
 
 /** Select the resource controls from the same symbol table used to verify the full-1 image. */
 export function fullResourceTransport(
-  projection: FullProjection,
+  projection: Projection,
   symbols: Record<string, unknown>,
 ): ResourceControls {
   const declared = new Map(projection.operations.map((operation) => [operation.suffix, operation.symbol]));

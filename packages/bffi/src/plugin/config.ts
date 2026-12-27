@@ -2,7 +2,7 @@
 import { realpathSync, readFileSync } from "node:fs";
 import { isAbsolute, relative as relativePath, resolve } from "node:path";
 import { version } from "../../package.json";
-import { selectAbi, type Abi } from "#bffi/loader/full-options.ts";
+import { selectProfile, type Selection } from "#bffi/loader/full-options.ts";
 import { validateConfig } from "#bffi/pipeline/config.ts";
 import { localArtifactPath } from "#bffi/pipeline/pipeline.ts";
 import {
@@ -39,9 +39,9 @@ function directory(alias: string, field: string, path: unknown, relative = false
   return path;
 }
 
-function abiOption(alias: string, abi: Abi | undefined): Abi {
+function abiOption(alias: string, selection: Selection) {
   try {
-    return selectAbi(abi);
+    return selectProfile(selection);
   } catch (cause) {
     throw failure(alias, "configuration", "abi", cause);
   }
@@ -63,10 +63,11 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
   fields("registry", options, [
     "trust",
     "abi",
+    "profile",
     "assetBase",
     ...(local ? ["crateDir", "name", "binary", "emitJsonBin"] : ["root", "modules"]),
   ]);
-  const defaultAbi = abiOption("registry", options.abi);
+  const defaultAbi = abiOption("registry", options);
   const root = local
     ? directory("bffi:local", "crateDir", options.crateDir)
     : directory("registry", "root", options.root);
@@ -99,20 +100,22 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
     seen.add(alias.toLowerCase());
     if (!item || typeof item !== "object")
       throw failure(alias, "configuration", "modules", "missing definition");
-    fields(alias, item, ["crateDir", "package", "binary", "emitter", "abi"]);
+    fields(alias, item, ["crateDir", "package", "binary", "emitter", "abi", "profile"]);
     for (const key of ["package", "binary", "emitter"] as const) {
       if (typeof item[key] !== "string" || !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(item[key])) {
         throw failure(alias, "configuration", key, "expected an explicit Cargo identifier");
       }
     }
     const crateDir = resolve(root, directory(alias, "crateDir", item.crateDir, true));
+    const selected = item.abi === undefined && item.profile === undefined ? options : item;
     result.push({
+      selection: { abi: selected.abi, profile: selected.profile },
       alias,
       crateDir,
       package: item.package,
       binary: item.binary,
       emitter: item.emitter,
-      abi: abiOption(alias, item.abi === undefined ? defaultAbi : item.abi),
+      ...(item.abi === undefined && item.profile === undefined ? defaultAbi : abiOption(alias, item)),
       assetBase,
       ...(assetBase === "embedded" ? { embeddedRoot: root } : {}),
       local,
@@ -146,6 +149,20 @@ export function resolveModule(item: Registration): Resolved {
       if (path === ".." || path.startsWith("../") || isAbsolute(path) || realpathSync(manifest) !== manifest)
         throw new Error("embedded crate and manifest must be inside project root");
     }
+    for (let dir = crateDir; ; dir = resolve(dir, "..")) {
+      if (dir === resolve(dir, "..")) break;
+      let raw: string;
+      try {
+        raw = readFileSync(resolve(dir, ".bffi/bffi.json"), "utf8");
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+        throw error;
+      }
+      const project = validateConfig(JSON.parse(raw));
+      if (resolve(dir, project.crate.dir) === crateDir)
+        item = { ...item, ...selectProfile(item.selection ?? item, project) };
+      break;
+    }
     const data = Bun.TOML.parse(readFileSync(manifest, "utf8")) as {
       package?: { name?: string };
       lib?: { name?: string; "crate-type"?: string[] };
@@ -163,6 +180,7 @@ export function resolveModule(item: Registration): Resolved {
     const config = validateConfig({
       bffi: 1,
       abi: item.abi,
+      profile: item.profile,
       module: binary,
       version,
       crate: { dir: ".", name, binary, emitJsonBin: emitter, targetDir },

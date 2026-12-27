@@ -17,17 +17,18 @@ import { buildCrate } from "#bffi/pipeline/build.ts";
 import { DEFAULT_RUNTIME, renderModule } from "#bffi/codegen/generate.ts";
 import { BFFI_DIR, joinOut, rootFromConfigPath } from "#bffi/pipeline/paths.ts";
 import { validateModule } from "#bffi/codegen/schema.ts";
-import { parseFullContract } from "#bffi/codegen/full.ts";
+import { parseProfile } from "#bffi/codegen/full.ts";
 import { renderFullModule } from "#bffi/codegen/render-full.ts";
 import { createApi } from "#bffi/loader/api.ts";
 import { openProjectedFullBinding } from "#bffi/loader/full.ts";
-import { checkFullFeatures, selectAbi, type Abi } from "#bffi/loader/full-options.ts";
+import { checkFullFeatures, selectProfile, type Profile, type Abi } from "#bffi/loader/full-options.ts";
 import { readFullSource } from "#bffi/inspect/full.ts";
 import type { ModuleJson } from "#bffi/loader/loader.ts";
 
 /** Options of [`bffi`] (the full pipeline). */
 export interface BffiOptions {
   abi?: Abi;
+  profile?: Profile;
   /** Explicit path of `.bffi/bffi.json`; default: discovered from
    * the working directory upward. */
   config?: string;
@@ -86,7 +87,7 @@ export async function bffi<T = unknown>(options: BffiOptions = {}): Promise<T> {
   const config = await loadConfigFile(root);
   applyDebug(options.debug ?? config.debug);
 
-  const abi = selectAbi(options.abi, config.abi);
+  const { abi, profile } = selectProfile(options, config);
   const installed = options.libraryPath ?? config.libraryPath;
   await buildCrate(
     { ...config, debug: options.debug ?? config.debug },
@@ -96,7 +97,7 @@ export async function bffi<T = unknown>(options: BffiOptions = {}): Promise<T> {
     },
   );
   const libraryPath = installed === null ? localArtifactPath(config, root) : joinOut(root, installed);
-  const binding = await projectBinding(root, config, abi);
+  const binding = await projectBinding(root, config, abi, profile);
   if (config.generate.apiGen) await writeBinding(config, root, binding.render());
   debugLog("load native ABI", process.platform, process.arch);
   return binding.load(libraryPath) as T;
@@ -120,6 +121,7 @@ export function localArtifactPath(config: BffiConfig, root: string): string {
 /** Options of [`bffiGenerate`]. */
 export interface GenerateOptions {
   abi?: Abi;
+  profile?: Profile;
   /** Project root (default: discovered). */
   root?: string;
   /** Config override (default: `.bffi/bffi.json` under root). */
@@ -131,8 +133,8 @@ export interface GenerateOptions {
 export async function bffiGenerate(options: GenerateOptions = {}): Promise<string> {
   const root = options.root ?? (await locateRoot({}));
   const config = options.config ?? (await loadConfigFile(root));
-  const abi = selectAbi(options.abi, config.abi);
-  const binding = await projectBinding(root, config, abi);
+  const { abi, profile } = selectProfile(options, config);
+  const binding = await projectBinding(root, config, abi, profile);
   if (!config.generate.apiGen) return bindingPath(config, root);
   return writeBinding(config, root, binding.render());
 }
@@ -141,6 +143,7 @@ export async function bffiGenerate(options: GenerateOptions = {}): Promise<strin
 export async function bffiBuild(
   options: {
     abi?: Abi;
+    profile?: Profile;
     root?: string;
     cargo?: string;
     skip?: boolean;
@@ -149,11 +152,11 @@ export async function bffiBuild(
   const root = options.root ?? (await locateRoot({}));
   const config = await loadConfigFile(root);
   applyDebug(config.debug);
-  selectAbi(options.abi, config.abi);
+  selectProfile(options, config);
   await buildCrate(config, { root, cargo: options.cargo, skip: options.skip ?? config.libraryPath !== null });
 }
 
-async function projectBinding(root: string, config: BffiConfig, abi: Abi) {
+async function projectBinding(root: string, config: BffiConfig, abi: Abi, profile?: Profile) {
   const input = joinOut(root, BFFI_DIR, config.files[0] ?? "bffi.api.json");
   const runtime = config.generate.runtime ?? DEFAULT_RUNTIME;
   try {
@@ -164,7 +167,7 @@ async function projectBinding(root: string, config: BffiConfig, abi: Abi) {
         load: (library: string) => createApi(raw as unknown as ModuleJson, library, config.features),
       };
     }
-    const projection = parseFullContract(await readFullSource(input));
+    const projection = parseProfile(await readFullSource(input), profile ?? "full-1");
     checkFullFeatures(projection, config.features);
     return {
       render: () => renderFullModule(projection, runtime),

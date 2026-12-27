@@ -1,8 +1,21 @@
-import { CompatibilityError, type FullProjection } from "../codegen/full.ts";
+import { CompatibilityError, type Projection } from "../codegen/full.ts";
 import type { BuiltinFeatures } from "./loader.ts";
 
 export type Abi = 1 | 2;
+export type Profile = "full-1" | "fast-1";
+export type Selection = { abi?: Abi; profile?: Profile };
+export function selectProfile(request: Selection, config: Selection = {}) {
+  const abi = selectAbi(request.abi, config.abi);
+  const profile = request.profile ?? config.profile;
+  for (const p of [request.profile, config.profile])
+    if (p !== undefined && (abi === 1 || (p !== "full-1" && p !== "fast-1")))
+      throw new TypeError("invalid ABI profile");
+  if (request.profile !== undefined && config.profile !== undefined && request.profile !== config.profile)
+    throw new TypeError("conflicting ABI profiles");
+  return { abi, profile: abi === 1 ? undefined : (profile ?? "full-1") };
+}
 export interface FullLoadOptions {
+  profile?: "full-1";
   abi?: 2;
   limit?: number;
   nativeStack?: boolean;
@@ -10,10 +23,12 @@ export interface FullLoadOptions {
   features?: BuiltinFeatures;
 }
 export interface LegacyLoadOptions {
+  profile?: never;
   abi: 1;
   features?: BuiltinFeatures;
 }
-export type LoadOptions = FullLoadOptions | LegacyLoadOptions;
+export type FastLoadOptions = Omit<FullLoadOptions, "profile"> & { profile: "fast-1" };
+export type LoadOptions = FastLoadOptions | FullLoadOptions | LegacyLoadOptions;
 
 export function selectAbi(requested: Abi | undefined, configured?: Abi): Abi {
   for (const value of [requested, configured]) {
@@ -25,7 +40,7 @@ export function selectAbi(requested: Abi | undefined, configured?: Abi): Abi {
 }
 
 /** Check project feature policy before opening an image or emitting a binding. */
-export function checkFullFeatures(projection: FullProjection, features: BuiltinFeatures = {}) {
+export function checkFullFeatures(projection: Projection, features: BuiltinFeatures = {}) {
   const groups = {
     runtime: "owner",
     bufferCopyRelease: "copy-release",

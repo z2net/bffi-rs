@@ -155,9 +155,12 @@ export { loadRuntimeV2, type TaskV2 } from "#bffi/loader/runtime-v2.ts";
 export { NativeErrorV2 } from "#bffi/runtime/error-v2.ts";
 export { inspectRuntimeV2 } from "#bffi/inspect/runtime-v2.ts";
 
-export { load, prepareFullBinding } from "./loader/full.ts";
+export { load, prepareFullBinding, prepareFastBinding } from "./loader/full.ts";
 export {
   selectAbi,
+  selectProfile,
+  type Profile,
+  type FastLoadOptions,
   checkFullFeatures,
   type Abi,
   type LoadOptions,
@@ -168,6 +171,9 @@ export type * from "./loader/full-types.ts";
 export { generate, type ContractGenerateOptions } from "./codegen/generate.ts";
 export {
   parseFullContract,
+  parseFastContract,
+  type FastContract,
+  type FastProjection,
   validateFullModuleName,
   type FullContract,
   type FullProjection,
@@ -176,5 +182,6 @@ export {
   inspectContract,
   readFullSource,
   type FullInspection,
+  type FastInspection,
   type InspectContractOptions,
 } from "./inspect/full.ts";

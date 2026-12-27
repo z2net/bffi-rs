@@ -409,3 +409,31 @@ Async rejection carries text only in this ABI. Synchronous rich error fields
 are read independently when their accessors exist. The JS metadata adds
 no required C symbols. Payloads can contain bigint and application data.
 Avoid logging them wholesale.
+
+## Optional ABI 2 fast-1
+
+See [profile selection](../../docs/FAST-1.md). The extra prototypes are
+`uint32_t bffi_fast1_get(uint64_t owner, uint32_t index, uint64_t self, uint8_t *reply, uint32_t capacity)`
+and `uint32_t bffi_fast1_direct_I(uint64_t owner, /* 0–2 sealed scalar arguments */ uint8_t *reply, uint32_t capacity)`.
+The exact declarations are part of the operation projection.
+
+The caller supplies exclusive, initialized, nonoverlapping stable storage
+aligned to eight bytes. Capacity below 4120 returns 10, above returns 11,
+null returns 9, unaligned or wrapping returns 11. A nonzero initial header
+also returns 11. No write or admission occurs on these failures. The caller
+must establish actual pointer validity. Clear the entire 24-byte header
+before each entry and retain storage through final decode and cleanup.
+
+LE fields are bits u64 at 0, kind u32 at 8, length u32 at 12, ticket u64
+at 16 and 4096 inline bytes at 24. Unused fields must be zero. Kind commits
+last. Status zero requires kind 16 through 27 for unit, bool, i8, i16, i32,
+i64, u8, u16, u32, u64, f32 and f64 in order. Extend integers canonically,
+use 0 or 1 for bool and zero for unit. Encode f32 exactly widened to binary64
+and use 0x7ff8000000000000 for NaN. Preserve signed zero and infinities.
+
+Framework errors use sync.call and codes 1 through 19 except 14. Kind 0
+carries status alone. Kind 1 carries a complete BFER v2 of 12–4096 bytes.
+Kind 2 carries only an owner-bound ticket of 4097–1048576 bytes. Free a
+confirmed ticket on interrupted preparation. Copy-release consumes it on
+entry even on null or short output. Never free again after entry. Leave any
+ambiguous ticket untouched and quarantine the image.

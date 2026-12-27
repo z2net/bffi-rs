@@ -19,6 +19,9 @@ import {
   generate,
   checkFullFeatures,
   selectAbi,
+  selectProfile,
+  type Profile,
+  parseFastContract,
   readFullSource,
   parseFullContract,
   type Abi,
@@ -154,9 +157,16 @@ export async function checkLoaderJson(root: string, config: BffiConfig): Promise
   }
   try {
     if (selectAbi(config.abi) === 2) {
-      const projection = parseFullContract(await readFullSource(path));
+      const projection = (config.profile === "fast-1" ? parseFastContract : parseFullContract)(
+        await readFullSource(path),
+      );
       checkFullFeatures(projection, config.features);
-      return result("manifest", "loader JSON", true, `module "${projection.contract.module}" (full-1)`);
+      return result(
+        "manifest",
+        "loader JSON",
+        true,
+        `module "${projection.contract.module}" (${projection.contract.profile})`,
+      );
     }
     const module = validateModule(await file.json()) as unknown as ModuleJson;
     if ((module.abiVersion ?? 1) !== BFFI_ABI_VERSION) {
@@ -188,7 +198,12 @@ export async function checkGenerated(root: string, config: BffiConfig, diff = fa
     const input = joinOut(root, ".bffi", config.files[0] ?? "bffi.api.json");
     const abi = selectAbi(config.abi);
     const source = abi === 1 ? await Bun.file(input).text() : await readFullSource(input);
-    const rendered = generate(source, { abi, runtime: config.generate.runtime, features: config.features });
+    const rendered = generate(source, {
+      abi,
+      profile: config.profile,
+      runtime: config.generate.runtime,
+      features: config.features,
+    });
     const actual = (await file.text()).replaceAll("\r\n", "\n");
     const matches = actual === rendered;
     const extra = !matches && diff ? `. ${driftSummary(actual, rendered)}` : "";
@@ -222,12 +237,18 @@ export async function checkArtifact(root: string, config: BffiConfig): Promise<C
 }
 
 /** Only compare generated output against a valid manifest. */
-async function runChecks(root: string, doctor: boolean, diff: boolean, abi?: Abi): Promise<CheckRun> {
+async function runChecks(
+  root: string,
+  doctor: boolean,
+  diff: boolean,
+  abi?: Abi,
+  profile?: Profile,
+): Promise<CheckRun> {
   const results: CheckResult[] = doctor ? [checkBunRuntime()] : [];
   const { config, ...status } = await checkConfig(root);
   results.push(status);
   if (config !== undefined) {
-    const selected = { ...config, abi: selectAbi(abi, config.abi) };
+    const selected = { ...config, ...selectProfile({ abi, profile }, config) };
     if (doctor && !config.libraryPath) {
       results.push(checkCargo(config.rust));
       results.push(checkRustMinimum(root));
@@ -240,10 +261,15 @@ async function runChecks(root: string, doctor: boolean, diff: boolean, abi?: Abi
   return { results, allOk: results.every((r) => r.ok) };
 }
 
-export function runProjectChecks(root: string, diff = false, abi?: Abi): Promise<CheckRun> {
-  return runChecks(root, false, diff, abi);
+export function runProjectChecks(
+  root: string,
+  diff = false,
+  abi?: Abi,
+  profile?: Profile,
+): Promise<CheckRun> {
+  return runChecks(root, false, diff, abi, profile);
 }
 
-export function runDoctorChecks(root: string, diff = false, abi?: Abi): Promise<CheckRun> {
-  return runChecks(root, true, diff, abi);
+export function runDoctorChecks(root: string, diff = false, abi?: Abi, profile?: Profile): Promise<CheckRun> {
+  return runChecks(root, true, diff, abi, profile);
 }

@@ -252,3 +252,7 @@ covers direct versus framed calls, pooling and batching. No speedup is establish
 ## Diagnostics
 
 Run `bffi check --json --diff` to locate stale bindings without loading native code. In a trusted project, `bffi doctor` also checks Bun and Cargo. See [diagnostics](packages/bffi-cli/README.md#diagnostic-contract).
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](docs/FAST-1.md).

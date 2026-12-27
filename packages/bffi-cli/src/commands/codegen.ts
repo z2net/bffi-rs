@@ -1,12 +1,12 @@
-/** `bffi codegen <input.json> -o <out.ts> [--runtime <module>] [--abi 1|2]`:
+/** `bffi codegen <input.json> -o <out.ts> [--runtime <module>] [--abi 1|2] [--profile full-1|fast-1]`:
  * renders a typed TS module from a loader JSON. Deterministic - the
  * same input yields a byte-identical file (safe to commit). */
 import { generate, readFullSource, SchemaValidationError } from "@z2net/bffi";
 import { flagString, parseArgs } from "#cli/args.ts";
-import { abiFlag, projectAbi } from "./abi.ts";
+import { profileFlag, abiFlag, projectAbi } from "./abi.ts";
 import { EXIT, writeErr, describeError } from "#cli/output.ts";
 
-export const usage = `bffi codegen <input.json> -o <out.ts> [--runtime <module>] [--abi 1|2]`;
+export const usage = `bffi codegen <input.json> -o <out.ts> [--runtime <module>] [--abi 1|2] [--profile full-1|fast-1]`;
 
 // Preserve narrowing when the runtime package is external in a library build.
 function isSchemaError(error: unknown): error is SchemaValidationError {
@@ -24,12 +24,12 @@ export async function codegen(argv: string[]): Promise<number> {
 
   let stage: "config" | "read" | "generate" | "write" = "config";
   try {
-    const { abi, config } = await projectAbi(input, abiFlag(args));
+    const { abi, profile, config } = await projectAbi(input, abiFlag(args), profileFlag(args));
     const runtime = flagString(args, "runtime") ?? config?.generate.runtime;
     stage = "read";
     const source = abi === 1 ? await Bun.file(input).text() : await readFullSource(input);
     stage = "generate";
-    const output = generate(source, { abi, runtime, features: config?.features });
+    const output = generate(source, { abi, profile, runtime, features: config?.features });
     stage = "write";
     await Bun.write(out, output);
     return EXIT.ok;

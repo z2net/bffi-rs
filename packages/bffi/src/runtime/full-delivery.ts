@@ -1,4 +1,4 @@
-import { fullReportFields, type FullContract, type FullProjection } from "../codegen/full.ts";
+import { fullReportFields, type Contract, type Projection } from "../codegen/full.ts";
 import { registerFullSession, type SessionCloseOptions, type SessionCloseResult } from "./dispose.ts";
 import {
   fullStatusError,
@@ -11,7 +11,7 @@ import { fullValueCodec } from "./full-value.ts";
 import { fullClasses, type FullClassTransport } from "./full-classes.ts";
 import { fullCallbackState, fullCallbacks, type FullCallbackTransport } from "./full-callbacks.ts";
 
-type Row = FullProjection["rows"][number];
+type Row = Projection["rows"][number];
 type OwnerControl = (owner: bigint, out: FullSlot, error: FullSlot) => number;
 type TaskNotify = (ticket: bigint, status: number, value: bigint, error: bigint) => void;
 type StreamNotify = (ticket: bigint) => void;
@@ -63,12 +63,12 @@ function uncertain(error: unknown) {
 
 /** Own one verified full-1 image session. H supplies the negotiated symbols. */
 export function openFullSession(
-  contract: FullContract,
+  contract: Contract,
   ffi: FullDeliveryTransport,
   limit = 64,
   codecOverride?: ReturnType<typeof fullValueCodec>,
   nativeStack = false,
-  projection?: Pick<FullProjection, "rows" | "callbacks">,
+  projection?: Pick<Projection, "rows" | "callbacks">,
 ) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 0xffffffff)
     throw new RangeError("invalid owner limit");
@@ -78,18 +78,22 @@ export function openFullSession(
   const codec = contract.callbacks.length
     ? fullValueCodec(contract, brands.validate)
     : (codecOverride ?? fullValueCodec(contract));
-  const bootstrap = makeFullSync(contract, ffi, 0n, codec, nativeStack);
+  let unknown = false;
+  const signalUnknown = () => {
+    if (contract.profile === "fast-1") unknown = true;
+  };
+  const bootstrap = makeFullSync(contract, ffi, 0n, codec, nativeStack, signalUnknown);
   let owner: bigint;
   try {
     const opened = bootstrap.control("sync.call", (out, err) => ffi.open(limit, out, err));
     if (opened.kind !== "value" || opened.value === 0n)
-      throw fullTransportError("sync.call", "invalid owner");
+      throw fullTransportError("sync.call", "invalid owner", contract.profile === "fast-1");
     owner = opened.value;
   } finally {
     bootstrap.dispose();
   }
 
-  const sync = makeFullSync(contract, ffi, owner, codec, nativeStack);
+  const sync = makeFullSync(contract, ffi, owner, codec, nativeStack, signalUnknown);
   const tasks = new Map<bigint, TaskRegistration>();
   const streams = new Map<bigint, StreamRegistration>();
   const participants = new Set<() => void>();
@@ -103,7 +107,7 @@ export function openFullSession(
   const errors = { taskErrors: 0n, streamItemErrors: 0n, streamProducerErrors: 0n };
 
   function enter() {
-    if (phase !== "open") throw known(4, "sync.call", "owner is closing");
+    if (unknown || phase !== "open") throw known(4, "sync.call", "owner is closing");
     active++;
   }
   function leave() {
@@ -233,6 +237,7 @@ export function openFullSession(
       if (active) await Promise.resolve();
       for (;;) {
         requestClose();
+        if (unknown) return drain && performance.now() >= deadline ? "timeout" : "pending";
         if (retired && cleanup === 0 && quarantined.size === 0 && participants.size === 0) {
           phase = "closed";
           return "closed";

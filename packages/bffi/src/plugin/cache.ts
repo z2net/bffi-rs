@@ -63,7 +63,9 @@ export function describe(
         package: item.package,
         emitter: item.emitter,
         legacy: item.local,
-        ...(schema === format ? { abi: item.abi, profile: item.abi === 2 ? "full-1" : "v1" } : {}),
+        ...(schema === format
+          ? { abi: item.abi, profile: item.abi === 2 ? (item.profile ?? "full-1") : "v1" }
+          : {}),
         host: basename(item.target),
         assetBase: item.assetBase,
         dts,
@@ -85,6 +87,7 @@ function validatedFiles(item: Resolved, dir: string, id: string, declaration?: s
     assetBase?: unknown;
     format?: unknown;
     abi?: unknown;
+    profile?: unknown;
   } | null;
   const schema = metadata?.format;
   const abi = schema === legacyFormat ? 1 : metadata?.abi;
@@ -96,7 +99,15 @@ function validatedFiles(item: Resolved, dir: string, id: string, declaration?: s
     throw new Error("invalid snapshot asset base");
   // A successor can use another supported packaging mode. Derive all
   // paths from the trusted configuration and validate its complete inventory.
-  const expected: Resolved = { ...item, abi, assetBase: declaration ? assetBase : item.assetBase };
+  const profile = metadata?.profile;
+  if (abi === 2 && profile !== "full-1" && profile !== "fast-1") throw new Error("invalid snapshot profile");
+  // An older snapshot can attest the previous Cargo alias during a profile switch.
+  const expected: Resolved = {
+    ...item,
+    abi,
+    profile: profile === "fast-1" ? "fast-1" : undefined,
+    assetBase: declaration ? assetBase : item.assetBase,
+  };
   if (declaration && declaration !== (dts ? "surface" : "index.ts"))
     throw new Error("successor declaration does not match its inventory");
   const asset = assetName(item, id);

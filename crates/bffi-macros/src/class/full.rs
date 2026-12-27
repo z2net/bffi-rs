@@ -475,8 +475,34 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
         } else {
             width
         };
+        let getter = if is_getter {
+            let repr = source::scalar(result).ok_or_else(|| err("expected scalar"))?;
+            let bits = match repr.as_str() {
+                "f32" | "f64" => quote!({
+                    let x = f64::from(x);
+                    if x.is_nan() {
+                        0x7ff8000000000000
+                    } else {
+                        x.to_bits()
+                    }
+                }),
+                _ => quote!(x as u64),
+            };
+            quote! {
+                pub(super) const GET: sync::Getter=sync::Getter{
+                    id:#member_id, repr:#repr, read:|value|{
+                        let value=value.get::<#ty>().ok_or_else(invalid_receiver)?;
+                        let x:#result=value.#fn_name();
+                        Ok(#bits)
+                    }
+                };
+            }
+        } else {
+            quote!()
+        };
         declarations.push(quote! {
             mod #row_module {
+                #getter
                 use super::*;
                 pub(super) fn descriptor(families: &error::Families) -> Descriptor {
                     let _ = families;
@@ -558,6 +584,7 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
         }))
     });
     let selectors = [
+        ("getter", !getters.is_empty()),
         ("task", task),
         ("stream", streams),
         ("exclusive", exclusive),
@@ -588,6 +615,7 @@ pub(crate) fn expand(attrs: TokenStream, item: TokenStream) -> syn::Result<Token
             use ::bffi::full::{contract::Descriptor, delivery, error, instance::{self, Output, Receiver, Value},
                 schema, sync, value::{self, Wire}};
             pub const ID: &str = #id;
+            pub const GETTERS:sync::GetterTable=sync::GetterTable{class:ID,rows:&[#(#getters::GET),*]};
             pub const CLASS: instance::Class = instance::Class {
                 descriptor, rows: &[#ctor::ROW, #(#getters::ROW,)* #(#methods::ROW,)*],
                 shared: #shared, clone_value: #clone_fn, pool: #pool_binding,

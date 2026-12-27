@@ -258,3 +258,7 @@ and can opt into the callback ABI through `openCallbacks()`. Each isolate
 owns its own handles. The [profiling driver](../scripts/profiling/README.md)
 runs bounded host workers. Its report schema 2 evolves independently of
 loader schema 1 and the native ABI.
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](FAST-1.md).

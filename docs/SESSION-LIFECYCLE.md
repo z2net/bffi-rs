@@ -158,3 +158,7 @@ They bracket the replacement, including an observation between the two
 halves of the departing Worker's measured work. This covers the owner
 lifecycle and the Worker event boundary. Bun documents that final thread
 teardown can continue after the event. [Bun Worker lifecycle](https://bun.com/docs/runtime/workers#terminating-a-worker)
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](FAST-1.md).

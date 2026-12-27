@@ -296,6 +296,21 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
     let direct_export = if direct {
         quote! {
             macro_rules! #direct_macro {
+                (fast $symbol:ident, $index:literal, $runtime:path, $body:path) => {
+                    /// # Safety
+                    /// Reply must be initialized, exclusive, stable and writable for 4120 bytes.
+                    #[unsafe(no_mangle)]
+                    pub unsafe extern "C" fn $symbol(owner:u64,#(#direct_slots,)* reply:*mut u8,capacity:u32)->u32{
+                        unsafe {::bffi::full::sync::scalar_export(reply,capacity,||{
+                            let Ok(runtime)=($runtime)() else{return 19;};
+                            runtime.scalar_direct(owner,$index,reply,||{
+                                #(#direct_conv)*
+                                ($body)(#(#names),*)
+                            })
+                        })}
+                    }
+                    const _:unsafe extern "C" fn(u64,#(#direct_types,)* *mut u8,u32)->u32=$symbol;
+                };
                 ($symbol:ident, $index:literal, $runtime:path, $body:path) => {
                     /// Invoke this binding directly on its owner thread.
                     ///
@@ -319,7 +334,7 @@ pub fn export(options: TokenStream, item: TokenStream) -> syn::Result<TokenStrea
         }
     } else {
         quote! {
-            macro_rules! #direct_macro { ($symbol:ident, $index:literal, $runtime:path, $body:path) => {}; }
+            macro_rules! #direct_macro { ($($ignore:tt)*) => {}; }
             pub(crate) use #direct_macro;
         }
     };
@@ -730,6 +745,7 @@ fn delivery_export(options: Options, function: ItemFn) -> syn::Result<TokenStrea
 }
 
 struct Module {
+    fast: bool,
     module: LitStr,
     id: LitStr,
     sha256: syn::Path,
@@ -801,6 +817,7 @@ fn bracketed<T: Parse>(input: ParseStream<'_>) -> syn::Result<Vec<T>> {
 
 impl Parse for Module {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let mut profile = None;
         let mut module = None;
         let mut id = None;
         let mut sha256 = None;
@@ -815,6 +832,14 @@ impl Parse for Module {
             let key: Ident = input.parse()?;
             input.parse::<Token![=]>()?;
             match key.to_string().as_str() {
+                "profile" if profile.is_none() => {
+                    let p: LitStr = input.parse()?;
+                    profile = Some(match p.value().as_str() {
+                        "fast-1" => true,
+                        "full-1" => false,
+                        _ => return Err(syn::Error::new_spanned(p, "expected full-1 or fast-1")),
+                    });
+                }
                 "module" if module.is_none() => module = Some(input.parse()?),
                 "id" if id.is_none() => id = Some(input.parse()?),
                 "sha256" if sha256.is_none() => sha256 = Some(input.parse()?),
@@ -837,6 +862,7 @@ impl Parse for Module {
             }
         }
         Ok(Self {
+            fast: profile.unwrap_or(false),
             module: module.ok_or_else(|| input.error("missing module name"))?,
             id: id.ok_or_else(|| input.error("missing module id"))?,
             sha256: sha256.ok_or_else(|| input.error("missing sha256 function"))?,
@@ -853,6 +879,7 @@ impl Parse for Module {
 
 pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
     let Module {
+        fast,
         module,
         id,
         sha256,
@@ -920,10 +947,17 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
             const _: () = assert!(sync::same_id(#binding::ID, #id),
                 "bffi_module stable ID must match the bffi_export row");
         });
+        if fast {
+            let fast_symbol = format_ident!("bffi_fast1_direct_{index}");
+            direct.push(
+                quote!(#emitter!(fast #fast_symbol, #index, runtime, #binding::direct_body);),
+            );
+        }
         direct.push(quote!(#emitter!(#symbol, #index, runtime, #binding::direct_body);));
     }
     classes.sort_by_key(|class| class.id.value());
     let has_classes = !classes.is_empty();
+    let mut tables = Vec::new();
     let mut class_bindings = Vec::new();
     let mut class_selectors = std::collections::BTreeMap::<&str, Vec<syn::Path>>::new();
     for Function { path, id } in classes {
@@ -934,7 +968,15 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
             .ok_or_else(|| syn::Error::new_spanned(&id, "missing class type"))?;
         let name = last.ident.clone();
         last.ident = format_ident!("bffi_full_class_{name}");
-        for role in ["task", "stream", "exclusive", "clone", "shared", "pool"] {
+        for role in [
+            "getter",
+            "task",
+            "stream",
+            "exclusive",
+            "clone",
+            "shared",
+            "pool",
+        ] {
             let mut selector = path.clone();
             if let Some(last) = selector.segments.last_mut() {
                 last.ident = format_ident!("__bffi_full_class_{role}_{name}");
@@ -945,12 +987,42 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
                 _ => class_selectors.entry(role).or_default().push(selector),
             }
         }
+        if fast {
+            tables.push(quote!(#binding::GETTERS));
+        }
         class_bindings.push(quote!(#binding::CLASS));
         assertions.push(quote! {
             const _: () = assert!(sync::same_id(#binding::ID, #id), "bffi_module class ID must match the exported class");
         });
     }
     let mut instance_exports = Vec::new();
+    if fast && has_classes {
+        let chain = class_selectors
+            .remove("getter")
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .fold(
+                TokenStream::new(),
+                |next, s| quote!(#s!(emit_scalar_get; #next);),
+            );
+        instance_exports.push(quote!{
+            #[allow(unused_macros)]
+            macro_rules! emit_scalar_get { () => {
+                /// # Safety
+                /// Reply must be initialized, exclusive, stable and writable for 4120 bytes.
+                #[unsafe(no_mangle)]
+                pub unsafe extern "C" fn bffi_fast1_get(owner:u64,index:u32,this:u64,reply:*mut u8,capacity:u32)->u32{
+                    unsafe {sync::scalar_export(reply,capacity,||{
+                        let Ok(runtime)=runtime() else{return 19;};
+                        runtime.scalar_get(owner,index,this,reply)
+                    })}
+                }
+                const _:unsafe extern "C" fn(u64,u32,u64,*mut u8,u32)->u32=bffi_fast1_get;
+            };}
+            #chain
+        });
+    }
     if has_classes {
         instance_exports.push(instance_export("release"));
     }
@@ -1104,9 +1176,9 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
                         classes: CLASSES.iter().map(|class| (class.descriptor)(&families)).collect(),
                         callbacks: vec![#(#callback_descriptors),*],
                         registry: #registry, activity: #activity, native_stack: #native_stack,
-                    }.artifact(#sha256).map_err(|error| error.to_string())?;
+                    }.profile_artifact(#sha256,#fast).map_err(|error| error.to_string())?;
                     contract::require_features(&artifact).map_err(|error| error.to_string())?;
-                    sync::Runtime::aggregate(artifact, BINDINGS, CLASSES, families, None).map_err(str::to_owned)
+                    sync::Runtime::aggregate_profile(artifact, BINDINGS, CLASSES, families, None,&[#(#tables),*]).map_err(str::to_owned)
                 }).as_ref().map_err(String::as_str)
             }
 
@@ -1130,9 +1202,11 @@ pub fn module(tokens: TokenStream) -> syn::Result<TokenStream> {
             pub unsafe extern "C" fn bffi_contract_probe_v2(out: *mut u8, capacity: u32) -> u32 {
                 if capacity < 64 { return 10; }
                 if out.is_null() { return 9; }
-                let Ok(runtime) = runtime() else { return 19; };
-                unsafe { std::ptr::copy_nonoverlapping(runtime.artifact().probe().as_ptr(), out, 64); }
-                0
+                sync::guard_export(||{
+                    let Ok(runtime) = runtime() else { return 19; };
+                    unsafe { std::ptr::copy_nonoverlapping(runtime.artifact().probe().as_ptr(), out, 64); }
+                    0
+                })
             }
 
             /// Open a full-1 owner on the calling thread.

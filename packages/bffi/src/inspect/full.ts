@@ -1,11 +1,11 @@
 import {
   fullLimits,
   fullProbeDeclaration,
-  parseFullContract,
+  parseProfile,
   CompatibilityError,
-  type FullProjection,
+  type Projection,
 } from "../codegen/full.ts";
-import { selectAbi, type Abi } from "../loader/full-options.ts";
+import { selectProfile, type Profile, type Abi } from "../loader/full-options.ts";
 import { inspect, type InspectOptions, type Inspection } from "./legacy.ts";
 import type { Difference } from "./v2.ts";
 
@@ -27,7 +27,21 @@ export async function readFullSource(path: string): Promise<string> {
 }
 
 // Index and direct slot changes can occur when an earlier stable ID is added.
-function indexed(projection: FullProjection) {
+function effective(projection: Projection, { row, index, classIndex, entry }: Projection["rows"][number]) {
+  const fast = projection.contract.profile === "fast-1";
+  const get =
+    classIndex !== null && projection.contract.classes[classIndex]?.getters.some((g) => g.id === row.id);
+  const suffix =
+    fast && get ? "fast1_get" : row.route === "direct" ? (fast ? "fast1_" : "") + "direct_" + index : entry;
+  const op = projection.operations.find((o) => o.suffix === suffix);
+  if (!op) throw new TypeError("missing projected operation");
+  return {
+    symbol: op.symbol,
+    repr: row.result.kind === "scalar" ? row.result.repr : row.result.kind === "unit" ? "unit" : null,
+    prototype: op.c,
+  };
+}
+function indexed(projection: Projection) {
   const classes = projection.contract.classes;
   return Object.fromEntries(
     projection.rows.map(({ row, index, classIndex, entry }) => {
@@ -44,14 +58,14 @@ function indexed(projection: FullProjection) {
           index,
           entry,
           classIndex,
-          symbol: row.route === "direct" ? `bffi_full1_direct_${index}` : `bffi_full1_${entry}`,
+          ...effective(projection, { row, index, classIndex, entry }),
         },
       ];
     }),
   );
 }
 
-function compareFull(left: FullProjection, right: FullProjection) {
+function compareFull(left: Projection, right: Projection) {
   if (left.contract.moduleId !== right.contract.moduleId)
     throw new CompatibilityError("schema", "$.moduleId", "MODULE_FAMILY_MISMATCH");
   const changes: (Difference & { classification: "incompatible" })[] = [];
@@ -93,21 +107,24 @@ function compareFull(left: FullProjection, right: FullProjection) {
   return { equal: changes.length === 0, otherHash: right.contract.contractHash, changes };
 }
 
-async function inspectFull(path: string, options: InspectOptions) {
-  const projection = parseFullContract(await readFullSource(path));
+async function inspectFull(path: string, options: InspectOptions, profile: Profile) {
+  const projection = parseProfile(await readFullSource(path), profile);
   const comparison =
     options.compare === undefined
       ? null
-      : compareFull(projection, parseFullContract(await readFullSource(options.compare)));
+      : compareFull(projection, parseProfile(await readFullSource(options.compare), profile));
   if (options.library !== undefined) {
     const { openFullImage } = await import("../loader/full.ts");
     openFullImage(projection, options.library).close();
   }
   return {
-    version: 3,
+    version: projection.contract.bffi,
     manifest: projection.contract,
     limits: { ...fullLimits },
-    rows: projection.rows,
+    rows:
+      profile === "fast-1"
+        ? projection.rows.map((r) => ({ ...r, ...effective(projection, r) }))
+        : projection.rows,
     callbacks: projection.callbacks,
     operations: projection.operations,
     probe: fullProbeDeclaration,
@@ -116,15 +133,30 @@ async function inspectFull(path: string, options: InspectOptions) {
   } as const;
 }
 
-export type FullInspection = Awaited<ReturnType<typeof inspectFull>>;
-export type InspectContractOptions = InspectOptions & { abi?: Abi };
+type InspectionV2 = Awaited<ReturnType<typeof inspectFull>>;
+export type FullInspection = InspectionV2 & {
+  version: 3;
+  manifest: import("../codegen/full.ts").FullContract;
+};
+export type FastInspection = InspectionV2 & {
+  version: 4;
+  manifest: import("../codegen/full.ts").FastContract;
+  rows: ReadonlyArray<Projection["rows"][number] & ReturnType<typeof effective>>;
+};
+export type InspectContractOptions = InspectOptions & { abi?: Abi; profile?: Profile };
 
 type InspectContract = {
   (path: string, options: InspectOptions & { abi: 1 }): Promise<Inspection>;
-  (path: string, options?: InspectOptions & { abi?: 2 }): Promise<FullInspection>;
-  (path: string, options: InspectContractOptions): Promise<Inspection | FullInspection>;
+  (path: string, options: InspectOptions & { abi?: 2; profile: "fast-1" }): Promise<FastInspection>;
+  (path: string, options?: InspectOptions & { abi?: 2; profile?: "full-1" }): Promise<FullInspection>;
+  (
+    path: string,
+    options: InspectOptions & { abi?: 2; profile?: Profile },
+  ): Promise<FastInspection | FullInspection>;
+  (path: string, options: InspectContractOptions): Promise<Inspection | FullInspection | FastInspection>;
 };
 
 export const inspectContract = async function (path: string, options: InspectContractOptions = {}) {
-  return selectAbi(options.abi) === 1 ? inspect(path, options) : inspectFull(path, options);
+  const { abi, profile } = selectProfile(options);
+  return abi === 1 ? inspect(path, options) : inspectFull(path, options, profile ?? "full-1");
 } as InspectContract;

@@ -181,9 +181,11 @@ function fullCounts(report: () => FullReport) {
 }
 
 /** Synchronous full-1 diagnostics. The session keeps its native owner validation. */
-export function fullResourceSnapshot(api: Pick<FullSession, "state" | "registry" | "activity">) {
+export function fullResourceSnapshot(
+  api: Pick<FullSession, "state" | "registry" | "activity"> & { contract?: { profile: "full-1" | "fast-1" } },
+) {
   return {
-    scope: "full-1" as const,
+    scope: api.contract?.profile ?? ("full-1" as const),
     session: api.state,
     registries: fullCounts(() => api.registry()),
     activity: fullCounts(() => api.activity()),

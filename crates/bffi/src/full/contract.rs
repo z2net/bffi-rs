@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 
 pub const VERSIONS: [u32; 5] = [2, 3, 3, 2, 2];
+pub const FAST_VERSIONS: [u32; 5] = [2, 4, 4, 3, 3];
 pub const METADATA_BYTES: usize = 8 << 20;
 pub const DEPTH: usize = 64;
 pub const SEPARATORS: usize = 262_144;
@@ -1240,6 +1241,16 @@ pub struct Slot {
     pub ty: SlotType,
 }
 
+fn scalar_slot(role: &str) -> Slot {
+    if role == "capacity" {
+        Slot {
+            role: role.into(),
+            ty: SlotType::U32,
+        }
+    } else {
+        slot(role)
+    }
+}
 fn slot(role: &str) -> Slot {
     let ty = if role.starts_with("out:") || role == "err" {
         SlotType::OutU64
@@ -1247,7 +1258,7 @@ fn slot(role: &str) -> Slot {
         match role {
             "admitted" => SlotType::OutU32,
             "frame" => SlotType::InBytes,
-            "destination" | "probe" => SlotType::OutBytes,
+            "destination" | "probe" | "reply" => SlotType::OutBytes,
             "limit" | "index" | "max" | "classIndex" | "callbackIndex" | "exportMode"
             | "probeCapacity" => SlotType::U32,
             _ => SlotType::U64,
@@ -1270,7 +1281,11 @@ impl Operation {
     fn new(suffix: &str, slots: Vec<Slot>) -> Self {
         Self {
             suffix: suffix.into(),
-            symbol: format!("bffi_full1_{suffix}"),
+            symbol: if suffix.starts_with("fast1_") {
+                format!("bffi_{suffix}")
+            } else {
+                format!("bffi_full1_{suffix}")
+            },
             slots,
         }
     }
@@ -1450,6 +1465,7 @@ fn project(root: &ObjectMap, extended: bool) -> Result<Projection> {
     let abi = obj(&bytes, "$.abi")?;
     let mut out = Projection::default();
     let mut task = false;
+    let mut getters = false;
     let advertised = array(get(root, "required"), "$.required")?;
     let mut bits = BTreeSet::from([
         "typed-wire",
@@ -1495,6 +1511,7 @@ fn project(root: &ObjectMap, extended: bool) -> Result<Projection> {
         )?;
         for members in ["getters", "methods"] {
             for f in array(get(c, members), "$.classes")? {
+                getters |= members == "getters";
                 add_row(&mut out, &mut bits, &mut task, f, i, false)?;
             }
         }
@@ -1548,6 +1565,40 @@ fn project(root: &ObjectMap, extended: bool) -> Result<Projection> {
             ));
         }
     }
+    if word(root, "profile") == "fast-1" {
+        let spec = parse_json(include_bytes!("fast-1-abi.json"))?;
+        let spec = obj(&spec, "$.abi")?;
+        let direct = bits.contains("direct");
+        check(getters || direct, "$.profile", "NO_SCALAR_ROWS")?;
+        if getters {
+            out.operations.push(Operation::new(
+                "fast1_get",
+                word(spec, "get")
+                    .split_whitespace()
+                    .map(scalar_slot)
+                    .collect(),
+            ));
+        }
+        for i in 0..out.operations.len() {
+            let op = &out.operations[i];
+            if op.suffix.starts_with("direct_") {
+                let mut slots = op.slots[..op.slots.len() - 2].to_vec();
+                slots.extend(word(spec, "tail").split_whitespace().map(scalar_slot));
+                out.operations
+                    .push(Operation::new(&format!("fast1_{}", op.suffix), slots));
+            }
+        }
+        for (i, (enabled, name)) in [getters, true, direct]
+            .into_iter()
+            .zip(array(get(spec, "bits"), "$.abi")?)
+            .enumerate()
+        {
+            if enabled {
+                out.mask |= 1 << (24 + i);
+                out.required.push(str_value(name).into());
+            }
+        }
+    }
     out.operations.sort_by(|a, b| a.suffix.cmp(&b.suffix));
     out.controls = out.operations.iter().map(|op| op.suffix.clone()).collect();
     for (i, bit) in array(get(abi, "bits"), "$.abi.bits")?.iter().enumerate() {
@@ -1555,7 +1606,8 @@ fn project(root: &ObjectMap, extended: bool) -> Result<Projection> {
             out.mask |= 1u64 << i;
         }
     }
-    out.required = bits.into_iter().map(str::to_owned).collect();
+    out.required.extend(bits.into_iter().map(str::to_owned));
+    out.required.sort();
     Ok(out)
 }
 
@@ -1683,6 +1735,7 @@ fn seal(
     hash: Option<Descriptor>,
     sha256: Sha256,
     derive_controls: bool,
+    fast: bool,
 ) -> Result<Artifact> {
     measure(&value, 0, &mut 0, &mut 0)?;
     let root = object(
@@ -1690,11 +1743,12 @@ fn seal(
         "$",
         "bffi abiVersion wireVersion errorVersion profile module moduleId required types functions classes callbacks controls",
     )?;
+    let versions = if fast { FAST_VERSIONS } else { VERSIONS };
     for (key, num) in [
         ("abiVersion", 2),
-        ("bffi", 3),
-        ("wireVersion", 3),
-        ("errorVersion", 2),
+        ("bffi", versions[1] as _),
+        ("wireVersion", versions[2] as _),
+        ("errorVersion", versions[3] as _),
     ] {
         check(
             *get(root, key) == Number(num),
@@ -1703,7 +1757,7 @@ fn seal(
         )?;
     }
     check(
-        word(root, "profile") == "full-1",
+        word(root, "profile") == if fast { "fast-1" } else { "full-1" },
         "$.profile",
         "UNSUPPORTED_VERSION",
     )?;
@@ -1773,8 +1827,13 @@ fn seal(
     let mut canonical_body = String::new();
     canonical(&value, &mut canonical_body);
     bound(canonical_body.as_bytes())?;
-    let mut preimage = Vec::with_capacity(DOMAIN.len() + canonical_body.len());
-    preimage.extend_from_slice(DOMAIN);
+    let domain = if fast {
+        b"bffi.contract.fast-1\0" as &[u8]
+    } else {
+        DOMAIN
+    };
+    let mut preimage = Vec::with_capacity(domain.len() + canonical_body.len());
+    preimage.extend_from_slice(domain);
     preimage.extend_from_slice(canonical_body.as_bytes());
     let digest = sha256(&preimage);
     let mut hex = String::from("sha256:");
@@ -1792,7 +1851,7 @@ fn seal(
     bound(source.as_bytes())?;
     let mut probe = [0; 64];
     probe[..4].copy_from_slice(b"BFF2");
-    for (i, v) in VERSIONS.iter().enumerate() {
+    for (i, v) in versions.iter().enumerate() {
         probe[4 + 4 * i..8 + 4 * i].copy_from_slice(&v.to_le_bytes());
     }
     probe[24..32].copy_from_slice(&projection.mask.to_le_bytes());
@@ -1808,8 +1867,11 @@ fn seal(
 
 /// Seal a complete author-supplied descriptor. A hash function is supplied by
 /// the producer, as with the historical runtime profile.
+pub fn seal_fast_descriptor(value: Descriptor, sha256: Sha256) -> Result<Artifact> {
+    seal(value, None, sha256, false, true)
+}
 pub fn seal_descriptor(value: Descriptor, sha256: Sha256) -> Result<Artifact> {
-    seal(value, None, sha256, false)
+    seal(value, None, sha256, false, false)
 }
 
 /// Macro/emitter input. Only optional producer diagnostics are declared by
@@ -1829,6 +1891,9 @@ pub struct ModuleDescriptor {
 
 impl ModuleDescriptor {
     pub fn artifact(self, sha256: Sha256) -> Result<Artifact> {
+        self.profile_artifact(sha256, false)
+    }
+    pub fn profile_artifact(self, sha256: Sha256, fast: bool) -> Result<Artifact> {
         let required = [
             (self.registry, "registry"),
             (self.activity, "activity"),
@@ -1841,10 +1906,13 @@ impl ModuleDescriptor {
         let body = Object(
             [
                 ("abiVersion", Number(2)),
-                ("bffi", Number(3)),
-                ("wireVersion", Number(3)),
-                ("errorVersion", Number(2)),
-                ("profile", Text("full-1".into())),
+                ("bffi", Number(if fast { 4 } else { 3 })),
+                ("wireVersion", Number(if fast { 4 } else { 3 })),
+                ("errorVersion", Number(if fast { 3 } else { 2 })),
+                (
+                    "profile",
+                    Text((if fast { "fast-1" } else { "full-1" }).into()),
+                ),
                 ("module", Text(self.module)),
                 ("moduleId", Text(self.module_id)),
                 ("types", Array(self.types)),
@@ -1858,13 +1926,19 @@ impl ModuleDescriptor {
             .map(|(key, value)| (key.into(), value))
             .collect(),
         );
-        seal(body, None, sha256, true)
+        seal(body, None, sha256, true, fast)
     }
 }
 
 /// Strict source reader, with byte limits before allocation and references
 /// validated before hashing.
 pub fn parse_contract(source: &[u8], sha256: Sha256) -> Result<Artifact> {
+    parse_profile(source, sha256, false)
+}
+pub fn parse_fast_contract(source: &[u8], sha256: Sha256) -> Result<Artifact> {
+    parse_profile(source, sha256, true)
+}
+fn parse_profile(source: &[u8], sha256: Sha256, fast: bool) -> Result<Artifact> {
     bound(source)?;
     let mut value = parse_json(source)?;
     let Object(root) = &mut value else {
@@ -1873,7 +1947,7 @@ pub fn parse_contract(source: &[u8], sha256: Sha256) -> Result<Artifact> {
     let hash = root
         .remove("contractHash")
         .ok_or_else(|| error(Stage::Schema, "$.contractHash", "MISSING_FIELD"))?;
-    let artifact = seal(value, Some(hash), sha256, false)?;
+    let artifact = seal(value, Some(hash), sha256, false, fast)?;
     if artifact.source.as_bytes() != source {
         return Err(error(Stage::Parse, "$", "NONCANONICAL_JSON"));
     }

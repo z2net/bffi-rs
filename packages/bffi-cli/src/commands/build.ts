@@ -1,4 +1,4 @@
-/** `bffi build [--config <p>] [--skip-build] [--debug] [--abi 1|2]`: runs the
+/** `bffi build [--config <p>] [--skip-build] [--debug] [--abi 1|2] [--profile full-1|fast-1]`: runs the
  * FULL pipeline (cargo build -> loader JSON -> api.gen -> binary
  * resolution -> dlopen probe) and prints the resolved artifact path. */
 import {
@@ -11,10 +11,10 @@ import {
   rootFromConfigPath,
 } from "@z2net/bffi";
 import { flagBool, flagString, parseArgs } from "#cli/args.ts";
-import { abiFlag } from "./abi.ts";
+import { profileFlag, abiFlag } from "./abi.ts";
 import { EXIT, writeErr, writeOut, describeError } from "#cli/output.ts";
 
-export const usage = `bffi build [--config <p>] [--skip-build] [--debug] [--abi 1|2]`;
+export const usage = `bffi build [--config <p>] [--skip-build] [--debug] [--abi 1|2] [--profile full-1|fast-1]`;
 
 export async function build(argv: string[]): Promise<number> {
   const args = parseArgs(argv);
@@ -38,6 +38,7 @@ export async function build(argv: string[]): Promise<number> {
     stage = `project ${root}`;
     const api = await bffi<Disposable & { pump?: () => unknown }>({
       abi: abiFlag(args),
+      profile: profileFlag(args),
       config,
       skipBuild: skipBuild || undefined,
       debug: debug || cfg.debug,

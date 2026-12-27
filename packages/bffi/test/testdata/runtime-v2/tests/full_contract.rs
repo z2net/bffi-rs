@@ -87,3 +87,26 @@ fn rejects_corruption_before_probe() {
         assert_eq!((err.path.as_str(),err.reason),(path,reason));
     }
 }
+
+#[test]
+fn scalar_profiles_match_shared_sources() {
+    use bffi::full::contract::parse_fast_contract;
+    assert_eq!(include_str!("../../../../src/codegen/fast-1-abi.json"),
+        include_str!("../../../../../../crates/bffi/src/full/fast-1-abi.json"));
+    for (source, mask) in [
+        (include_bytes!("../../fast-1/add.json").as_slice(), 647|(1<<18)|(1<<25)|(1<<26)),
+        (include_bytes!("../../fast-1/getter.json").as_slice(), 647|64|(1<<24)|(1<<25)),
+        (include_bytes!("../../fast-1/mixed.json").as_slice(), 647|64|(1<<18)|(7<<24)),
+    ] {
+        assert!(parse_contract(source,sha256).is_err());
+        let artifact=parse_fast_contract(source,sha256).unwrap();
+        assert_eq!(artifact.projection().mask,mask);
+        assert_eq!(artifact.probe()[20],3);
+        for op in &artifact.projection().operations {
+            if op.suffix.starts_with("fast1_"){
+                assert!(op.c_prototype().ends_with("uint8_t *, uint32_t);"));
+            }
+        }
+    }
+    assert!(ModuleDescriptor{module:"empty".into(),module_id:"fixtures.empty".into(),..Default::default()}.profile_artifact(sha256,true).is_err());
+}

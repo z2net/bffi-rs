@@ -101,3 +101,49 @@ test("full-1 rejects corruption before library access", () => {
   requirePresent(handle.functions[0], "handle function").route = "direct";
   fails(() => sealFullContract(handle), "$.functions[0].route", "ROUTE_CONTEXT");
 });
+
+import { parseFastContract, prepareFastBinding, load, generate, inspectContract } from "../src/index.ts";
+test("fast-1 shares canonical rows and keeps base control widths", async () => {
+  for (const name of ["add", "getter", "mixed"]) {
+    const path = new URL("./testdata/fast-1/" + name + ".json", import.meta.url).pathname;
+    const source = await Bun.file(path).text();
+    const p = parseFastContract(source);
+    expect(Object.isFrozen(p.rows)).toBe(true);
+    expect(p.mask).toBe(
+      647n |
+        (name === "getter" ? 0n : (1n << 18n) | (1n << 26n)) |
+        (name === "add" ? 0n : 64n | (1n << 24n)) |
+        (1n << 25n),
+    );
+    expect(p.operations.find((op) => op.suffix === "buffer_copy_release")?.bun.args.at(-1)).toBe("u64");
+    for (const op of p.operations.filter((op) => op.suffix.startsWith("fast1_"))) {
+      expect(op.bun.args.slice(-2)).toEqual(["ptr", "u32"]);
+      expect(op.symbol).toBe("bffi_" + op.suffix);
+    }
+    expect(() => parseFullContract(source)).toThrow();
+    expect(() => parseFastContract(source.replace('"profile"', '"junk":1,"profile"'))).toThrow();
+    expect(() => parseFastContract(source.replace('"caller-e2"', '"caller-e3"'))).toThrow();
+    expect(() => parseFastContract(source.replace('"sha256:', '"sha256:1'))).toThrow();
+    expect(() => load(source, "missing", { profile: "fast-1", required: ["unsupported"] })).toThrow(
+      "CAPABILITY_REQUIRED",
+    );
+    expect(() => load(source, "missing")).toThrow("UNSUPPORTED_VERSION");
+    expect(generate(source, { abi: 2, profile: "fast-1" })).toContain("prepareFastBinding");
+    const prepared = prepareFastBinding(p.contract);
+    expect(() => Reflect.apply(prepared.load, null, ["missing", { profile: "full-1" }])).toThrow(TypeError);
+    const poison = Object.defineProperty({ ...p.contract }, "module", {
+      get() {
+        throw new Error("accessed");
+      },
+    });
+    expect(() => prepareFastBinding(poison)).toThrow("EXPECTED_PLAIN_DATA");
+    const report = await inspectContract(path, {
+      profile: "fast-1",
+      compare: new URL("./testdata/fast-1/mixed.json", import.meta.url).pathname,
+    });
+    expect(report.version).toBe(4);
+    expect(report.comparison?.equal).toBe(name === "mixed");
+    if (name === "getter")
+      expect(report.comparison?.changes.some((c) => c.path.endsWith(".index"))).toBe(true);
+  }
+});

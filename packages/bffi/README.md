@@ -611,3 +611,7 @@ Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
 from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
 legacy implementation or dependencies. These labels describe bffi policy
 and imply no upstream LTS designation or guarantee for untested versions.
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](../../docs/FAST-1.md).

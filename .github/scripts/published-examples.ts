@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { StagedConsumerContext } from "./staged-types.ts";
 import { checkNativeJUnit, nativeJUnitCases } from "../../scripts/test-native-v2.ts";
 
@@ -35,6 +35,8 @@ export async function checkPublishedExamples(
   await mkdir(examples);
   await run(examples, "tar", "-xzf", tarball, "--strip-components=1");
   await exactExamplePins(examples, version);
+  const abi = 1;
+  await configureExamples(examples, target, abi);
   await run(examples, "cargo", "update", "-p", "bffi", "--precise", version);
   await run(examples, "cargo", "update", "-p", "bffi-macros", "--precise", version);
   await exampleResolution(examples, run, version, checkout);
@@ -45,8 +47,7 @@ export async function checkPublishedExamples(
     const bindings = join(examples, name, ".bffi");
     const junit = join(app, name + ".xml");
     await run(examples, join(target, "release", "emit-json-" + name));
-    await run(examples, bun, "--no-install", cli, "codegen", join(bindings, "bffi.api.json"),
-      "-o", join(bindings, "api.gen.ts"));
+    await generateExample(run, examples, cli, bindings, abi);
     await run(examples, bun, "--no-install", "test", "./" + name + "/test/" + name + ".test.ts",
       "--reporter=junit", "--reporter-outfile=" + junit);
     assert.equal(await checkNativeJUnit(junit, name, minimum), minimum);
@@ -184,14 +185,7 @@ export async function checkStagedExamples(
       assert(patch.includes("diff --git "));
       await retain("full-examples-projection.patch", patch);
     }
-    for (const name of Object.keys(tests)) {
-      const path = join(matrix, name, ".bffi/bffi.json");
-      const config = await Bun.file(path).json();
-      config.abi = abi;
-      config.crate.targetDir = "../target";
-      if (abi === 2 && name === "event-loop") config.module = "eventLoop";
-      await Bun.write(path, JSON.stringify(config, null, 2) + "\n");
-    }
+    await configureExamples(matrix, join(matrix, "target"), abi);
     const child = join(matrix, "staged-examples-runner.ts");
     const evidence = join(matrix, "evidence");
     await mkdir(evidence);
@@ -251,14 +245,18 @@ export async function runStagedExampleMatrix(options: {
   for (const [name, count] of Object.entries(tests)) {
     const directory = join(matrix, name);
     const bindings = join(directory, ".bffi");
-    const descriptor = join(bindings, "bffi.api.json");
     await run(matrix, join(target, "release/emit-json-" + name));
-    await run(directory, process.execPath, "--no-install", cli, "codegen", descriptor,
-      "--abi", String(abi), "-o", join(bindings, "api.gen.ts"));
+    await generateExample(run, directory, cli, bindings, abi);
     if (abi === 2 && rawTests.has(name)) {
       await run(matrix, join(target, "release/emit-legacy-" + name));
-      await run(directory, process.execPath, "--no-install", cli, "codegen", join(bindings, "legacy.api.json"),
-        "--abi", "1", "-o", join(bindings, "legacy.gen.ts"));
+      // projectAbi walks up from the input. Give the raw probe its own ABI 1
+      // project so it cannot inherit the full-1 config or change the test build.
+      const probe = join(matrix, "raw-" + name, ".bffi");
+      await mkdir(probe, { recursive: true });
+      const config = await Bun.file(join(bindings, "bffi.json")).json();
+      await Bun.write(join(probe, "bffi.json"), JSON.stringify({ ...config, abi: 1 }));
+      await Bun.write(join(probe, "bffi.api.json"), await Bun.file(join(bindings, "legacy.api.json")).bytes());
+      await generateExample(run, directory, cli, probe, 1, join(bindings, "legacy.gen.ts"));
     }
     const junit = join(evidence, name + ".xml");
     const test = "./test/" + name + ".test.ts";
@@ -273,6 +271,26 @@ export async function runStagedExampleMatrix(options: {
     await Bun.write(join(evidence, "cases.json"), JSON.stringify(cases, null, 2));
     assert.deepEqual(await lockFile.bytes(), lock);
   }
+}
+
+async function configureExamples(examples: string, target: string, abi: 1 | 2) {
+  for (const name of Object.keys(tests)) {
+    const directory = join(examples, name);
+    const path = join(directory, ".bffi/bffi.json");
+    const config = await Bun.file(path).json();
+    assert.equal(config.profile, undefined, "Unexpected profile in pinned example " + name);
+    config.abi = abi;
+    config.crate.targetDir = relative(directory, target);
+    if (abi === 2 && name === "event-loop") config.module = "eventLoop";
+    await Bun.write(path, JSON.stringify(config, null, 2) + "\n");
+  }
+}
+
+async function generateExample(
+  run: Run, cwd: string, cli: string, bindings: string, abi: 1 | 2, output = join(bindings, "api.gen.ts"),
+) {
+  await run(cwd, process.execPath, "--no-install", cli, "codegen", join(bindings, "bffi.api.json"),
+    "--abi", String(abi), "-o", output);
 }
 
 async function exactExamplePins(examples: string, version: string) {

@@ -75,6 +75,10 @@ in its own nightly workspace. It is outside the PR gate.
 
 ### Candidate evidence
 
+The integrated Rust 1.88.0 check and platform receipts are pending.
+ASan fuzzing and [interactive WebView2](BINDING-GUI.md) are **NOT RUN**
+for this candidate. Ordinary PR CI does not complete these gates.
+
 RC staging requires separate approval and actual W16 paired evidence.
 Only a non-deletion push to the designated RC branch in z2net/bffi-rs
 can start staging. It runs full CI and artifact checks. GP remains a
@@ -106,7 +110,12 @@ Worker soak. W15 requires its own receipts.
 
 ### W17 performance
 
-W16 paired and GP are **NOT RUN**. Freeze workloads and counts on W16.
+[Run 52108754410](https://github.com/z2net/bffi-rs/actions/runs/52108754410)
+recorded 1,739–1,779 ns/op for the C2 getter. Both A/A checks were stable,
+but M was invalid because the RSS W/H result was 5.518% against a 5% limit.
+There were zero A/B pairs. Paired evidence is incomplete and GP remains open.
+
+Freeze workloads and counts on W16.
 On one Linux x64 host pin CPU, toolchains, features, flags, seed and JIT.
 Verify checksums and errors before timing. Compare W16, full-1 and W17
 legacy on matching functions, bytes, callbacks and 1/2/4/8 Workers.

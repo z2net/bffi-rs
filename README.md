@@ -18,8 +18,7 @@ from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
 legacy implementation or dependencies. These labels describe bffi policy
 and imply no upstream LTS designation or guarantee for untested versions.
 
-**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
-(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+**0.3.0-rc.1 is an unpublished build candidate.** Rust 1.88.0
 is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
 Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
 need no Rust toolchain.
@@ -57,6 +56,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 
 | Surface | Current contract |
 | --- | --- |
+| full-1 | Default ABI 2. Native execution and [package acceptance](docs/CI-CD.md#candidate-evidence) are pending for this candidate. |
 | ABI and manifest v1 | Explicit legacy only. See the [type evidence](docs/TYPE-SUPPORT.md). |
 | Static schema v2, bounded-1, owner-v1 and E1 | Experimental. See [runtime negotiation](docs/RUNTIME-V2.md). |
 | Bun 1.5.x | Primary project line. CI pins 1.5.0. |
@@ -89,6 +89,36 @@ local source, run `bun bffi init`, `bun bffi build`, then `bun bffi check`.
 The scaffold uses `#[bffi_export]`, `bffi_module!`, sha2 and an exact
 facade dependency. See [reference regeneration](docs/CONTRIBUTING.md#reference-generation)
 for a checkout. Public registries do not supply this candidate.
+
+## Migrating an existing binding
+
+Use the candidate loader from a local checkout or a matching staged package.
+Choose one path for each trusted descriptor and native image.
+
+```ts
+import { load } from "@z2net/bffi";
+
+export async function openLegacy(json: string, library: string) {
+  return load(await Bun.file(json).text(), library, { abi: 1 });
+}
+
+export async function openFull(json: string, library: string) {
+  return load(await Bun.file(json).text(), library);
+}
+```
+
+Keep the old wrapper with its original descriptor and binary. To switch,
+rebuild with `bffi_module!`, regenerate the wrapper and inspect the new
+contract. Review [E2 errors and value types](docs/TYPE-SUPPORT.md),
+including fixed lengths, NonZero bounds and bigint fields. Select
+[fast-1](docs/FAST-1.md) only with a separately built matching image.
+
+Each full-1 load creates an owner. Keep callbacks and the pump on that
+thread. A clone copies the Rust value, retain shares state and a weak
+upgrade can return null. Use a destination-bound handoff between Workers.
+End streams, revoke callbacks and pump admitted tasks until close returns
+`closed`. See [session lifecycle](docs/SESSION-LIFECYCLE.md) and
+[release notes](CHANGELOG.md).
 
 ## Generated TypeScript API
 
@@ -208,7 +238,7 @@ Use `manageSession` to stop new calls and drain tracked deliveries on the owner 
   Pass `{ typed: true }` to `loadRuntimeV2`. Generated bindings select the
   form from the validated manifest. Each library exports one v2 aggregation.
   [Batched pull and bounded push](docs/TYPE-SUPPORT.md#batched-pull-and-bounded-push)
-  preserve item order. Any push binding requires `owner-v1` for both loaders
+  preserve item order. In bounded-1, push requires `owner-v1` for both loaders
   and an explicit pump. Each stream has one cooperative Rust iterator.
 - [Experimental owner classes](docs/TYPE-SUPPORT.md#experimental-async-methods-and-native-callables)
   support opt-in async methods on shared Rust receivers and synchronous
@@ -235,7 +265,7 @@ Use `manageSession` to stop new calls and drain tracked deliveries on the owner 
 
 ## Benchmarks
 
-W16 paired and W17 GP are **NOT RUN**. The [measurement plan](docs/CI-CD.md#w17-performance)
+Paired comparisons remain incomplete. GP has no passing result. The [measurement plan](docs/CI-CD.md#w17-performance)
 covers direct versus framed calls, pooling and batching. No speedup is established.
 
 ## Conventions

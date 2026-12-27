@@ -1,4 +1,4 @@
-# Opt-in runtime v2 · bounded-1
+# ABI 2 runtime and bounded-1 compatibility
 
 For new projects use `load(source, library)` from `@z2net/bffi`.
 Its default is [full-1](adr/ADR-W17-r2.md#contract). One open resolves all
@@ -13,8 +13,8 @@ This page describes the original aggregation. The separate
 and its own source-derived symbol set and digest.
 
 Use this profile for a trusted local Rust cdylib that implements the subset
-below. Existing loader JSON, generated v1 modules, runtime symbols, CLI and
-[static-only inspection](SCHEMA-V2.md) keep their existing contracts.
+below. For v1 descriptors select `abi: 1` or `--abi 1`.
+[Static-only inspection](SCHEMA-V2.md) cannot open an image.
 There is no implicit upgrade or retry with another ABI.
 
 ## Run the dual example

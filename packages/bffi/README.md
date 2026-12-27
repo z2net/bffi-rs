@@ -14,6 +14,10 @@ descriptors and generated `createApiFromJson` imports intact. Conflicting
 selections fail. There is no automatic downgrade. Only open trusted local
 libraries. Their initializers run before a probe can reject them.
 
+Use the local package or its staged tarball. For an explicitly built
+fast-1 image call `load(source, path, { profile: "fast-1" })`. Keep the
+matching descriptor and binary together. Never retry with another profile.
+
 ## Full-1 loader
 
 Read the canonical file as text. Use `generate(source)` for a typed module

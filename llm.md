@@ -25,7 +25,10 @@ Send only a destination-bound handoff between Workers. Transfer closes the
 source at export, take/box consume on admission. An expired weak upgrades
 to null, stale tickets fail. Iterate iter synchronously and push/pull
 asynchronously. Only `closed` acknowledges cleanup after pumping.
-W16 paired, GP, real WebView2 and RC acceptance are NOT RUN.
+Use [fast-1](docs/FAST-1.md) only for its matching image. Keep batch
+errors per row and release pool leases explicitly. The [profiler](scripts/profiling/README.md)
+does not establish a speedup. Paired evidence is incomplete, GP and RC
+acceptance remain open, and ASan fuzzing and WebView2 are NOT RUN.
 
 Use generated bindings for an application with a known descriptor. Use
 `createApi` from `@z2net/bffi` for a validated v1 manifest and an explicit

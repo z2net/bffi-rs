@@ -2,8 +2,17 @@
 
 ## Writing a full-1 module
 
-Use the facade dependency `bffi = "=0.3.0-rc.1"` from the approved local
-source and `sha2 = "0.10"`. The facade pins the matching macros exactly.
+For a project beside the candidate checkout, use local sources.
+
+```toml
+[dependencies]
+bffi = { path = "../bffi-rs/crates/bffi", version = "=0.3.0-rc.1" }
+sha2 = "0.10"
+```
+
+The facade pins its matching macros. A staged consumer needs both crates
+from the same build. For fast-1, explicitly set `profile = "fast-1",` in
+the aggregate and select that profile in the client.
 Keep panic unwinding enabled for the release cdylib. Also emit an rlib
 so the project's emit-json binary can call `module_def::emit(&path)`.
 

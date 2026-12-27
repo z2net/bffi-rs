@@ -16,7 +16,7 @@ Capabilities apply only to the rows that declare them.
 | V12 | Explicit clone, shared tickets, Weak, borrow and consume | Two owners, conflict and cleanup |
 | V13 | once, mut, fn and immediate iter | Reentry, revoke and terminal delivery |
 | V14 | Direct scalar entry, bounded batch and pool | ABI prototypes, preflight and reset |
-| V15 | [Paired comparisons](CI-CD.md#w17-performance) | W16 and GP NOT RUN |
+| V15 | [Paired comparisons](CI-CD.md#w17-performance) | No valid A/B pairs yet. GP open |
 
 ### Exact values
 

@@ -22,6 +22,10 @@ The package manager selects host binaries through `optionalDependencies`.
 
 **Bun only** (runtime >= 1.4.2; release toolchain is Bun 1.5.0).
 
+The reference binding targets full-1. For local acceptance install the
+staged wrapper and matching host tarball from one build. Each target
+still needs install, load and execution evidence for this candidate.
+
 ## The package family
 
 | Package | Platform | Binary inside (artifact convention) |

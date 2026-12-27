@@ -1,8 +1,10 @@
 # bffi-rs
 
-[V11–V15](../../TYPE-SUPPORT.md#full-1-availability) 列出精确类型和类能力。clone 按 Rust 语义复制，retain 共享状态。transferTo 导出成功后关闭源票据，take/box 在准入时消耗票据。弱引用过期返回 null，失效票据报错。iter 同步，push/pull 异步。在原线程持续 pump 并重复 close 直至 closed。W16 与 GP 均未测量。旧绑定继续使用 createApiFromJson。
+[V11–V15](../../TYPE-SUPPORT.md#full-1-availability) 列出精确类型和类能力。clone 按 Rust 语义复制，retain 共享状态。transferTo 导出成功后关闭源票据，take/box 在准入时消耗票据。弱引用过期返回 null，失效票据报错。iter 同步，push/pull 异步。在原线程持续 pump 并重复 close 直至 closed。尚无有效的 A/B 配对数据，GP 仍待验证。旧绑定继续使用 createApiFromJson。
 
 0.3.0-rc.1 尚未发布。默认选择 full-1（ABI 2、模式 3、wire 3、E2）。旧项目保留 `bffi: 1`，添加 `abi: 1`，读取旧 JSON 时显式使用 `--abi 1`。没有自动回退。只加载可信库。Rust 1.88.0 仅在 0.2.3 基线上通过，full-1 仍待验证。开发固定 Rust 1.98.0 和 Bun 1.5.0。预编译包无需 Rust。Bun 1.4.x 从 1.4.2 起尽力支持。
+
+[fast-1](../../FAST-1.md) 需要单独构建，客户端必须选择相同的配置。旧库使用 `load(source, path, { abi: 1 })`。[软件包验证](../../CI-CD.md#candidate-evidence) 尚未完成。
 
 <div align="center">
 

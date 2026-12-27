@@ -25,6 +25,10 @@ the flags, and the exit-code contract.
 - single runtime dependency: `@z2net/bffi`
 - License: MIT ([LICENSE](./LICENSE))
 
+Use the checkout CLI or its staged tarball for this candidate. For a
+separate fast-1 project run `bffi init --profile fast-1`. Inspect a legacy
+file outside configured projects with `bffi inspect old.json --abi 1`.
+
 ## Install
 
 The public command below installs the published line. Use an exact local RC package for W17.

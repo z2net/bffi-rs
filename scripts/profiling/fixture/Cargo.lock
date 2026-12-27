@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "bffi"
-version = "0.2.3"
+version = "0.3.0-rc.1"
 dependencies = [
  "bffi-macros",
 ]
 
 [[package]]
 name = "bffi-macros"
-version = "0.2.3"
+version = "0.3.0-rc.1"
 dependencies = [
  "proc-macro2",
  "quote",

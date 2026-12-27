@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
+import type { Abi, Profile } from "#bffi/loader/full-options.ts";
 import type { BffiConfig } from "#bffi/pipeline/config.ts";
 
 interface SharedOptions {
   /** Trust the selected Cargo projects, their dependencies and build environment. */
   trust: "explicit";
+  /** Defaults to full-1. A registry entry can override this value. */
+  abi?: Abi;
+  profile?: Profile;
   /** executable is for a second-stage bun build --compile with sidecars.
    * embedded requires an offline installation on Bun 1.5 Linux x64. */
   assetBase?: "module" | "executable" | "embedded";
@@ -18,6 +22,8 @@ export interface BffiPluginOptions extends SharedOptions {
 }
 
 export interface BffiModule {
+  abi?: Abi;
+  profile?: Profile;
   crateDir: string;
   package: string;
   binary: string;
@@ -31,10 +37,12 @@ export interface BffiRegistryOptions extends SharedOptions {
 }
 
 export interface Registration extends BffiModule {
+  selection?: Pick<BffiModule, "abi" | "profile">;
   alias: string;
+  abi: Abi;
   assetBase: "module" | "executable" | "embedded";
   embeddedRoot?: string;
-  legacy: boolean;
+  local: boolean;
 }
 
 export interface Resolved extends Registration {
@@ -48,6 +56,7 @@ export interface Resolved extends Registration {
 export interface Snapshot {
   bindings: string;
   metadata: string;
+  contractHash: string;
   bytes: Uint8Array;
 }
 
@@ -70,6 +79,8 @@ export function failure(alias: string, stage: Stage, file: string, cause: unknow
 
 /** Outputs of one imported alias. Absolute local paths never go into the bundle. */
 export interface BffiArtifact {
+  profile?: Profile;
+  contractHash?: string;
   alias: string;
   id: string;
   declaration: string;

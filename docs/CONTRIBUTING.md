@@ -1,5 +1,31 @@
 # Contributing to bffi-rs
 
+**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
+Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
+need no Rust toolchain.
+
+## Reference generation
+
+Use the matching Rust emitter and Bun renderer on a trusted checkout.
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+cargo build --locked --release -p bffi-native
+cargo run --locked --release -p bffi-native --bin emit-json
+bun --no-install crates/bffi-native/.bffi/reference.ts write
+bun --no-install crates/bffi-native/.bffi/reference.ts check
+bun check --no-script -p .github/scripts/tsconfig.json
+```
+
+Review and commit both `packages/native/src/bffi.api.json` and
+`packages/native/src/api.gen.ts` together after generation succeeds.
+The intermediate `crates/bffi-native/.bffi/full.api.json` stays local.
+`bun run build` checks shipping bytes and separately renders ABI 1 into
+`target/reference.gen.ts`. Preserve the crate's old JSON and TypeScript
+goldens. See [CI evidence](CI-CD.md#candidate-evidence).
+
 bffi designates Bun 1.5.x as its LTS line for active development.
 Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
 from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
@@ -175,7 +201,7 @@ gitGraph
 - Tags are `v<semver>` (e.g. `v0.1.0`) and are created **only on `main`**, only by the owner.
 - Tags are **annotated** (`git tag -a v0.1.0 -m "..."`) and point at the merge commit of `dev/main` → `main`.
 - The version in `Cargo.toml` / `package.json` is bumped in the same release merge; the merge commit is `chore(release): v0.1.0`.
-- Pre-release tags (`v0.2.0-rc.1`) may optionally be placed on `dev/main` for intermediate builds.
+- W17 uses isolated build artifacts only. Do not tag the candidate.
 
 ---
 

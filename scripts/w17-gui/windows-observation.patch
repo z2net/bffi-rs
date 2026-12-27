@@ -1,0 +1,127 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 119881a6537fffb1b685e4794232e90e3dc5fc53..1c728d05adb6aa07ad72e05ad93cd833b562d372 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -18,7 +18,7 @@ name = "emit-json-wry"
+ path = "src/bin/emit_json.rs"
+
+ [dependencies]
+-bffi = "0.2.0"
++bffi = "=0.2.0"
+ # Pinned exactly (the wry dev line moves fast): the latest stable pair
+ # at the time of writing. wry needs any window implementing
+ # `HasWindowHandle`; winit 0.30 is the version wry itself tests
+diff --git a/src/lib.rs b/src/lib.rs
+index 9fefb2621de2e3ac5a4959c75530c1337c848d1f..15348d0381a2c0d3a8ee7d03cc3f15634895e834 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -74,6 +74,21 @@ use winit::event::WindowEvent;
+ use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+ use winit::window::{Window, WindowId};
+ use wry::{WebView, WebViewBuilder};
++use wry::WebViewExtWindows;
++
++#[cfg(not(windows))]
++compile_error!("G5 requires the interactive Windows WebView2 host");
++
++#[link(name = "kernel32")]
++unsafe extern "system" {
++    fn GetCurrentThreadId() -> u32;
++}
++
++fn g5_trace(event: &str, detail: impl std::fmt::Display) {
++    // SAFETY: GetCurrentThreadId takes no arguments and is valid on any thread.
++    let tid = unsafe { GetCurrentThreadId() };
++    println!("G5_NATIVE {event} {} {tid} {detail}", std::process::id());
++}
+
+ // On Windows the OS main thread belongs to the Bun host, so the
+ // loop thread must be allowed to own the winit event loop.
+@@ -315,7 +330,10 @@ fn loop_thread_body() {
+     let mut app = LoopApp::default();
+     // Runs until the last webview closes (then `exit()`); an error
+     // return leaves the LoopGuard to publish the shutdown.
+-    let _ = event_loop.run_app(&mut app);
++    match event_loop.run_app(&mut app) {
++        Ok(()) => g5_trace("loop_exited", 0),
++        Err(error) => g5_trace("loop_failed", error),
++    }
+ }
+
+ /// One open webview: the wry surface plus its host window. Field
+@@ -343,7 +361,9 @@ impl ApplicationHandler<Command> for LoopApp {
+             }
+             Command::Eval { handle, js } => {
+                 if let Some(entry) = self.windows.get(&handle) {
+-                    let _ = entry.webview.evaluate_script(&js);
++                    if let Err(error) = entry.webview.evaluate_script(&js) {
++                        g5_trace("eval_failed", error);
++                    }
+                 }
+             }
+             Command::Close { handle } => close_webview(self, event_loop, handle),
+@@ -412,8 +432,18 @@ fn create_webview(
+
+     match builder.build(&window) {
+         Ok(webview) => {
+-            app.windows.insert(raw, WryWindow { webview, window });
+-            Ok(raw)
++            let proof = webview2_proof(&webview);
++            match proof {
++                Ok(detail) => {
++                    g5_trace("webview2_opened", detail);
++                    app.windows.insert(raw, WryWindow { webview, window });
++                    Ok(raw)
++                }
++                Err(error) => {
++                    let _ = Registry::global().remove(handle);
++                    Err(error)
++                }
++            }
+         }
+         Err(error) => {
+             let _ = Registry::global().remove(handle);
+@@ -422,12 +452,28 @@ fn create_webview(
+     }
+ }
+
++// Query the specific live COM view before accepting the window. Wry also
++// provides the available runtime version for this environment in the report.
++fn webview2_proof(webview: &WebView) -> Result<String, String> {
++    let mut browser_pid = 0;
++    // SAFETY: Wry owns this live WebView2 interface on the current UI thread.
++    // The COM out pointer is writable for the duration of the call.
++    unsafe { webview.webview().BrowserProcessId(&mut browser_pid) }
++        .map_err(|error| format!("WebView2 BrowserProcessId failed: {error}"))?;
++    if browser_pid == 0 {
++        return Err("WebView2 reported a zero browser PID".to_owned());
++    }
++    let version = wry::webview_version().map_err(|error| error.to_string())?;
++    Ok(format!("{browser_pid} {version}"))
++}
++
+ /// Drops one webview entry and its registry slot; exits the loop
+ /// when the last one went (the thread publishes the shutdown
+ /// through the [`LoopGuard`]).
+ fn close_webview(app: &mut LoopApp, event_loop: &ActiveEventLoop, handle: u64) {
+     if app.windows.remove(&handle).is_some() {
+         let _ = Registry::global().remove(Handle::from_raw(handle));
++        g5_trace("window_dropped", handle);
+     }
+     if app.windows.is_empty() {
+         event_loop.exit();
+@@ -446,7 +492,14 @@ fn handle_ipc(slot: u64, body: String, proxy: EventLoopProxy<Command>) {
+         // UI thread for a guaranteed timeout.
+         return;
+     };
++    g5_trace("ipc_enter", ipc);
+     let outcome = invoke_wait(Handle::from_raw(ipc), &[Value::Str(body)], IPC_TIMEOUT);
++    let status = match &outcome {
++        Ok(_) => 0,
++        Err(CallbackError::InvalidHandle(_)) => 4,
++        Err(_) => 1,
++    };
++    g5_trace("ipc_result", status);
+     let reply = if outcome.is_ok() {
+         ipc_take_reply(slot)
+     } else {

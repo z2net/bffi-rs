@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>W17 G5 WebView2</title>
+<body>
+<h1>W17 G5 WebView2</h1>
+<output id="reply" aria-live="polite">waiting</output>
+<output id="revoked" aria-live="polite"></output>
+<script>
+  const correlation = "w17-g5-0001";
+
+  async function observe(phase, value) {
+    const response = await fetch("/observe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ correlation, phase, value }),
+    });
+    if (!response.ok) throw new Error("G5 observation rejected");
+  }
+
+  window.g5Probe = async (phase) => {
+    const result = await window.__bffiCall("echo", [correlation, phase]);
+    if (phase === "active") {
+      const output = document.querySelector("#reply");
+      output.textContent = typeof result?.value === "string" ? result.value : "missing reply";
+      await observe("active", output.textContent);
+    } else {
+      const output = document.querySelector("#revoked");
+      output.textContent = typeof result?.error === "string" ? result.error : "unexpected reply";
+      await observe("revoked", output.textContent);
+    }
+  };
+
+  void observe("ready", document.querySelector("#reply").textContent);
+</script>
+</body>
+</html>

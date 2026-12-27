@@ -1,5 +1,14 @@
 # Binding GUI and event-driven libraries from Bun
 
+## W17 verification boundary
+
+The [G5 harness](../scripts/w17-gui/README.md) requires interactive Windows
+WebView2. Both legacy and full-1 runs are **NOT RUN**. Verify a real
+in-process library, local navigation, IPC, owner callback, evaluated DOM
+reply, revoke, acknowledged close and reopen. Console or child process
+tests cannot prove that path. Keep UI objects local. AppKit requires the
+main thread with host forwarding. That route is design only.
+
 bffi is a binding layer (the napi-rs analogue for the Bun
 ecosystem): a native Rust library compiles to a cdylib, Bun loads
 it through the typed loader and calls it. This guide covers the

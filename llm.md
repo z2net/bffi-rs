@@ -1,9 +1,31 @@
 # Using bffi-rs in an application
 
-Install `@z2net/bffi` and add `@z2net/bffi-cli` as a development
-dependency. In a new project, run `bun bffi init`, `bun bffi build` and
-`bun bffi check`. For an existing crate, configure the correct Cargo
-manifest, cdylib and descriptor emitter. See the [CLI reference](packages/bffi-cli/README.md).
+**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
+Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
+need no Rust toolchain.
+
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
+
+Use `inspectContract(path)` for static review. Pass original text to
+`generate(source)` or `load(source, library)`. A generated module exports
+`load(library)`, `contract`, `Api` and `Types`. For a trusted plugin require
+`trust: "explicit"` and allowlist every manifest. Check [regeneration](docs/CONTRIBUTING.md#reference-generation)
+and [V11–V15](docs/TYPE-SUPPORT.md#full-1-availability) before proposing code.
+
+An alias shares one ticket. Clone uses Rust Clone, retain shares state.
+Send only a destination-bound handoff between Workers. Transfer closes the
+source at export, take/box consume on admission. An expired weak upgrades
+to null, stale tickets fail. Iterate iter synchronously and push/pull
+asynchronously. Only `closed` acknowledges cleanup after pumping.
+W16 paired, GP, real WebView2 and RC acceptance are NOT RUN.
 
 Use generated bindings for an application with a known descriptor. Use
 `createApi` from `@z2net/bffi` for a validated v1 manifest and an explicit
@@ -11,7 +33,7 @@ trusted library path. Regenerate with the matching loader and preserve the
 descriptor, wrapper and library as one build. Review
 [code generation](README.md#generated-typescript-api) and the [C ABI](crates/bffi/CALLING-CONVENTION.md).
 Supported package subpaths include `/runtime`, `/loader`, `/pipeline`,
-`/codegen` and `/plugin` under `@z2net/bffi`.
+`/codegen`, `/inspect`, `/legacy` and `/plugin` under `@z2net/bffi`.
 
 ABI v1 buffer results are JS-owned. Enable `bufferCopyRelease: true` only
 with a rebuilt cdylib and matching runtime. Regenerate bindings to pass
@@ -27,7 +49,7 @@ close, stop admission, request cancellation and pump tracked work to its
 terminal state. Preserve the owner when close reports pending or timeout.
 Consult [session lifecycle](docs/SESSION-LIFECYCLE.md) for Worker boundaries.
 
-V1 is the default. Static schema v2 inspection and loadable bounded-1
+Static schema v2 inspection and loadable bounded-1
 are distinct opt-in experimental surfaces. Read [runtime v2](docs/RUNTIME-V2.md)
 before adopting typed E1 or owner-v1. The plugin builds explicitly trusted
 local Cargo projects with the [supported Bun.build options](docs/BUN-PLUGIN.md).

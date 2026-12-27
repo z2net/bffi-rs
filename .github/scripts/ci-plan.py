@@ -11,7 +11,7 @@ import os
 import subprocess
 from pathlib import PurePosixPath
 
-FULL = {"rust": True, "js": True, "native": True, "v2": True, "supply": True, "profile": True}
+FULL = {"rust": True, "msrv": True, "js": True, "native": True, "v2": True, "supply": True, "profile": True}
 EMPTY = {k: False for k in FULL}
 
 
@@ -21,6 +21,9 @@ def classify(paths):
     result = EMPTY.copy()
     for path in paths:
         p = PurePosixPath(path)
+        if path == ".github/scripts/msrv.py" or path.startswith(".github/scripts/msrv-consumer/"):
+            result["msrv"] = True
+            continue
         # Check workflow scripts, generated contract files and dependency
         # manifests before the docs exemption.
         if (path.startswith(".github/workflows/") or path.startswith(".github/scripts/")
@@ -38,6 +41,8 @@ def classify(paths):
                 return FULL.copy()
             # One short host run in JS, independent of the native OS matrix.
             result["js"] = result["profile"] = True
+            if path.startswith("scripts/profiling/fixture/"):
+                result["rust"] = True  # Pinned formatting lives in the Linux Rust job.
             continue
         # These tests share the native emitter and cdylib profiles. In
         # particular registry-v1 and CLI comparisons need several at once.
@@ -68,9 +73,12 @@ def classify(paths):
             continue
         if path in {"scripts/check-features.ts", "scripts/test-native.ts", "scripts/bench/bench.ts"}:
             result["js"] = True
-            if path == "scripts/test-native.ts":
-                result["v2"] = True
-            result["rust" if path == "scripts/check-features.ts" else "native"] = True
+            if path == "scripts/check-features.ts":
+                result["rust"] = result["msrv"] = True
+            else:
+                result["native"] = True
+                if path == "scripts/test-native.ts":
+                    result["v2"] = True
             continue
         if path in {"scripts/check-library.ts", "scripts/fuzz-smoke.ts", "scripts/distribution/accept.ts"}:
             result["js"] = True
@@ -78,7 +86,7 @@ def classify(paths):
         if path.startswith("crates/"):
             if len(p.parts) < 3 or p.parts[1] not in {"bffi", "bffi-macros", "bffi-native"} or p.parts[2] not in {"src", "tests", "benches", ".bffi", "Cargo.toml"}:
                 return FULL.copy()
-            result["rust"] = True
+            result["rust"] = result["msrv"] = True
             if p.name == "Cargo.toml":
                 return FULL.copy()
             # Runtime and macros feed the exported ABI/descriptors.

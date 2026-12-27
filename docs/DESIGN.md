@@ -1,5 +1,23 @@
 # bffi-rs - Design Document
 
+## W17 default
+
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
+
+The [approved W17 decision](adr/ADR-W17-r2.md) is preserved byte-for-byte,
+including its original draft header. Approval covers the design. See
+[verification status](CI-CD.md#candidate-evidence) for execution limits.
+The Rust aggregation drives one canonical descriptor, probe and dispatch.
+The Bun projection supplies generic calls and generated types. A single
+owner controls delivery and retirement. Keep [legacy profiles](TYPE-SUPPORT.md#earlier-profiles)
+separate wherever the original design below describes v1 shims or TLS.
+
 [English](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/DESIGN.md) | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/DESIGN.md)
 
 **Status:** Accepted  
@@ -45,7 +63,7 @@ flowchart LR
 
 ## 4. Safety model
 
-The stability candidate is the default ABI and schema v1 surface. Keep
+For explicit ABI 1, preserve the schema v1 surface. Keep
 metadata validation shared between loader, generator and Inspector. A
 previous v1 descriptor can omit ABI version, exports hash and the optional
 type tables. The loader still negotiates ABI compatibility with the library.
@@ -240,3 +258,7 @@ and can opt into the callback ABI through `openCallbacks()`. Each isolate
 owns its own handles. The [profiling driver](../scripts/profiling/README.md)
 runs bounded host workers. Its report schema 2 evolves independently of
 loader schema 1 and the native ABI.
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](FAST-1.md).

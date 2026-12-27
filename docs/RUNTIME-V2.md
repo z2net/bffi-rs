@@ -1,5 +1,13 @@
 # Opt-in runtime v2 · bounded-1
 
+For new projects use `load(source, library)` from `@z2net/bffi`.
+Its default is [full-1](adr/ADR-W17-r2.md#contract). One open resolves all
+symbols, checks BFF2 versions, required mask and digest, then registers
+an owner. A mismatch stops the call. Never retry with reduced diagnostics
+or legacy ABI. Use the [full-1 lifecycle](SESSION-LIFECYCLE.md#full-1-owners).
+
+## Bounded-1 compatibility
+
 This page describes the original aggregation. The separate
 [typed aggregation](TYPE-SUPPORT.md) uses the same bounded-1 ceilings
 and its own source-derived symbol set and digest.
@@ -97,8 +105,7 @@ compatibility fixtures. Changes to bounded-1 limits require another profile.
 
 ## Negotiation
 
-The bounded-1 profiles are experimental and opt-in. ABI and schema v1 remain
-the default stability candidate. For current platform scheduling and
+The bounded-1 profiles are experimental and opt-in. Select ABI 1 explicitly for legacy JSON. For current platform scheduling and
 evidence, see [CI and release delivery](CI-CD.md).
 
 The canonical bytes are compact ASCII JSON, sorted object keys, declarations,

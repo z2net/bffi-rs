@@ -2,6 +2,7 @@
 import { realpathSync, readFileSync } from "node:fs";
 import { isAbsolute, relative as relativePath, resolve } from "node:path";
 import { version } from "../../package.json";
+import { selectProfile, type Selection } from "#bffi/loader/full-options.ts";
 import { validateConfig } from "#bffi/pipeline/config.ts";
 import { localArtifactPath } from "#bffi/pipeline/pipeline.ts";
 import {
@@ -38,6 +39,14 @@ function directory(alias: string, field: string, path: unknown, relative = false
   return path;
 }
 
+function abiOption(alias: string, selection: Selection) {
+  try {
+    return selectProfile(selection);
+  } catch (cause) {
+    throw failure(alias, "configuration", "abi", cause);
+  }
+}
+
 export function registry(options: BffiPluginOptions | BffiRegistryOptions): Registration[] {
   if (options?.trust !== "explicit")
     throw failure("registry", "configuration", "trust", 'requires trust: "explicit"');
@@ -50,16 +59,19 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
     (process.platform !== "linux" || process.arch !== "x64" || !Bun.version.startsWith("1.5."))
   )
     throw failure("registry", "configuration", "assetBase", "embedded requires Linux x64 Bun 1.5.x");
-  const legacy = !("modules" in options);
+  const local = !("modules" in options);
   fields("registry", options, [
     "trust",
+    "abi",
+    "profile",
     "assetBase",
-    ...(legacy ? ["crateDir", "name", "binary", "emitJsonBin"] : ["root", "modules"]),
+    ...(local ? ["crateDir", "name", "binary", "emitJsonBin"] : ["root", "modules"]),
   ]);
-  const root = legacy
+  const defaultAbi = abiOption("registry", options);
+  const root = local
     ? directory("bffi:local", "crateDir", options.crateDir)
     : directory("registry", "root", options.root);
-  const modules = legacy
+  const modules: BffiRegistryOptions["modules"] = local
     ? {
         "bffi:local": {
           crateDir: ".",
@@ -88,22 +100,25 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
     seen.add(alias.toLowerCase());
     if (!item || typeof item !== "object")
       throw failure(alias, "configuration", "modules", "missing definition");
-    fields(alias, item, ["crateDir", "package", "binary", "emitter"]);
+    fields(alias, item, ["crateDir", "package", "binary", "emitter", "abi", "profile"]);
     for (const key of ["package", "binary", "emitter"] as const) {
       if (typeof item[key] !== "string" || !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(item[key])) {
         throw failure(alias, "configuration", key, "expected an explicit Cargo identifier");
       }
     }
     const crateDir = resolve(root, directory(alias, "crateDir", item.crateDir, true));
+    const selected = item.abi === undefined && item.profile === undefined ? options : item;
     result.push({
+      selection: { abi: selected.abi, profile: selected.profile },
       alias,
       crateDir,
       package: item.package,
       binary: item.binary,
       emitter: item.emitter,
+      ...(item.abi === undefined && item.profile === undefined ? defaultAbi : abiOption(alias, item)),
       assetBase,
       ...(assetBase === "embedded" ? { embeddedRoot: root } : {}),
-      legacy,
+      local,
     });
   }
   return result;
@@ -111,9 +126,9 @@ export function registry(options: BffiPluginOptions | BffiRegistryOptions): Regi
 
 // The single-crate JS path predates Bun DTS. Preserve the typed source
 // facade for consumers without ambient Bun types. Never mask compiler errors.
-function emitDeclarations(legacy: boolean, crateDir: string): boolean {
+function emitDeclarations(local: boolean, crateDir: string): boolean {
   if (!Bun.semver.satisfies(Bun.version, ">=1.5.0")) return false;
-  if (!legacy) return true;
+  if (!local) return true;
   try {
     Bun.resolveSync("@types/bun/package.json", crateDir);
     return true;
@@ -134,6 +149,20 @@ export function resolveModule(item: Registration): Resolved {
       if (path === ".." || path.startsWith("../") || isAbsolute(path) || realpathSync(manifest) !== manifest)
         throw new Error("embedded crate and manifest must be inside project root");
     }
+    for (let dir = crateDir; ; dir = resolve(dir, "..")) {
+      if (dir === resolve(dir, "..")) break;
+      let raw: string;
+      try {
+        raw = readFileSync(resolve(dir, ".bffi/bffi.json"), "utf8");
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+        throw error;
+      }
+      const project = validateConfig(JSON.parse(raw));
+      if (resolve(dir, project.crate.dir) === crateDir)
+        item = { ...item, ...selectProfile(item.selection ?? item, project) };
+      break;
+    }
     const data = Bun.TOML.parse(readFileSync(manifest, "utf8")) as {
       package?: { name?: string };
       lib?: { name?: string; "crate-type"?: string[] };
@@ -150,6 +179,8 @@ export function resolveModule(item: Registration): Resolved {
     const targetDir = `target/bffi-plugin/${process.platform}-${process.arch}`;
     const config = validateConfig({
       bffi: 1,
+      abi: item.abi,
+      profile: item.profile,
       module: binary,
       version,
       crate: { dir: ".", name, binary, emitJsonBin: emitter, targetDir },
@@ -159,7 +190,7 @@ export function resolveModule(item: Registration): Resolved {
       ...item,
       crateDir,
       manifest,
-      emitDts: item.assetBase === "embedded" || emitDeclarations(item.legacy, crateDir),
+      emitDts: item.assetBase === "embedded" || emitDeclarations(item.local, crateDir),
       config,
       target: resolve(crateDir, targetDir),
       artifact: localArtifactPath(config, crateDir),

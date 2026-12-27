@@ -1,5 +1,23 @@
 # Loader schema v1 validation
 
+## Full-1 validation before native entry
+
+Read the original canonical schema 3 bytes (8 MiB, depth 64, 8192 rows).
+Reject unknown fields, duplicate IDs, invalid references and noncanonical
+order. Wire 3 uses tagged little-endian values. Bound each direction to
+64 MiB, 64 containers deep and 1,048,576 nodes. Validate complete frames
+and encoded key order. Preserve empty values separately from null.
+See [V11 shapes](TYPE-SUPPORT.md#exact-values).
+
+E2 carries a BFER header and one bounded error record (1 MiB total).
+Check status, category, stage, declared family and payload. Converted
+errors lack a static family. Preserve status if detail is unavailable.
+Transient copy-release consumes a live ticket on entry even on capacity
+failure. Free before handoff on allocation failure. Never repeat an
+ambiguous copy or free. See the [wire specification](adr/ADR-W17-r2.md#values).
+
+## Legacy ABI 1
+
 `validateModule` in @z2net/bffi checks local JSON as data. Codegen and
 Inspector reach it through `canonModule`. The pipeline and CLI project
 checks call it directly. The low-level loader's `assertSchema` checks ABI

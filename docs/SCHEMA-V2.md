@@ -1,9 +1,18 @@
 # BFFI-004 · experimental static metadata
 
+For the default ABI 2 use [full-1](adr/ADR-W17-r2.md#contract).
+Its schema discriminator is `bffi: 3`. Preserve canonical bytes and the
+domain-separated SHA-256 over the body without contractHash. Sort tables
+by ID but preserve argument, field and tuple order. Changing a capability,
+route, receiver or ownership changes the contract. Config version 1 and
+experimental metadata version 2 identify different formats.
+
+## Historical static profile
+
 `experimental-static-1` describes existing macro exports at source ABI 1.
 It cannot be loaded. No native v2 ABI, capability, wire codec, error delivery
 or resource budget is advertised. The JSON v1 emitter, loader, Inspector,
-codegen and handshake remain the default. The separate [bounded-1 runtime](RUNTIME-V2.md) requires an explicit author binding and its own digest.
+codegen and handshake remain explicit legacy entries. The separate [bounded-1 runtime](RUNTIME-V2.md) requires an explicit author binding and its own digest.
 
 ## Opt in
 
@@ -46,7 +55,7 @@ const report = await inspectV2("contract.v2.json", { compare: "next.v2.json" });
 console.log(report.comparison?.changes);
 ```
 
-The CLI defaults to v1. Its [`--v2` mode](ABI-INSPECTOR.md#experimental-bounded-1-report)
+The CLI defaults to full-1. Its [`--v2` mode](ABI-INSPECTOR.md#experimental-bounded-1-report)
 accepts bounded-1 and rejects experimental-static-1. The static reader
 takes explicit regular files up to 16 MiB each. Any library option fails.
 It reports unchecked, unknown transport fidelity, null negotiated capabilities

@@ -283,9 +283,11 @@ interface ScratchCounters {
   hits: number;
   misses: number;
   growths: number;
+  allocations: number;
+  allocatedBytes: number;
 }
 
-class CallbackScratchPool {
+export class WireScratchPool {
   private readonly free: ArrayBuffer[] = [];
   private freeBytes = 0;
   private closed = false;
@@ -307,6 +309,16 @@ class CallbackScratchPool {
     }
   }
 
+  /** Rent a fixed-size view for synchronous use. Consumers cannot retain it. */
+  withBytes<T>(size: number, use: (bytes: Uint8Array<ArrayBuffer>) => T): T {
+    const buffer = this.acquire(size);
+    try {
+      return use(new Uint8Array(buffer, 0, size));
+    } finally {
+      this.release(buffer);
+    }
+  }
+
   close(): void {
     this.closed = true;
     this.free.length = 0;
@@ -314,7 +326,7 @@ class CallbackScratchPool {
   }
 
   observe() {
-    const counters = (this.probe ??= { hits: 0, misses: 0, growths: 0 });
+    const counters = (this.probe ??= { hits: 0, misses: 0, growths: 0, allocations: 0, allocatedBytes: 0 });
     return () => ({
       ...counters,
       freeCapacities: this.free.map((buffer) => buffer.byteLength),
@@ -332,8 +344,13 @@ class CallbackScratchPool {
       }
     }
     if (!best) {
-      if (this.probe) this.probe.misses++;
-      return new ArrayBuffer(capacity);
+      const buffer = new ArrayBuffer(capacity);
+      if (this.probe) {
+        this.probe.misses++;
+        this.probe.allocations++;
+        this.probe.allocatedBytes += capacity;
+      }
+      return buffer;
     }
     const index = this.free.indexOf(best);
     const last = this.free.pop();
@@ -358,12 +375,12 @@ class CallbackScratchPool {
   }
 }
 
-const pools = new WeakMap<FfiLib, CallbackScratchPool>();
+const pools = new WeakMap<FfiLib, WireScratchPool>();
 
-function poolFor(lib: FfiLib): CallbackScratchPool {
+function poolFor(lib: FfiLib): WireScratchPool {
   let pool = pools.get(lib);
   if (!pool) {
-    const created = new CallbackScratchPool();
+    const created = new WireScratchPool();
     registerDisposer(lib, () => created.close());
     pools.set(lib, created);
     pool = created;

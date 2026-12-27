@@ -1,6 +1,6 @@
 import { ptr, toArrayBuffer } from "bun:ffi";
 import { expect, test } from "bun:test";
-import { createApiFromJson, moduleJson } from "../../native/src/api.gen.ts";
+import { createApiFromJson, moduleJson } from "../../../crates/bffi-native/.bffi/api.gen.ts";
 import { createApi, createApiFromLib } from "#bffi/loader/api.ts";
 import { builtinDeclarations, type ModuleJson } from "#bffi/loader/loader.ts";
 import { makeReadBuffer } from "#bffi/runtime/buffer.ts";

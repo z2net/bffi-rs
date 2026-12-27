@@ -1,9 +1,47 @@
 # bffi-macros
 
-ABI and schema v1 are the default stability candidate in the 0.x series.
-For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+## Writing a full-1 module
 
-**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Use matching versions of the facade, loader and CLI. Regenerate TypeScript when descriptors change. The loader checks ABI version, return slots and the supplied exports hash.
+Use the facade dependency `bffi = "=0.3.0-rc.1"` from the approved local
+source and `sha2 = "0.10"`. The facade pins the matching macros exactly.
+Keep panic unwinding enabled for the release cdylib. Also emit an rlib
+so the project's emit-json binary can call `module_def::emit(&path)`.
+
+```rust
+use sha2::{Digest, Sha256};
+fn digest(input: &[u8]) -> [u8; 32] { Sha256::digest(input).into() }
+
+#[bffi::bffi_export]
+fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+
+bffi::bffi_module!(
+    module = "math", id = "math", sha256 = digest,
+    functions = [add], types = [], classes = [], callbacks = []
+);
+```
+
+This signature selects direct dispatch. Register classes with
+`#[bffi_export_class]`. Only declared shared classes can retain, downgrade
+and transfer. Keep borrowed inputs within a synchronous call. Drain owner
+work until close acknowledges cleanup.
+
+**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
+Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
+need no Rust toolchain.
+
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
+
+## Legacy macro guide (ABI 1)
+
+The following examples target earlier releases. Select ABI 1 explicitly.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3DA639)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.98.0-DEA584?logo=rust&logoColor=white)](https://github.com/z2net/bffi-rs/blob/main/rust-toolchain.toml)

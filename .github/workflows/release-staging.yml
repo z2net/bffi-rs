@@ -1,24 +1,127 @@
 name: RC staging
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [review/w17-rc1]
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-staging-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   candidate:
+    if: >-
+      github.repository == 'z2net/bffi-rs' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/w17-rc1' &&
+      github.event.deleted == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify candidate checkout and release bookkeeping
-        run: python3 .github/scripts/check-release.py --candidate-sha "$GITHUB_SHA"
+        id: version
+        run: |
+          python3 .github/scripts/check-release.py --candidate-sha "$GITHUB_SHA" --rc
+          echo 'version=0.3.0-rc.1' >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: candidate
+    uses: ./.github/workflows/ci.yml
+    with:
+      force-full: true
+
+  common-npm:
+    needs: [candidate, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Install workspace dependencies without scripts
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Check release scripts without emitting files
+        run: bun check --no-script -p .github/scripts/tsconfig.json
+      - name: Pack the three common npm packages
+        run: bun --no-install .github/scripts/staged-npm.ts common target/rc-common-npm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc-common-npm
+          path: target/rc-common-npm
+          if-no-files-found: error
+
+  cargo:
+    needs: [candidate, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ needs.candidate.outputs.version }}
+      RUSTUP_TOOLCHAIN: "1.98.0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up the pinned Rust toolchain
+        run: rustup toolchain install 1.98.0 --profile minimal
+      - name: Pack both source archives and build an independent consumer
+        run: |
+          python3 .github/scripts/staged_cargo.py pack "$VERSION" "$GITHUB_SHA" target/rc-cargo
+          python3 .github/scripts/staged_cargo.py verify "$VERSION" "$GITHUB_SHA" target/rc-cargo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc-cargo
+          path: target/rc-cargo
+          if-no-files-found: warn
 
   platforms:
-    needs: candidate
+    needs: [common-npm, cargo]
     uses: ./.github/workflows/release-platform.yml
     with:
       staging: true
+
+  standalone-cli:
+    needs: [candidate, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Install workspace dependencies without scripts
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build executable artifacts and record checksums
+        run: |
+          bun run compile:cli --all
+          cd target/compiled
+          shopt -s nullglob
+          executables=(bffi-*)
+          test "${#executables[@]}" -eq 8
+          sha256sum "${executables[@]}" > SHA256SUMS
+          printf 'sha=%s\ntree=%s\nbun=%s\n' "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" "$(bun --version)" > build.txt
+      - name: Smoke-test the host CLI
+        run: target/compiled/bffi-linux-x64 --help > target/compiled/host-smoke.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc-standalone-cli
+          path: target/compiled
+          if-no-files-found: warn

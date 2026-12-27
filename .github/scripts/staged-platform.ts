@@ -117,40 +117,59 @@ assert.equal(resolve(resolved.default.path), join(dirname(fileURLToPath(import.m
 }
 
 async function stableConsumer(context: StagedConsumerContext, run: Run) {
-  const { work, installed, mode, sha: checkoutSha, report } = context;
+  assert.equal(context.mode, "published");
+  const { work, installed, sha: checkoutSha, report } = context;
   const cli = join(work, "node_modules/@z2net/bffi-cli/bin/bffi.ts");
-  const manifest = join(reference, "bffi.api.json");
+  const schema = join(work, "node_modules", base, "src/bffi.api.json");
   report.checks.load = { status: "FAIL" };
   const result = JSON.parse(await run(work, bun, "--no-install", cli, "inspect",
-    manifest, "--json", "--library", installed));
-  assert(result.ok && result.verification === "abi-and-hash");
-  report.checks.load = { status: "PASS" };
+    schema, "--abi", "2", "--json", "--library", installed));
+  assert.equal(result.ok, true);
+  assert.equal(result.verification, "probe-and-contract");
+  assert.equal(result.probe.symbol, "bffi_contract_probe_v2");
+  assert.equal(result.manifest.abiVersion, 2);
+  assert.equal(result.manifest.profile, "full-1");
+  assert.deepEqual(result.manifest, await Bun.file(schema).json());
+  const hash = result.manifest.contractHash;
+  assert.match(hash, /^sha256:[a-f0-9]{64}$/);
+  report.checks.load = { status: "PASS", detail: "probe-and-contract full-1 " + hash };
 
   report.checks.execute = { status: "FAIL" };
   const consumer = join(work, "consumer.ts");
-  // The stable reference predates automatic selection of musl in createNative().
-  const argument = context.triple.endsWith("-musl") ? JSON.stringify(installed) : "";
   await Bun.write(consumer, `
 import assert from "node:assert/strict";
-import { createApi } from "@z2net/bffi";
+import { realpath } from "node:fs/promises";
+import { load, manageSession, resolvePlatformBinary } from "@z2net/bffi";
 import { createNative } from "@z2net/bffi-native";
-using generated = await createNative(${argument});
-using generic = createApi(await Bun.file(${JSON.stringify(manifest)}).json(), ${JSON.stringify(installed)});
-for (const api of [generated, generic]) {
-  assert.equal(api.add(20, 22), 42);
-  assert.equal(api.version(), ${JSON.stringify(version)});
+
+const [schema, installed, version, hash] = Bun.argv.slice(2);
+assert(schema && installed && version && hash);
+const source = await Bun.file(schema).text();
+const resolved = await resolvePlatformBinary("@z2net/bffi-native", {
+  abi: 2, binary: "bffi_native", from: import.meta.dir,
+});
+assert.equal(await realpath(resolved), await realpath(installed));
+
+for (const open of [() => createNative(), () => load(source, installed, { abi: 2 })]) {
+  const api = await open();
+  try {
+    assert.equal(api.contract.profile, "full-1");
+    assert.equal(api.contract.contractHash, hash);
+    assert(typeof api.add === "function" && typeof api.version === "function");
+    assert.equal(api.add(20, 22), 42);
+    assert.equal(api.version(), version);
+  } finally {
+    assert.equal(await manageSession(api).close({ pump: api.pump, timeoutMs: 1000 }), "closed");
+  }
 }
 console.log("ok");
 `);
-  assert.equal(await run(work, bun, "--no-install", consumer), "ok");
-  report.checks.execute = { status: "PASS" };
-  if (mode === "published") {
-    report.checks.downstream = { status: "FAIL" };
-    const detail = await checkPublishedExamples(work, run, checkoutSha, cli, version);
-    report.checks.downstream = { status: "PASS", detail };
-  } else {
-    report.checks.downstream = { status: "NOT RUN", detail: "Stable rehearsal; full-1 downstream requires Task I" };
-  }
+  assert.equal(await run(work, bun, "--no-install", consumer, schema, installed, version, hash), "ok");
+  report.checks.execute = { status: "PASS", detail: "createNative and load, add/version and acknowledged close" };
+
+  report.checks.downstream = { status: "FAIL" };
+  const detail = await checkPublishedExamples(work, run, checkoutSha, cli, version);
+  report.checks.downstream = { status: "PASS", detail };
 }
 
 async function useConsumer(context: StagedConsumerContext, run: Run) {

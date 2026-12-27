@@ -89,7 +89,7 @@ if(raw){
  if(observer){
   observe=await (await import(root+"test/full-resources.native.ts")).loadResources(library,dir+"module.json",true,fast?"fast-1":"full-1");
   api={...observe.session,...observe.session.constructors};
-  for(const name of ["add","echo_bigint"])api[name]=observe.session.bind(observe.projection.rows.find(r=>r.classIndex===null&&r.row.name===name));
+  for(const name of ["add","echo_bigint","echo"])api[name]=observe.session.bind(observe.projection.rows.find(r=>r.classIndex===null&&r.row.name===name));
  }else api=full?(generated?bindings.load(library):runtime.load(source,library,opts)):(generated?bindings.createApiFromJson(library,{bufferCopyRelease:false}):runtime.createApi(JSON.parse(source),library,{bufferCopyRelease:false}));
  if(full&&!observer)assert.equal(api.contract.profile,fast?"fast-1":"full-1");
  scalar=scenario==="getter"?(full?api.Scalar(2):new api.scalar(2)):null;
@@ -97,20 +97,24 @@ if(raw){
  const res=await api.close({timeoutMs:1000,pump:api.pump});assert.equal(res,"closed");observe?.closeImage();return res};
 }
 const loadNs=Number(process.hrtime.bigint()-start);
-const reps=timed&&["generic","generated"].includes(scenario)?16:1;
-const N=timed?({generic:50000,generated:50000,getter:128000,bigint:256000,stale:16384}[scenario]):{generic:50000,generated:50000,getter:16000,bigint:16000,stale:4096}[scenario];
-const expected=timed?(reps===16?20000400000:scenario==="getter"?256000:N):{generic:1250025000,generated:1250025000,getter:32000,bigint:16000,stale:4096}[scenario];
+const bytes=scenario.startsWith("bytes")?Number(scenario.slice(5)):0;
+const input=Uint8Array.from({length:bytes},(_,i)=>(i*31+1)&255);
+const outputs:Uint8Array[]=[];
+const direct=scenario==="generic"||scenario==="generated";
+const reps=timed&&direct?64:1;
+const N=direct?50000:timed?Number(process.argv[5]):bytes?(bytes===64?4096:1024):raw?4096:16000;
+const expected=direct?1250025000*reps:scenario==="getter"?N*2:bytes?N*bytes:N;
 let checksum=0;
 const b=9007199254740993n;
 const add=i=>{checksum+=api.add(i,1)};
-const op={generic:add,generated:add,getter:()=>{checksum+=scalar.count},bigint:()=>{if(api.echo_bigint(b)===b)checksum++},stale:()=>{checksum+=stale()}}[scenario];
+const op=bytes?()=>{outputs.push(api.echo(input))}:{generic:add,generated:add,getter:()=>{checksum+=scalar.count},bigint:()=>{if(api.echo_bigint(b)===b)checksum++},stale:()=>{checksum+=stale()}}[scenario];
 const diagnostics=()=>!timed&&full&&!raw?{registry:api.registry(),activity:api.activity(),state:observer?api.snapshot():api.ownerStats()}:null;
 const initial=diagnostics();
 counters?.symbols.bffi_fixture_accounting(1);
 const before=snapshot(),m0=mem(),storage=observe?.storage()??rawStats?.();
 const samples=[];
 const ready=proc();
-const size=Number(process.argv[5])*1048576;
+const size=calibration?Number(process.argv[5])*1048576:0;
 let held,offset=0,touches=0,sum=0;
 if(calibration&&size){
  held=new Uint8Array(size); offset=ptr(held)%clock.page;
@@ -120,10 +124,19 @@ if(calibration&&size){
  sum+=held[size-1];assert.equal(sum,touches)
 }
 if(!calibration)for(let j=0;j<(timed?9:1);j++){
- checksum=0;
+ checksum=0;outputs.length=0;
  const c0=cpu(); const left=process.hrtime.bigint();
- if(reps===1){for(let i=0;i<N;i++)op(i)}else for(let r=0;r<16;r++)for(let i=0;i<N;i++)op(i);
+ if(reps===1){for(let i=0;i<N;i++)op(i)}else for(let r=0;r<reps;r++)for(let i=0;i<N;i++)op(i);
  const right=process.hrtime.bigint(); const c1=cpu();
+ if(bytes){
+  assert.equal(outputs.length,N);
+  for(const output of outputs){
+   assert.notEqual(output.buffer,input.buffer);
+   assert.equal(Buffer.compare(output,input),0);
+   checksum+=output.byteLength;
+  }
+  for(let i=0;i<bytes;i++)assert.equal(input[i],(i*31+1)&255);
+ }
  assert.equal(checksum,expected);
  samples.push({start:left,stop:right,ns:Number(right-left),N:N*reps,checksum,c0,c1,warmup:timed&&j<2});
 }
@@ -131,14 +144,19 @@ const work=proc(); const after=snapshot(),m1=mem(),changes=delta(before,after),j
 counters?.symbols.bffi_fixture_accounting(0);
 const end=diagnostics();
 if(changes){
- const frames=!fast&&(scenario==="getter"||raw);
+ const frames=!fast&&(scenario==="getter"||raw||!!bytes);
  assert.equal(changes.entries,frames?3*N:N);
  assert.equal(changes.reservations,N);
  assert.equal(changes.published,frames?N:0);
  assert.equal(changes.releases,frames?N:0);
  assert.equal(changes.copies,frames?N:0);
- assert.equal(changes.frameBytes,frames?5*N:0);
- if(!raw)assert.equal(changes.copyBytes,frames?9*N:0);
+ assert.equal(changes.frameBytes,bytes?(bytes+10)*N:frames?5*N:0);
+ if(!raw)assert.equal(changes.copyBytes,bytes?(bytes+5)*N:frames?9*N:0);
+ if(bytes&&observer){
+  assert.equal(js.resultCopies,N);
+  assert.equal(js.resultCopyBytes,changes.copyBytes);
+ }
+ if(scenario==="getter"||bytes||direct)assert.equal(changes.frames,frames?N:0);
  assert.equal(after.liveCredits,0);
  if(end)assert.equal(end.state.outstanding,scenario==="getter"?1n:0n);
 }

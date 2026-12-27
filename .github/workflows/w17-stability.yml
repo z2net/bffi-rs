@@ -1,7 +1,7 @@
-name: W17 stability
+name: W17 fixed windows
 on:
   push:
-    branches: [review/w17-fast-stability-ci]
+    branches: [review/w17-perf-window-256]
 permissions:
   contents: read
 jobs:
@@ -18,10 +18,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir raw
-          echo 'CI fresh builds, local acceptance OPEN. Initial D Dprime C M NOT RUN unless superseded below. GP OPEN.' >raw/status
+          echo 'CI fresh builds, local acceptance OPEN. Initial Dprime C M NOT RUN unless superseded below. GP OPEN.' >raw/status
           cp .github/workflows/w17-stability.yml raw/
           cp -r .github/w17 raw/source
-          test "$(git show -s --format=%P)" = c885ee3457b4331fe807c30579f04a6d431bc21d
+          test "$(git show -s --format=%P)" = 781f2f9e62eb6f16e2d2aa95d948aa5e344029db
+          clean=f2c8ea0444bfbbe18d4af4c1715db9555754ca85
+          fast=c885ee3457b4331fe807c30579f04a6d431bc21d
+          git show -s --format='%H %T %P' "$clean" >raw/clean
+          test "$(git rev-parse "$clean^{tree}")" = 572147e18220f40578d0b3c747a39b5ba5a1c85a
+          git diff --name-status "$fast" "$clean" >raw/clean-diff
+          git diff --exit-code "$fast" "$clean" -- crates packages scripts/profiling/fixture Cargo.toml Cargo.lock bun.lock package.json
+          git diff --exit-code "$fast" HEAD -- . ':!.github/w17' ':!.github/workflows/w17-stability.yml'
+          git rev-parse HEAD >raw/ci-commit
           sudo mkdir -p /workspace
           sudo chown "$(id -u)" /workspace
           cp -r .github/w17 /workspace/evidence
@@ -80,6 +88,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: w17-stability
+          name: w17-fixed-windows
+          retention-days: 1
           path: raw
           if-no-files-found: error

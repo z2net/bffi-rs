@@ -61,8 +61,9 @@ def worker(path,slot,plan):
   return h,w,r['parent']['VmHWM']
  assert agree(h,w)
  timing=phase=='timing';timed+=timing
- counts={'generic':(50000,1250025000,16),'generated':(50000,1250025000,16),'getter':(16000,32000,8),'bigint':(16000,16000,16),'stale':(4096,4096,4)}
+ counts={'generic':(50000,1250025000,64),'generated':(50000,1250025000,64),'getter':(16000,32000,16 if plan['stage']=='C' else 48),'stale':(4096,4096,12),'bytes64':(4096,262144,32),'bytes4096':(1024,4194304,32)}
  N,checksum,mult=counts[n];factor=mult if timing else 1
+ assert m==(N*factor if timing else 0)
  assert len(v['samples'])==(9 if timing else 1)
  walls=[];cpus=[];prev=prevCPU=0
  for i,x in enumerate(v['samples']):
@@ -73,22 +74,26 @@ def worker(path,slot,plan):
   if i>=2:walls.append(u-l);cpus.append(b-a)
  if not timing:
   if role in ['Ffull','C2','F']:
-   f=N if role!='F' and n in ['stale','getter'] else 0
+   f=N if role!='F' and n in ['stale','getter','bytes64','bytes4096'] else 0
    x=v['changes'];assert x['entries']==N+2*f and x['reservations']==N and v['final']['liveCredits']==0
    assert all(x[k]==f for k in ('copies','published','releases'))
-   if n=='getter':assert x['frames']==f
+   if n!='stale':assert x['frames']==f
+   if n.startswith('bytes'):
+    length=int(n[5:])
+    assert x['frameBytes']==(length+10)*N and x['copyBytes']==(length+5)*N
+    if phase=='observer':assert v['js']['resultCopies']==N and v['js']['resultCopyBytes']==x['copyBytes']
    if n!='stale':
     d=v['released'];assert d['state']['outstanding']==d['state']['lost']=='0'
     assert not any(int(z) for k in ['registry','activity'] for key,z in d[k].items() if key!='owner')
   return
  stable=median(walls)>=200000000 and F(9,10)<=F(median(walls[4:]),median(walls[:3]))<=F(11,10) and 2*max(walls)<=3*min(walls) and F(9,10)<=F(sum(cpus),sum(walls))<=F(51,50)
- return F(median(walls),N*factor),F(median(cpus),N*factor),w,stable
+ return F(median(walls),N*factor),F(median(cpus),N*factor),w,stable,median(walls)>=200000000
 def replay():
  global old,manifest,initial,index,last,timed
  old=load('frozen.json');manifest=load('raw/manifest.json');initial=load('raw/host.json')
  parent=seal=digest('raw/manifest.json');assert seal==P('raw/seal').read_text()
  for p,(length,h) in manifest['files'].items():assert P(p).stat().st_size==length and digest(p)==h
- index=last=timed=0;stage='D';small=False;done=[]
+ index=last=timed=0;stage='Dp';small=True;done=[]
  while stage:
   done.append(stage);folder=P('raw')/stage;plan=load(folder/'plan.json')
   assert plan['stage']==stage and plan['parent']==parent and plan['manifest']==seal and plan['collector']==('fork' if small else 'Popen')
@@ -104,10 +109,10 @@ def replay():
    if len(data)==4:
     ratios=[[F(data[y][i],data[x][i]) for i in range(3)] for x,y in [(0,1),(3,2)]]
     if slot[5]=='21':
-     good=testAA(ratios,stage=='C')
+     good=testAA(ratios,stage=='C') and all(x[4] for x in data)
      verdict='AA PASS' if good else 'INCONCLUSIVE'
      if stage=='C':verdict='STABLE' if good and all(x[3] for x in data) else 'UNSTABLE'
-    else:verdict=effect(ratios,slot[0]=='C2' and slot[1] in ('getter','stale'))
+    else:verdict=effect(ratios,slot[0]=='C2' and slot[1] in ('getter','stale')) if all(x[4] for x in data) else 'INCONCLUSIVE short'
     result.append([slot[4],slot[5],[[str(q) for q in z] for z in ratios],verdict]);data=[]
   assert next(it,None)==None and end['total']==index<=128 and end['timed']==timed<=76
   if stage.startswith('D'):

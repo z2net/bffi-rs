@@ -2,7 +2,7 @@ from setup import *
 from schedule import schedule
 from statistics import median
 from fractions import Fraction as Q
-import signal
+
 pin()
 now=time.monotonic_ns
 raw=P('raw')
@@ -29,7 +29,7 @@ def invoke(slot):
  global total,timed
  role,n,phase,m,j,order,side=slot
  total+=1;timed+=phase=='timing'
- assert total<=128 and timed<=76 and now()+15*10**9<=deadline and sha(folder/'plan.json')==phash
+ assert total<=113 and timed<=76 and now()+15*10**9<=deadline and sha(folder/'plan.json')==phash
  stem=str(folder/('%03d'%total))
  cmd=[bun,'--no-install','/workspace/evidence/worker.ts',role,n,phase,str(m)]
  a=snap();validate(initial,a)
@@ -37,24 +37,10 @@ def invoke(slot):
  assert now()+15*10**9<=deadline
  save(stem+'.json',rec)
  start=rec['start']=now()
- if sup:
-  print(stem,role,n,phase,m,file=sup.stdin,flush=True)
-  vals=list(map(int,sup.stdout.readline().split()))
-  assert len(vals)==13
- else:
-  with open(stem+'.out','wb') as out,open(stem+'.err','wb') as err:
-   p=sp.Popen(cmd,stdout=out,stderr=err,env=env)
-   expired=[]
-   def kill(*_):
-    expired.append(1)
-    try:os.kill(p.pid,9)
-    except ProcessLookupError:pass
-   signal.signal(signal.SIGALRM,kill)
-   signal.setitimer(signal.ITIMER_REAL,max(.000001,14.98-(now()-start)/1e9))
-   w,s,u=os.wait4(p.pid,0)
-   signal.setitimer(signal.ITIMER_REAL,0)
-   p.returncode=os.waitstatus_to_exitcode(s)
-   vals=[p.pid,w,s,u.ru_maxrss,round(u.ru_utime*1e6),round(u.ru_stime*1e6),u.ru_nvcsw,u.ru_nivcsw,u.ru_minflt,u.ru_majflt,0,0,len(expired)]
+ assert sup
+ print(stem,role,n,phase,m,file=sup.stdin,flush=True)
+ vals=list(map(int,sup.stdout.readline().split()))
+ assert len(vals)==13
  rec.update(stop=now(),**dict(zip('pid wait status W user_us system_us voluntary involuntary minor major supervisorRSS supervisorHWM timeout'.split(),vals)))
  save(stem+'.json',rec)
  rec.update(post=snap(),stdout=sha(stem+'.out'),stderr=sha(stem+'.err'))
@@ -91,19 +77,18 @@ def invoke(slot):
   return
  s=v['samples'];assert len(s)==9 and int(v['clock']['resolution'])>0
  for i,x in enumerate(s):
-  assert x['warmup']==(i<2) and int(x['stop'])-int(x['start'])==x['ns']>0 and int(x['c1'])>int(x['c0'])
+  assert x['N']==m and x['warmup']==(i<2) and int(x['stop'])-int(x['start'])==x['ns']>0 and int(x['c1'])>int(x['c0'])
  t=[x['ns'] for x in s[2:]];c=[int(x['c1'])-int(x['c0']) for x in s[2:]]
  drift=Q(median(t[-3:]),median(t[:3]));spread=Q(max(t),min(t));ratio=Q(sum(c),sum(t))
  ok=median(t)>=200000000 and between(drift,90,110) and spread<=Q(3,2) and between(ratio,90,102)
  save(stem+'.metrics',dict(drift=str(drift),spread=str(spread),ratio=str(ratio),delta=[x-y for x,y in zip(t,c)],ok=ok))
- return [median(t),median(c),w,ok]
+ return [median(t),median(c),w,ok,median(t)>=200000000]
 def evaluate():
  if stage.startswith('D'):
   z=[invoke(s) for s in slots]
   assert all(response(d,r[2]) for d,r in zip([0,65536,262144],z))
   h,w=[all(response(i*1024,r[k]-z[0][k]) for i,r in zip([64,256],z[1:])) for k in (0,1)]
   if h and w and all(agree(r[1],r[0]) for r in z):return 'CALIBRATED'
-  if stage=='D' and h and any(r[1]>r[0] and not agree(r[1],r[0]) and agree(r[1],r[3]) for r in z):return 'UNCALIBRATED inherited floor'
   return 'UNCALIBRATED'
  data=[];results=[]
  for s in slots:
@@ -113,20 +98,20 @@ def evaluate():
   data.append(r)
   if len(data)<4:continue
   ratios=[pair(data[i][:3],data[k][:3]) for i,k in [(0,1),(3,2)]]
-  dataok=all(x[3] for x in data);data=[]
+  long=all(x[4] for x in data);dataok=all(x[3] for x in data);data=[]
   if s[5]=='21':
-   good=all(gate(x,stage=='C') for x in ratios)
+   good=all(gate(x,stage=='C') for x in ratios) and long
    verdict='AA PASS' if good else 'INCONCLUSIVE'
    if stage=='C':verdict='STABLE' if good and dataok else 'UNSTABLE'
   else:
    strict=s[0]+'/'+s[1] in old['strict']
    t=sum(x[0]>=1 if strict else x[0]>Q(21,20) for x in ratios);w=sum(x[2]>Q(11,10) for x in ratios)
-   verdict='FAIL' if max(t,w)==2 else 'INCONCLUSIVE' if t+w else 'PASS'
+   verdict='INCONCLUSIVE short' if not long else 'FAIL' if max(t,w)==2 else 'INCONCLUSIVE' if t+w else 'PASS'
   results.append([s[4],s[5],[[str(i) for i in row] for row in ratios],verdict])
   save(folder/'results.json',results)
   if stage=='C':return verdict
  return 'COMPLETE'
-total=timed=0;stage='D';small=False;parent=seal
+total=timed=0;stage='Dp';small=True;parent=seal
 while stage:
  start=now()
  budget={'D':60,'Dp':60,'C':90,'M':900}[stage];deadline=start+budget*10**9
@@ -155,7 +140,6 @@ while stage:
  if stage=='M':
   for row in load(folder/'results.json'):status(json.dumps(row))
  parent=phash
- if result.endswith('floor'):stage='Dp';small=True
- elif result=='CALIBRATED':stage='C'
+ if result=='CALIBRATED':stage='C'
  elif result=='STABLE':stage='M'
  else:stage=None

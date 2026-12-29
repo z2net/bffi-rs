@@ -15,6 +15,11 @@ any minor).
 
 ### Fixed
 
+- Keep legacy bindings available when checking nested records and record
+  streams in the full-1 projection of the pinned downstream examples. Expose
+  SQLite connection close as `sqlite_close` to avoid the session method,
+  and write raw ABI 1 descriptors separately from full-1 bindings.
+
 - Resolve the staged consumer's crate path from the generated project root
   and use the build plugin’s named `open()` export to load the binding.
 

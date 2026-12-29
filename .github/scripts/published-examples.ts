@@ -85,6 +85,15 @@ async function projectFullExamples(examples: string) {
       .replace("pub mod module_def;", '#[path = "module_def.rs"]\npub mod legacy_module_def;')
       .replace("module = crate::module_def::MODULE", "module = crate::legacy_module_def::MODULE");
     assert(projected !== original && projected.includes("pub mod legacy_module_def;"));
+    // Records containing named fields need explicit full-1 support alongside v1.
+    const nestedRecords = name === "records" ? ["Sample", "Profile"] : name === "streams" ? ["Sample"] : [];
+    for (const record of nestedRecords) {
+      const derive = "#[derive(BffiRecord, Debug, PartialEq)]";
+      const declaration = "pub struct " + record + " {";
+      const originalRecord = derive + "\n" + declaration;
+      assert.equal(projected.split(originalRecord).length, 2, "Expected one record " + name + "/" + record);
+      projected = projected.replace(originalRecord, derive + "\n#[bffi_full(compat)]\n" + declaration);
+    }
     // The async push body is shared by extracting its original statements.
     // Its v1 and full-1 context types have distinct ownership protocols.
     if (name === "streams") {
@@ -103,6 +112,11 @@ async function projectFullExamples(examples: string) {
       if (name === "streams" && ["readings", "checked_readings"].includes(fn)) return "full_" + fn + ' => "' + fn + '"';
       const declaration = new RegExp("^#\\[(?:bffi::)?(bffi(?:_async|_stream)?)\\]\\n(?=(?:#\\[[^\\n]+\\]\\n)*(?:pub )?(?:async )?fn " + fn + "\\()", "m");
       assert(declaration.test(projected), "Missing export " + name + "/" + fn);
+      // Full-1 reserves close for the session. Keep the database operation's stable ID.
+      if (name === "sqlite" && fn === "close") {
+        projected = projected.replace(declaration, '#[bffi::bffi_export(name = "sqlite_close", id = "close")]\n$&');
+        return fn;
+      }
       projected = projected.replace(declaration, (old, kind: string) =>
         "#[bffi::bffi_export" + (kind === "bffi_stream" ? "(stream)" : "") + "]\n" + old);
       return fn;
@@ -120,9 +134,11 @@ async function projectFullExamples(examples: string) {
       (_match, crate: string) => crate + "::module_def::emit(&path)",
     ));
     if (rawTests.has(name)) {
+      const output = '.join(".bffi/bffi.api.json")';
+      assert.equal(emitter.split(output).length, 2, "Expected one emitter output in " + name);
       await Bun.write(join(directory, "src/bin/emit_legacy.rs"), emitter
         .replace("::module_def::MODULE", "::legacy_module_def::MODULE")
-        .replace(".bffi/bffi.api.json", ".bffi/legacy.api.json"));
+        .replace(output, '.join(".bffi/legacy.api.json")'));
     }
     const cargoPath = join(directory, "Cargo.toml");
     const cargo = await Bun.file(cargoPath).text();
@@ -136,7 +152,10 @@ async function projectFullExamples(examples: string) {
         (_match, api: string | undefined) => 'import { moduleJson } from "../.bffi/legacy.gen.ts";\n' +
           (api ? 'import { load, type Api } from "../.bffi/api.gen.ts";' : ''));
       source = source.replace(/\bcreateApiFromJson\b/g, "load");
-      if (name === "async") {
+      if (name === "sqlite" && entry.endsWith(".test.ts")) {
+        assert.equal(source.match(/api\.close\(handle\)/g)?.length, 3);
+        source = source.replaceAll("api.close(handle)", "api.sqlite_close(handle)");
+      } else if (name === "async") {
         source = source.replace('import { load, type Api }', 'import type { Api }');
         source = source.replace("() => api.loop_pump()", "() => { api.pump(); return api.loop_pump(); }");
         source = source.replaceAll("api.loop_pump();", "api.pump(); api.loop_pump();")

@@ -6,7 +6,7 @@ For a project beside the candidate checkout, use local sources.
 
 ```toml
 [dependencies]
-bffi = { path = "../bffi-rs/crates/bffi", version = "=0.3.0-rc.1" }
+bffi = { path = "../bffi-rs/crates/bffi", version = "=0.3.0" }
 sha2 = "0.10"
 ```
 
@@ -34,10 +34,10 @@ This signature selects direct dispatch. Register classes with
 and transfer. Keep borrowed inputs within a synchronous call. Drain owner
 work until close acknowledges cleanup.
 
-**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. The Linux source and packaged consumer
-passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+is the declared source minimum. Linux source and packaged consumer checks
+passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).

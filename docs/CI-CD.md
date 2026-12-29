@@ -1,9 +1,9 @@
 # CI and release delivery
 
-**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. The Linux source and packaged consumer
-passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+is the declared source minimum. Linux source and packaged consumer checks
+passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 Stable CI overrides the development pin for Rust and native subprocesses.
@@ -20,7 +20,7 @@ bun install --frozen-lockfile
 bun run ci
 bun run test:native
 python3 .github/scripts/test-ci-plan.py
-python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)" --rc
+python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)"
 ```
 
 See the [root scripts](CONTRIBUTING.md#useful-commands). The Rust job runs
@@ -77,7 +77,11 @@ in its own nightly workspace. It is outside the PR gate.
 
 [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260)
 passed all 11 jobs for PR head `fb24baf`, including the Linux MSRV check.
-Each staging SHA needs its own CI and platform receipts.
+On `adb8ca1`, two macOS jobs in ordinary CI were cancelled.
+[RC staging 52510857442](https://github.com/z2net/bffi-rs/actions/runs/52510857442)
+for 0.3.0-rc.1 on that SHA had a cancelled Rust macOS job and skipped
+platform jobs. Packaging was incomplete. GP is inconclusive. G4 and G5
+are **NOT RUN**. Each staging SHA needs its own CI and platform receipts.
 ASan fuzzing and [interactive WebView2](BINDING-GUI.md) are **NOT RUN**
 for this candidate. Ordinary PR CI does not complete these gates.
 
@@ -85,7 +89,9 @@ RC staging requires separate approval and actual W16 paired evidence.
 Only a non-deletion push to `review/w17-rc1-stable-check` in z2net/bffi-rs
 can start staging. It runs full CI and artifact checks. GP remains a
 separate review procedure under the [approved protocol](adr/ADR-W17-r2.md#gates).
-Validate the clean final checkout with the RC command above.
+The workflow here still pins 0.3.0-rc.1 and passes `--rc`. For 0.3.0,
+use the stable candidate command above on a clean checkout. Stable staging
+requires a separate workflow update before acceptance.
 Require exact normalized facade → macros, fresh packaged consumer, two
 .crate files, three common and eight platform tarballs, standalone CLI,
 eight native install/load/execute/downstream receipts and two Linux

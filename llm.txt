@@ -1,9 +1,10 @@
 # bffi-rs
 
-Bun-only Rust bindings, unpublished 0.3.0-rc.1. New calls select full-1
+Bun-only Rust bindings, unpublished 0.3.0. New calls select full-1
 (ABI 2, schema 3, wire 3, E2). Set abi: 1 for legacy projects.
 Rust 1.88.0 passed Linux source and packaged consumer CI for PR head `fb24baf`.
-W16 paired, GP, WebView2 and RC gates remain open.
+Use local sources pending publication. RC packaging was incomplete.
+GP is inconclusive. G4 and G5 are NOT RUN. Recheck the exact stable SHA.
 
 - [Migration and loader examples](README.md#migrating-an-existing-binding)
 - [Explicit fast-1](docs/FAST-1.md)
@@ -13,7 +14,7 @@ W16 paired, GP, WebView2 and RC gates remain open.
 - [W17 contract](docs/adr/ADR-W17-r2.md)
 - [V11–V15 and examples](docs/TYPE-SUPPORT.md#full-1-availability)
 
-- [Getting started](README.md)
+- [Getting started](README.md#getting-started)
 - [Type evidence and compatibility](docs/TYPE-SUPPORT.md)
 - [C ABI](crates/bffi/CALLING-CONVENTION.md)
 - [Resource ownership and Worker sessions](docs/SESSION-LIFECYCLE.md)

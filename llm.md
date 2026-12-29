@@ -1,9 +1,9 @@
 # Using bffi-rs in an application
 
-**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. The Linux source and packaged consumer
-passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+is the declared source minimum. Linux source and packaged consumer checks
+passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
@@ -27,8 +27,9 @@ to null, stale tickets fail. Iterate iter synchronously and push/pull
 asynchronously. Only `closed` acknowledges cleanup after pumping.
 Use [fast-1](docs/FAST-1.md) only for its matching image. Keep batch
 errors per row and release pool leases explicitly. The [profiler](scripts/profiling/README.md)
-does not establish a speedup. Paired evidence is incomplete, GP and RC
-acceptance remain open, and ASan fuzzing and WebView2 are NOT RUN.
+does not establish a speedup. GP is inconclusive. G4 and G5 are NOT RUN.
+[RC staging](docs/CI-CD.md#candidate-evidence) did not finish packaging.
+Use local 0.3.0 sources pending publication and recheck the exact build.
 
 Use generated bindings for an application with a known descriptor. Use
 `createApi` from `@z2net/bffi` for a validated v1 manifest and an explicit

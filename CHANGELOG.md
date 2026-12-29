@@ -7,7 +7,11 @@ any minor).
 
 ## [Unreleased]
 
-## [0.3.0-rc.1] (unpublished)
+## [0.3.0] (unpublished stable candidate)
+
+This candidate carries forward the unpublished 0.3.0-rc.1 changes.
+[RC staging](docs/CI-CD.md#candidate-evidence) did not complete packaging.
+The stable version number does not certify acceptance or publication.
 
 - Default to full-1 in the loader, renderer, pipeline, CLI, plugin and reference package.
   Existing v1 projects must select ABI 1. Historical generated helpers remain available.

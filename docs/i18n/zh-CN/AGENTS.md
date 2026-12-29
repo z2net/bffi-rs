@@ -2,7 +2,7 @@
 
 按[生成步骤](../../CONTRIBUTING.md#reference-generation)运行 emit-json 和 reference.ts，核对 packages/native/src 中的两个文件。target/reference.gen.ts 仅用于 v1。保留旧样本和 W16 基线，不打 RC 标签。
 
-0.3.0-rc.1 尚未发布。默认选择 full-1（ABI 2、模式 3、wire 3、E2）。旧项目保留 `bffi: 1`，添加 `abi: 1`，读取旧 JSON 时显式使用 `--abi 1`。没有自动回退。只加载可信库。Rust 1.88.0 仅在 0.2.3 基线上通过，full-1 仍待验证。开发固定 Rust 1.98.0 和 Bun 1.5.0。预编译包无需 Rust。Bun 1.4.x 从 1.4.2 起尽力支持。
+0.3.0 尚未发布。默认选择 full-1（ABI 2、模式 3、wire 3、E2）。旧项目保留 `bffi: 1`，添加 `abi: 1`，读取旧 JSON 时显式使用 `--abi 1`。没有自动回退。只加载可信库。Rust 1.88.0 已在 Linux 上的 0.2.3 和 `fb24baf` 通过验证，0.3.0 仍需复验。开发固定 Rust 1.98.0 和 Bun 1.5.0。预编译包无需 Rust。Bun 1.4.x 从 1.4.2 起尽力支持。
 
 本页是摘要。以[英文规则](../../../AGENTS.md)和[命令表](../../CONTRIBUTING.md#useful-commands)为准。
 

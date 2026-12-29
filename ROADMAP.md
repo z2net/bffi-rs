@@ -1,10 +1,10 @@
 # 0.x stability roadmap
 
-The source candidate is **0.3.0-rc.1**, unpublished. New bindings use
+The source candidate is **0.3.0**, unpublished. New bindings use
 full-1. Existing 0.2.3 consumers can keep ABI 1 explicitly. See the
 [migration guide](README.md#migrating-an-existing-binding). Historical
 fixture results below do not certify the candidate.
-Before choosing a release version, collect candidate-specific CI and
+Before publishing, collect candidate-specific CI and
 staging receipts, exact package and downstream evidence on supported
 hosts, a protected sanitizer run, and interactive Wry evidence where
 claimed. Check existing v1 bindings against the candidate. Keep

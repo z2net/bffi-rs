@@ -1,9 +1,9 @@
 # @z2net/bffi-cli
 
-**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. The Linux source and packaged consumer
-passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+is the declared source minimum. Linux source and packaged consumer checks
+passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
@@ -31,10 +31,10 @@ file outside configured projects with `bffi inspect old.json --abi 1`.
 
 ## Install
 
-The public command below installs the published line. Use an exact local RC package for W17.
+Use the local 0.3.0 CLI and loader until publication. From the repository
+root, run `bun install --frozen-lockfile --ignore-scripts` first.
 
 ```sh
-bun add -d @z2net/bffi-cli      # installs the `bffi` executable
 bun bffi --help                 # run the local executable
 ```
 
@@ -209,7 +209,7 @@ Triples: `win32-x64-msvc`, `linux-x64-gnu`, `linux-arm64-gnu`,
 A main package then pins every platform package EXACTLY in
 `optionalDependencies` (one shared version; publish platform-first).
 See [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native)
-for a published, installable reference and
+for the reference package layout and
 [`resolvePlatformBinary`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi/README.md)
 for the consumer side.
 

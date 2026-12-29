@@ -1,9 +1,9 @@
 # Working on bffi-rs
 
-**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
-Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
+is the declared source minimum, verified on Linux for 0.2.3 and at `fb24baf`.
+Recheck the exact candidate. Development pins Rust 1.98.0. Prebuilt users
 need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).

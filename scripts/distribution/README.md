@@ -15,7 +15,7 @@ revision before changing the pin. Never substitute a floating branch.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
-python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)" --rc
+python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)"
 bun scripts/test-native.ts --v2-only
 bun packages/bffi/test/testdata/owner-scale.ts after 2 20
 bun --no-install scripts/distribution/accept.ts ../examples.tar.gz > ../accept.json

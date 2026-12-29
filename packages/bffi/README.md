@@ -1,9 +1,9 @@
 # @z2net/bffi
 
-**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. The Linux source and packaged consumer
-passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+is the declared source minimum. Linux source and packaged consumer checks
+passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
@@ -72,9 +72,8 @@ Rust crate  ──cargo build──►  cdylib (.dll/.so/.dylib)
   `Bun.file`/`Bun.write`, `Bun.resolveSync` and standard Web APIs.
 - License: MIT ([LICENSE](./LICENSE)).
 
-```sh
-bun add @z2net/bffi
-```
+For 0.3.0, use the local workspace until publication. See the
+[checkout example](../../README.md#getting-started).
 
 The quickest possible look - the [sqlite
 example](https://github.com/z2net/bffi-examples/tree/main/sqlite):
@@ -437,13 +436,13 @@ const path = await resolvePlatformBinary("@scope/mylib", { binary: "bffi_mylib" 
   renames the cdylib accordingly;
 - direct `resolvePlatformBinary` calls default to `process.cwd()`. Pass
   `from: import.meta.dir` in a package that owns the optional dependency,
-  as the reference `createNative()` does. Linux defaults to GNU even with
-  `libc: "auto"`. Select musl explicitly when needed.
+  as the reference `createNative()` does. Legacy ABI 1 defaults to GNU even with
+  `libc: "auto"`. Select musl explicitly when needed. ABI 2 detects mapped libc on Linux and requires an explicit choice on ambiguity.
 - If resolution fails, check the package name, lookup directory, pinned
   version and optional dependency settings. Compare a clean install before
   updating a lockfile that omits the platform package.
 
-A published, installable reference:
+See the reference package layout in
 [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native)
 (`@z2net/bffi-native` + eight platform packages).
 

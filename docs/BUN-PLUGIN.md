@@ -9,7 +9,7 @@ The cache separates ABI, profile, digest, emitter, tool versions, target,
 flags and asset mode. Preserve declared sidecar hashes. On full-1 use
 `open()`, bind via `api.callbacks.bind`, revoke and [drain](SESSION-LIFECYCLE.md)
 before Worker exit. The embedded offline path targets Linux x64 Bun 1.5
-only. Historical runs below do not certify the integrated RC.
+only. Historical runs below do not certify the 0.3.0 candidate.
 
 Experimental. Integration runs cover Linux x64. Windows and macOS require separate validation.
 

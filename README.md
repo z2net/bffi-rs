@@ -18,9 +18,9 @@ from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
 legacy implementation or dependencies. These labels describe bffi policy
 and imply no upstream LTS designation or guarantee for untested versions.
 
-**0.3.0-rc.1 is an unpublished build candidate.** Rust 1.88.0
-is the declared source minimum. The Linux source and packaged consumer
-passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+**0.3.0 is an unpublished candidate for stable release.** Rust 1.88.0
+is the declared source minimum. Linux source and packaged consumer checks
+passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
@@ -76,7 +76,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 
 | Part | Purpose |
 | ---- | ------- |
-| `crates/bffi` | **The published crate** ([crates.io/crates/bffi](https://crates.io/crates/bffi)): the whole stack as feature-gated modules + the facade + macros re-exports |
+| `crates/bffi` | The Rust facade ([crates.io/crates/bffi](https://crates.io/crates/bffi)): the whole stack as feature-gated modules + the facade + macros re-exports |
 | `crates/bffi-macros` | The proc-macro crate ([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)): `#[bffi_export]`, `bffi_module!`, legacy `#[bffi]`, `#[bffi_async]`, `#[bffi_class]`, `#[bffi_impl]`, `#[bffi_constructor]` |
 | `crates/bffi-native` | The reference cdylib (`add`/`shout`/`version`/`roundtrip` + runtime ABI); source of the `@z2net/bffi-native` platform package family |
 | `packages/bffi` | Bun-only JS integration package: config, full pipeline (build → json → api.gen), typed loader (npm: `@z2net/bffi`) |
@@ -84,8 +84,30 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 
 ## Getting started
 
-For a new project with the exact RC stack available from an approved
-local source, run `bun bffi init`, `bun bffi build`, then `bun bffi check`.
+**Publication pending.** Use this checkout for 0.3.0. From its root, run
+`bun install --frozen-lockfile --ignore-scripts` and `bun run build:native`.
+Save this example as `demo.ts` at the root and run `bun demo.ts` on Linux.
+It imports the local entry point of `@z2net/bffi-native` (full-1, ABI 2)
+with your own trusted build.
+An explicit path bypasses platform package selection and digest checks.
+
+```ts
+import { manageSession } from "@z2net/bffi";
+import { createNative } from "./packages/native/src/index.ts";
+
+const api = await createNative("./target/release/libbffi_native.so");
+const session = manageSession(api);
+try {
+  session.run(a => console.log(a.add(20, 22), a.version())); // 42 0.3.0
+} finally {
+  while (await session.close({ pump: api.pump, timeoutMs: 500 }) !== "closed") {
+    await Bun.sleep(10);
+  }
+}
+```
+
+For a new project with the exact 0.3.0 CLI and loader installed locally
+and the matching Rust crates available from a local source, run `bun bffi init`, `bun bffi build`, then `bun bffi check`.
 The scaffold uses `#[bffi_export]`, `bffi_module!`, sha2 and an exact
 facade dependency. See [reference regeneration](docs/CONTRIBUTING.md#reference-generation)
 for a checkout. Public registries do not supply this candidate.
@@ -126,7 +148,7 @@ Pass original canonical JSON text to `generate(source)`. The resulting
 module exports `contract`, `Api`, `Types` and `load(library)`. Generic
 `load(source, library)` uses the same dispatcher with dynamic members.
 The reference package wraps the generated loader in `createNative()`.
-Once built, its expected output below is 42, HELLO Bun!, 0.3.0-rc.1 and pong.
+Once built, its expected output below is 42, HELLO Bun!, 0.3.0 and pong.
 
 ```ts
 import { manageSession } from "@z2net/bffi";
@@ -205,7 +227,7 @@ Use `manageSession` to stop new calls and drain tracked deliveries on the owner 
 
 ## Inspect, build and profile
 
-- `bun bffi inspect crates/bffi-native/.bffi/full.api.json --json` reads
+- `bun bffi inspect packages/native/src/bffi.api.json --json` reads
   metadata. Add `--compare other.json` for changes. Only `--library` loads
   a trusted local binary. The [inspector](docs/ABI-INSPECTOR.md) reports
   structured changes. Inspect v1 outside ABI 2 projects with `--abi 1`.

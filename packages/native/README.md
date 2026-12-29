@@ -1,9 +1,9 @@
 # @z2net/bffi-native
 
-**0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. The Linux source and packaged consumer
-passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+is the declared source minimum. Linux source and packaged consumer checks
+passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
@@ -91,7 +91,7 @@ digest. ABI 2 Linux detection checks mapped libc in /proc/self/maps.
 On ambiguity use `createNative(undefined, { libc: "musl" })` or specify
 `"glibc"` for a known GNU host. The loader never tries both. Passing
 a trusted explicit library path bypasses package selection and integrity.
-The expected version is 0.3.0-rc.1. Execution on all eight hosts is pending.
+The expected version is 0.3.0. Execution on all eight hosts is pending.
 
 ## Missing platform dependency
 

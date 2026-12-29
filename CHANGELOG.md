@@ -15,6 +15,10 @@ any minor).
 
 ### Fixed
 
+- Preserve string panic messages when full-1 async tasks reject during
+  polling. Use the generic panic message when the payload is not a string
+  or the compact error frame would exceed 4 KiB.
+
 - Keep legacy bindings available when checking nested records and record
   streams in the full-1 projection of the pinned downstream examples. Expose
   SQLite connection close as `sqlite_close` to avoid the session method,

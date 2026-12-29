@@ -457,13 +457,18 @@ impl Future for TaskWorker {
             .ledger
             .upgrade()
             .and_then(|ledger| owner::track_poll(&ledger, self.task.ticket.owner));
-        let result = safe(TASK, "$.task", || {
-            // Only Drop takes the future, after polling has ended.
-            let Some(future) = self.future.as_mut() else {
-                return Err(reason(19, TASK, "$.task"));
-            };
-            Ok(future.as_mut().poll(cx))
-        });
+        let result = super::sync::safe_with_message(
+            TASK,
+            "$.task",
+            crate::core::boundary::panic_text,
+            || {
+                // Only Drop takes the future, after polling has ended.
+                let Some(future) = self.future.as_mut() else {
+                    return Err(reason(19, TASK, "$.task"));
+                };
+                Ok(future.as_mut().poll(cx))
+            },
+        );
         let outcome = match result {
             Ok(Poll::Pending) => return Poll::Pending,
             Ok(Poll::Ready(outcome)) => outcome,

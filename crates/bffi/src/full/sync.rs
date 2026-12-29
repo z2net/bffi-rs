@@ -177,9 +177,24 @@ pub(super) fn safe<T>(
     path: &str,
     work: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
+    safe_with_message(stage, path, |_| None, work)
+}
+
+pub(super) fn safe_with_message<T>(
+    stage: &str,
+    path: &str,
+    message: fn(&(dyn std::any::Any + Send)) -> Option<&str>,
+    work: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, Failure> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|panic| {
         // A user panic payload can itself panic when dropped.
-        std::mem::forget(panic);
+        let panic = std::mem::ManuallyDrop::new(panic);
+        if let Some(text) = message(panic.as_ref()) {
+            let failure = error::framework(2, stage, text, path, 0);
+            if !failure.bytes.is_empty() {
+                return Err(failure);
+            }
+        }
         Err(error::framework(
             2,
             stage,

@@ -15,6 +15,11 @@ any minor).
 
 ### Fixed
 
+- Check typed error variants and named payloads in the staged full-1
+  errors example. Keep the legacy name and positional payload checks.
+
+- Check all three native methods on the published 0.2.3 binding without
+  requiring a disposer. Keep disposal mandatory for the staged ABI 1 loader.
 - Pump the owner during staged full-1 push stream tests and verify early
   release with `return()`. Keep the legacy `Symbol.dispose` check.
 

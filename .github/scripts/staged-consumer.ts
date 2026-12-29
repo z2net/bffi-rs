@@ -327,15 +327,21 @@ const bindingDigest = new Bun.CryptoHasher("sha256")
 assert.equal(moduleJson.exportsHash, "5615720039364060773");
 const fullSource = await Bun.file("./node_modules/@z2net/bffi-native/src/bffi.api.json").text();
 assert.throws(() => load(fullSource, path), error => error?.stage === "load");
-for (const open of [() => createApiFromJson(path), () => load(JSON.stringify(moduleJson), path, {abi:1})]) {
-  using api = open();
-  assert.equal(api.add(20, 22), 42);
-  assert.equal(api.shout("Bun"), "HELLO Bun!");
-  assert.equal(api.version(), "0.2.3");
+function checkMethods(api) {
+  const result = { add: api.add(20, 22), shout: api.shout("Bun"), version: api.version() };
+  assert.deepEqual(result, { add: 42, shout: "HELLO Bun!", version: "0.2.3" });
+  return result;
+}
+// The published 0.2.3 binding exposes only these methods. Its library lives until this child exits.
+const generated = checkMethods(createApiFromJson(path));
+let explicitV1;
+{
+  using api = load(JSON.stringify(moduleJson), path, { abi: 1 });
+  explicitV1 = checkMethods(api);
 }
 console.log(JSON.stringify({ version: "0.2.3", release: ${JSON.stringify(release)}, origin: ${JSON.stringify(origin)},
-  digest, bindingDigest, cases: ["unchanged published binding on staged runtime", "explicit v1 loader", "add",
-  "shout", "version", "dispose", "full-1 symbol rejection"], skipped: [] }));
+  digest, bindingDigest, generated, explicitV1, cases: ["unchanged published binding on staged runtime",
+  "explicit v1 loader", "add", "shout", "version", "explicit v1 dispose", "full-1 symbol rejection"], skipped: [] }));
 `);
   await retain("historical-binary.json", await run(context.work, bun, "--no-install", script));
   await retain("historical.bun.lock", await Bun.file(join(directory, "bun.lock")).bytes());

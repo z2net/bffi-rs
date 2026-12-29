@@ -182,6 +182,21 @@ async function projectFullExamples(examples: string) {
     expect((await stream.return!()).done).toBe(true);
     expect((await stream.next()).done).toBe(true);
 `);
+      } else if (name === "errors" && entry === "test/errors.test.ts") {
+        // E2 exposes the typed variant separately from Error.name and decodes fields by name.
+        for (const variant of ["NotFound", "InvalidAge"]) {
+          const legacy = `expect((error as Error).name).toBe("${variant}");`;
+          assert.equal(source.split(legacy).length, 2);
+          source = source.replace(legacy, `expect(error).toMatchObject({
+        category: "typed", moduleId: "examples.errors", errorId: "UsersError",
+        variant: "${variant}", message: "${variant}",
+      });`);
+        }
+        for (const [tuple, fields] of [["[77n]", "{ id: 77n }"], ["[-5, 0]", "{ age: -5, min: 0 }"]] as const) {
+          const legacy = `expect(payload).toEqual(${tuple});`;
+          assert.equal(source.split(legacy).length, 2);
+          source = source.replace(legacy, `expect(payload).toStrictEqual(${fields});`);
+        }
       } else if (name === "records" && entry === "test/records.test.ts") {
         // Full-1 reports the argument path and reason before calling native code.
         const call = '() => api.make_sample(1, 10, "alpha", "Diagonal")';

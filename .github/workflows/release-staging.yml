@@ -1,8 +1,8 @@
-name: RC staging
+name: Release staging
 
 on:
   push:
-    branches: [review/w17-rc1-stable-check]
+    branches: [review/w17-rc1-stable-check, review/w17-stable-0.3.0-check]
 
 permissions:
   contents: read
@@ -16,7 +16,8 @@ jobs:
     if: >-
       github.repository == 'z2net/bffi-rs' &&
       github.event_name == 'push' &&
-      github.ref == 'refs/heads/review/w17-rc1-stable-check' &&
+      (github.ref == 'refs/heads/review/w17-rc1-stable-check' ||
+       github.ref == 'refs/heads/review/w17-stable-0.3.0-check') &&
       github.event.deleted == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -30,8 +31,24 @@ jobs:
       - name: Verify candidate checkout and release bookkeeping
         id: version
         run: |
-          python3 .github/scripts/check-release.py --candidate-sha "$GITHUB_SHA" --rc
-          echo 'version=0.3.0-rc.1' >> "$GITHUB_OUTPUT"
+          case "$GITHUB_REF" in
+            refs/heads/review/w17-rc1-stable-check)
+              expected=0.3.0-rc.1
+              flags=(--rc)
+              ;;
+            refs/heads/review/w17-stable-0.3.0-check)
+              expected=0.3.0
+              flags=()
+              ;;
+            *) echo "Unexpected staging ref: $GITHUB_REF" >&2; exit 1 ;;
+          esac
+          python3 .github/scripts/check-release.py --candidate-sha "$GITHUB_SHA" "${flags[@]}"
+          version=$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')
+          if [[ "$version" != "$expected" ]]; then
+            echo "Expected candidate $expected, got $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: candidate

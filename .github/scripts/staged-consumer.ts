@@ -258,7 +258,7 @@ export async function checkStagedConsumer(context: StagedConsumerContext): Promi
     assert(cargo, "Missing staged Cargo archives");
     const mirror = resolve(root, cargo);
     await checkSource(context, run, retain, cli, mirror);
-    if (triple === "linux-x64-gnu" && version === "0.3.0-rc.1") {
+    if (triple === "linux-x64-gnu" && (version === "0.3.0-rc.1" || version === "0.3.0")) {
       await step("example-matrices", () => checkStagedExamples(context, run, retain, cli, mirror));
       try {
         await step("historical-binary", () => checkHistoricalBinary(context, run, retain));
@@ -269,7 +269,7 @@ export async function checkStagedConsumer(context: StagedConsumerContext): Promi
         throw cause;
       }
     } else {
-      const detail = "Requires the RC GNU x64 host row";
+      const detail = "Requires the W17 Linux GNU x64 candidate row";
       report.checks["example-matrices"] = { status: "NOT RUN", detail };
       report.checks["historical-binary"] = { status: "NOT RUN", detail };
     }

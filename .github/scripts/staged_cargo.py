@@ -198,8 +198,7 @@ def normalized_package(path, name, version, sha):
     if name == "bffi":
         macros = [dep for dep in dependencies if dep["name"] == "bffi-macros" and dep["kind"] == "normal"]
         require(len(macros) == 1, "The facade must resolve one macros crate")
-        if version == "0.3.0-rc.1":
-            require(macros[0]["req"] == f"={version}", "The normalized RC facade must pin macros exactly")
+        require(macros[0]["req"] == f"={version}", "The normalized facade must pin macros exactly")
     features = manifest.get("features", {})
     return {
         "name": name, "vers": version, "deps": dependencies, "cksum": digest(path), "yanked": False,

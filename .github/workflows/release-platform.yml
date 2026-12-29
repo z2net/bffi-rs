@@ -15,7 +15,8 @@ jobs:
       ${{ !inputs.staging ||
       (github.repository == 'z2net/bffi-rs' &&
        github.event_name == 'push' &&
-       github.ref == 'refs/heads/review/w17-rc1-stable-check' &&
+       (github.ref == 'refs/heads/review/w17-rc1-stable-check' ||
+        github.ref == 'refs/heads/review/w17-stable-0.3.0-check') &&
        github.event.deleted == false) }}
     strategy:
       fail-fast: false
@@ -37,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up the pinned Rust toolchain

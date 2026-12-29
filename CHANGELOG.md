@@ -7,6 +7,12 @@ any minor).
 
 ## [Unreleased]
 
+### Added
+
+- Add a separate artifact-only staging branch for 0.3.0. Both candidate
+  branches check the exact packaged macros dependency and run the historical
+  0.2.3 consumer on Linux x64 GNU.
+
 ## [0.3.0] (unpublished stable candidate)
 
 This candidate carries forward the unpublished 0.3.0-rc.1 changes.

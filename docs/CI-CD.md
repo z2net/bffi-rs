@@ -86,12 +86,19 @@ ASan fuzzing and [interactive WebView2](BINDING-GUI.md) are **NOT RUN**
 for this candidate. Ordinary PR CI does not complete these gates.
 
 RC staging requires separate approval and actual W16 paired evidence.
-Only a non-deletion push to `review/w17-rc1-stable-check` in z2net/bffi-rs
-can start staging. It runs full CI and artifact checks. GP remains a
-separate review procedure under the [approved protocol](adr/ADR-W17-r2.md#gates).
-The workflow here still pins 0.3.0-rc.1 and passes `--rc`. For 0.3.0,
-use the stable candidate command above on a clean checkout. Stable staging
-requires a separate workflow update before acceptance.
+The [Release staging workflow](../.github/workflows/release-staging.yml)
+accepts only a non-deletion push in `z2net/bffi-rs` to one of these branches.
+Run the matching preflight on a clean checkout of the exact candidate.
+
+| Branch | Required version | Preflight |
+| --- | --- | --- |
+| `review/w17-rc1-stable-check` | `0.3.0-rc.1` | `python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)" --rc` |
+| `review/w17-stable-0.3.0-check` | `0.3.0` | `python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)"` |
+
+The workflow checks the version against the branch before full CI and
+artifact-only packaging. Stable staging has not run for this candidate.
+GP remains a separate review under the [approved protocol](adr/ADR-W17-r2.md#gates).
+
 Require exact normalized facade → macros, fresh packaged consumer, two
 .crate files, three common and eight platform tarballs, standalone CLI,
 eight native install/load/execute/downstream receipts and two Linux
@@ -101,9 +108,9 @@ sanitizer fuzz and interactive WebView2 evidence. Any missing or failed
 row blocks acceptance. Preserve each SHA's evidence separately. No tag,
 registry write or release is authorized by these checks.
 
-The [RC staging workflow](../.github/workflows/release-staging.yml) checks
-the exact checkout and builds all eight platform packages without publication.
-Its receipts distinguish build, install, load and execute. The musl rows
+Both modes build all eight platform packages without publication. Only
+`linux-x64-gnu` runs the example matrices and historical 0.2.3 check.
+Platform receipts distinguish build, install, load and execute. The musl rows
 are built on GNU runners, so execution requires matching musl hosts. See
 [local acceptance](../scripts/distribution/README.md) for native v2, pinned
 downstream examples, relocation and the interactive Windows WebView2 check.

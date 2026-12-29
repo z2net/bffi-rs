@@ -15,6 +15,9 @@ any minor).
 
 ### Fixed
 
+- Pump the owner during staged full-1 push stream tests and verify early
+  release with `return()`. Keep the legacy `Symbol.dispose` check.
+
 - Check the full-1 argument path and reason for an unknown enum variant
   in the staged records example. Keep the legacy Axis message check.
 

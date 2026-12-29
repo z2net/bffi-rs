@@ -162,6 +162,26 @@ async function projectFullExamples(examples: string) {
           .replace("api.pump(); return api.pump(); api.loop_pump();", "api.pump(); return api.loop_pump();");
       } else if (name === "callbacks" && entry.endsWith(".test.ts")) {
         source = source.replace('import { load, type Api }', 'import type { Api }');
+      } else if (name === "streams" && entry === "test/streams.test.ts") {
+        // A single owner drives both push streams in the concurrent case.
+        source = 'import { pumpUntil } from "@z2net/bffi";\n' + source;
+        for (const call of [
+          "collect(api.readings(4))",
+          "collect(api.checked_readings(4))",
+          "Promise.all([\n      collect(api.readings(8)),\n      collect(api.checked_readings(6)),\n    ])",
+        ]) {
+          assert.equal(source.split(call).length, 2);
+          source = source.replace(call, `pumpUntil(${call}, api.pump)`);
+        }
+        // Full-1 releases through return(). Keep the original survivor assertions.
+        const dispose = /  test\("Symbol\.dispose releases the native stream early"[\s\S]*?(?=    const survivor =)/g;
+        assert.equal(source.match(dispose)?.length, 1);
+        source = source.replace(dispose, `  test("return() releases the native stream early", async () => {
+    const stream = api.numbers(1000);
+    expect(typeof stream.return).toBe("function");
+    expect((await stream.return!()).done).toBe(true);
+    expect((await stream.next()).done).toBe(true);
+`);
       } else if (name === "records" && entry === "test/records.test.ts") {
         // Full-1 reports the argument path and reason before calling native code.
         const call = '() => api.make_sample(1, 10, "alpha", "Diagonal")';

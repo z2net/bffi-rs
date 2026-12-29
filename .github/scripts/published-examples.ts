@@ -162,6 +162,16 @@ async function projectFullExamples(examples: string) {
           .replace("api.pump(); return api.pump(); api.loop_pump();", "api.pump(); return api.loop_pump();");
       } else if (name === "callbacks" && entry.endsWith(".test.ts")) {
         source = source.replace('import { load, type Api }', 'import type { Api }');
+      } else if (name === "records" && entry === "test/records.test.ts") {
+        // Full-1 reports the argument path and reason before calling native code.
+        const call = '() => api.make_sample(1, 10, "alpha", "Diagonal")';
+        const legacy = `expect(${call}).toThrow(/unknown Axis variant/);`;
+        assert.equal(source.split(legacy).length, 2);
+        source = 'import { throws } from "node:assert/strict";\n' + source.replace(legacy, `throws(${call}, (error: unknown) =>
+      error instanceof TypeError &&
+      "path" in error && error.path === "$.args[3]" &&
+      "reason" in error && error.reason === "unknown enum variant" &&
+      error.message === "$.args[3] unknown enum variant");`);
       }
       await Bun.write(file, source);
     }

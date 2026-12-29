@@ -15,6 +15,9 @@ any minor).
 
 ### Fixed
 
+- Check the full-1 argument path and reason for an unknown enum variant
+  in the staged records example. Keep the legacy Axis message check.
+
 - Preserve string panic messages when full-1 async tasks reject during
   polling. Use the generic panic message when the payload is not a string
   or the compact error frame would exceed 4 KiB.

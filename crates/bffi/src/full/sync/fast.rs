@@ -342,8 +342,8 @@ mod tests {
             assert_eq!(rt.counters.live_credits.load(Relaxed), 0);
         }
         let (mut ack, mut err) = (0, 0);
-        // SAFETY: distinct initialized outputs.
         assert_eq!(
+            // SAFETY: distinct initialized outputs.
             unsafe { rt.owner_control("close", owner, &mut ack, &mut err) },
             0
         );

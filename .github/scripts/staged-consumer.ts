@@ -119,6 +119,7 @@ async function checkSource(
   const out = join(project, "source-consumer.ts");
   await Bun.write(out, `
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { bffi, manageSession } from "@z2net/bffi";
 import { bffiPlugin } from "@z2net/bffi/plugin";
 import type { Api } from "./.bffi/api.gen.ts";
@@ -129,13 +130,14 @@ finally { assert.equal(await manageSession(api).close({pump:api.pump,timeoutMs:1
 await Bun.write("plugin-entry.ts", \x60
 import assert from "node:assert/strict";
 import { manageSession } from "@z2net/bffi";
-import api from "bffi:local";
+import { open } from "bffi:local";
+const api = open();
 try { assert.equal(api.hello(), "hello from bffi"); }
 finally { assert.equal(await manageSession(api).close({pump:api.pump,timeoutMs:1000}), "closed"); }
 \x60);
 const result = await Bun.build({
   entrypoints: ["./plugin-entry.ts"], outdir: "./bundle", target: "bun",
-  plugins: [bffiPlugin({trust:"explicit", crateDir: config.crate.dir, name: config.crate.name,
+  plugins: [bffiPlugin({trust:"explicit", crateDir: resolve(import.meta.dir, config.crate.dir), name: config.crate.name,
     binary: config.crate.binary, emitJsonBin: config.crate.emitJsonBin})],
 });
 assert(result.success);

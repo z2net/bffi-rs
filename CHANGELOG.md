@@ -15,7 +15,8 @@ any minor).
   synchronous iteration, class sharing, weak tickets, exclusive receivers, direct calls,
   batching and bounded pools. See [availability](docs/TYPE-SUPPORT.md#full-1-availability).
 - Declare Rust 1.88.0 with resolver 3 and retain 1.98.0 for development.
-  The integrated MSRV, host evidence and performance gates remain open.
+  Linux source and packaged consumer checks passed for PR head `fb24baf`.
+  Platform package acceptance and performance gates remain open.
 - Keep [fast-1](docs/FAST-1.md) opt-in. Build a separate image and match
   the profile in the emitter, loader and project configuration.
 - Use the [inspector](docs/ABI-INSPECTOR.md) to compare contracts before

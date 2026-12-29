@@ -15,7 +15,7 @@ jobs:
       ${{ !inputs.staging ||
       (github.repository == 'z2net/bffi-rs' &&
        github.event_name == 'push' &&
-       github.ref == 'refs/heads/review/w17-rc1' &&
+       github.ref == 'refs/heads/review/w17-rc1-stable-check' &&
        github.event.deleted == false) }}
     strategy:
       fail-fast: false

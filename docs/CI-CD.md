@@ -2,9 +2,9 @@
 
 **0.3.0-rc.1 is an unpublished build candidate.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
-Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
-need no Rust toolchain.
+is the declared source minimum. The Linux source and packaged consumer
+passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 Stable CI overrides the development pin for Rust and native subprocesses.
 Keep diagnostic snapshots and formatting on the pin. The Linux MSRV job
@@ -75,12 +75,14 @@ in its own nightly workspace. It is outside the PR gate.
 
 ### Candidate evidence
 
-The integrated Rust 1.88.0 check and platform receipts are pending.
+[PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260)
+passed all 11 jobs for PR head `fb24baf`, including the Linux MSRV check.
+Each staging SHA needs its own CI and platform receipts.
 ASan fuzzing and [interactive WebView2](BINDING-GUI.md) are **NOT RUN**
 for this candidate. Ordinary PR CI does not complete these gates.
 
 RC staging requires separate approval and actual W16 paired evidence.
-Only a non-deletion push to the designated RC branch in z2net/bffi-rs
+Only a non-deletion push to `review/w17-rc1-stable-check` in z2net/bffi-rs
 can start staging. It runs full CI and artifact checks. GP remains a
 separate review procedure under the [approved protocol](adr/ADR-W17-r2.md#gates).
 Validate the clean final checkout with the RC command above.

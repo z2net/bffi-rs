@@ -19,9 +19,9 @@ legacy implementation or dependencies. These labels describe bffi policy
 and imply no upstream LTS designation or guarantee for untested versions.
 
 **0.3.0-rc.1 is an unpublished build candidate.** Rust 1.88.0
-is the declared source minimum, verified on the earlier 0.2.3 Linux baseline.
-Full-1 still needs that check. Development pins Rust 1.98.0. Prebuilt users
-need no Rust toolchain.
+is the declared source minimum. The Linux source and packaged consumer
+passed [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
 Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add

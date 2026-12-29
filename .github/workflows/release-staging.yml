@@ -2,7 +2,7 @@ name: RC staging
 
 on:
   push:
-    branches: [review/w17-rc1]
+    branches: [review/w17-rc1-stable-check]
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
     if: >-
       github.repository == 'z2net/bffi-rs' &&
       github.event_name == 'push' &&
-      github.ref == 'refs/heads/review/w17-rc1' &&
+      github.ref == 'refs/heads/review/w17-rc1-stable-check' &&
       github.event.deleted == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -118,7 +118,9 @@ jobs:
           sha256sum "${executables[@]}" > SHA256SUMS
           printf 'sha=%s\ntree=%s\nbun=%s\n' "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')" "$(bun --version)" > build.txt
       - name: Smoke-test the host CLI
-        run: target/compiled/bffi-linux-x64 --help > target/compiled/host-smoke.txt
+        run: |
+          target/compiled/bffi-linux-x64 --help > target/compiled/host-smoke.txt 2>&1
+          test -s target/compiled/host-smoke.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

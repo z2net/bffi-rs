@@ -1,4 +1,4 @@
-/** `bffi pack --src <binary> --triple <t> [--name <base>] [--binary <b>] [--out <dir>]`:
+/** `bffi pack --src <binary> --triple <t> [--name <base>] [--binary <b>] [--out <dir>] [--abi 1|2] [--profile full-1|fast-1]`:
  * assembles one platform npm package (napi-rs style) from a built
  * cdylib - the binary (renamed to the artifact convention
  * `[lib]<binary>.<ext>` that `resolvePlatformBinary` looks up), a
@@ -7,11 +7,12 @@
  * Bun-only: all file operations go through `Bun.file`/`Bun.write`
  * (`Bun.write` copies from a `BunFile` and creates the parent
  * directories itself - no `node:` module imports). */
-import { joinOut, platformTriple } from "@z2net/bffi";
+import { inspectContract, joinOut, platformTriple } from "@z2net/bffi";
 import { flagString, parseArgs } from "#cli/args.ts";
+import { profileFlag, abiFlag, projectAbi } from "./abi.ts";
 import { EXIT, writeErr, writeOut } from "#cli/output.ts";
 
-export const usage = `bffi pack --src <binary> --triple <t> [--name <base>] [--binary <b>] [--out <dir>]`;
+export const usage = `bffi pack --src <binary> --triple <t> [--name <base>] [--binary <b>] [--out <dir>] [--abi 1|2] [--profile full-1|fast-1]`;
 
 /** triple -> npm os/cpu/libc fields. Extend the map when you add
  * targets. The binary file name follows the artifact convention:
@@ -38,6 +39,13 @@ export async function pack(argv: string[]): Promise<number> {
     writeErr(usage);
     return EXIT.usage;
   }
+  const { abi, profile, config, root } = await projectAbi(
+    joinOut(process.cwd(), "package.json"),
+    abiFlag(args),
+    profileFlag(args),
+  );
+  if (config && root)
+    await inspectContract(joinOut(root, ".bffi", config.files[0] ?? "bffi.api.json"), { abi, profile });
   const platform = PLATFORMS[triple];
   if (platform === undefined) {
     writeErr(`pack: unknown triple ${triple} (shipped: ${Object.keys(PLATFORMS).join(", ")})`);
@@ -91,6 +99,7 @@ export async function pack(argv: string[]): Promise<number> {
     cpu: [platform.cpu],
     ...(platform.libc === undefined ? {} : { libc: [platform.libc] }),
     integrity,
+    ...(profile === "fast-1" ? { profile } : {}),
   };
   // The package.json write creates the package directory tree.
   await Bun.write(joinOut(pkgDir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);

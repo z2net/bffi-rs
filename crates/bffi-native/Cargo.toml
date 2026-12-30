@@ -12,9 +12,7 @@ rust-version.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
-# Writes .bffi/bffi.api.json from module_def::MODULE (the loader JSON
-# artifact consumed by the @z2net/bffi pipeline and by the
-# packages/native main package).
+# Emits the full-1 descriptor used by the pipeline and the native package.
 name = "emit-json"
 path = "src/bin/emit_json.rs"
 
@@ -23,3 +21,4 @@ workspace = true
 
 [dependencies]
 bffi = { path = "../bffi", features = ["macros", "class"] }
+sha2 = "0.10"

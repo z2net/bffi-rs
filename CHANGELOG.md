@@ -7,6 +7,82 @@ any minor).
 
 ## [Unreleased]
 
+### Changed
+
+- Share one macOS ARM64 runner across Rust and native checks in full CI
+  to reduce queue requests while keeping every selected check mandatory.
+- Align checkout examples, translations and registry guides with the
+  profile selection, generation and shutdown contracts. Centralize
+  [candidate evidence](docs/CI-CD.md#candidate-evidence).
+
+### Fixed
+
+- Inspect the installed full-1 manifest and contract, require both loaders
+  to close, and pin temporary downstream examples to the candidate with
+  explicit ABI 1 configuration and generation.
+- Correct CLI help for profile selection, pack targets and fetch digests.
+  Remove the scaffold's claim that doctor checks Cargo panic settings.
+- Compile the Apple silicon CLI with Bun's `bun-darwin-arm64` target while
+  keeping the `bffi-darwin-aarch64` filename. Reject unsupported host
+  architectures instead of treating them as ARM64.
+
+## [0.3.0] (unpublished stable candidate)
+
+Includes the unpublished 0.3.0-rc.1 work. [Acceptance remains open](docs/CI-CD.md#candidate-evidence).
+
+### Added
+
+- Full-1 (ABI 2, schema and wire 3) supports typed containers, E2 errors,
+  tasks, streams, callback modes and acknowledged owner shutdown. Resources
+  support explicit clone, retain, weak references and consuming receivers.
+- [Fast-1](docs/FAST-1.md) is an opt-in ABI 2 image with schema and wire 4
+  and error version 3. Both profiles support declared direct calls,
+  batches and bounded pools.
+- Compare contracts with the [inspector](docs/ABI-INSPECTOR.md), build trusted
+  projects with the [Bun plugin](docs/BUN-PLUGIN.md), inspect diagnostics
+  and [profile fixtures](scripts/profiling/README.md).
+- Add artifact-only stable staging, exact packaged macros dependency checks
+  and a historical 0.2.3 Linux consumer alongside RC staging.
+
+### Changed
+
+- Default to full-1 across the loader, generator, pipeline, CLI, plugin
+  and reference native package. Select ABI 1 explicitly for older bindings.
+- Mark raw Rust callback, resolver and wake-address APIs unsafe.
+  Review pointer, thread and lifetime requirements before updating callers.
+- Retain the Bun runtime floor at 1.4.2. Set the Rust MSRV to 1.88.0 with
+  resolver 3. Development pins Bun 1.5.0 and Rust 1.98.0.
+
+### Fixed
+
+- Preserve callback lifetimes and transient buffer ownership on failure.
+  Retain bounded string panic messages when polling full-1 tasks.
+- Correct staged checks for E2 variants and payloads, enum argument paths,
+  push pumping and early release. Keep legacy descriptors and disposal
+  checks separate from full-1 and the historical 0.2.3 consumer.
+- Resolve staged crate paths from the project root, load the plugin's named
+  `open()` export and avoid the SQLite close name collision.
+
+### Migrating from 0.2.3
+
+Keep `bffi: 1` in project configuration. Set `abi: 1` for legacy projects
+and `--abi 1` for CLI commands. Keep `createApiFromJson` wrappers
+and use `load(source, path, { abi: 1 })` with the original JSON text.
+For full-1, rebuild and regenerate the descriptor, wrapper and library
+together. Review [type contracts](docs/TYPE-SUPPORT.md) and handle E2
+errors. Aliases share a ticket. Clone copies the Rust value, retain shares
+state and an expired weak reference upgrades to null. Transfer to the
+destination Worker invalidates the exported ticket.
+
+Cancel outstanding tasks cooperatively, end streams early with `return()`,
+revoke callbacks and keep pumping on the owner until
+[close returns closed](docs/SESSION-LIFECYCLE.md). Review
+[release evidence](docs/CI-CD.md#candidate-evidence) before deployment.
+
+<details>
+<summary>Development history and compatibility changes leading to this candidate</summary>
+
+
 ### Stability candidate
 
 - Reuse synchronous out slots in the generic loader with separate slots
@@ -38,7 +114,7 @@ any minor).
 - Add opt-in `bffi_impl_v2(async_owned)` methods and revocable
   `bffi_impl_v2(callback)` Rust handlers with bounded E1 errors and
   immediate cause accounting. Regenerate typed bindings for these
-  descriptors. V1 remains the default.
+  descriptors.
 - Run the extended fixture beside the existing Linux native v2 profiles.
 - Add explicit private installation and offline retirement for trusted
   embedded Linux x64 AOT applications. Sidecars remain the default.
@@ -60,8 +136,7 @@ any minor).
 ### Bounded-1 inspection and registry snapshots
 
 - Add [`bffi inspect --v2`](docs/ABI-INSPECTOR.md#experimental-bounded-1-report)
-  for bounded-1 metadata, comparisons and explicit trusted probes. Keep v1
-  as the default. Cross-version comparisons cover only a limited projection.
+  for bounded-1 metadata, comparisons and explicit trusted probes. Cross-version comparisons cover only a limited projection.
 - Add experimental [`registry-v1`](docs/RUNTIME-DIAGNOSTICS.md#experimental-registry-v1-companion)
   for owner-local class instances, task and stream handles and push wake
   slots. Older libraries report unavailable when the companion is missing.
@@ -125,7 +200,7 @@ any minor).
 
 - Add opt-in [owner-v1](docs/RUNTIME-V2.md#experimental-owner-v1) for
   bounded-1. Managed close waits for tracked native work and JS cleanup.
-  The default loader keeps request-only disposal. Per-context limits,
+  The original bounded-1 loader keeps request-only disposal. Per-context limits,
   delivery counters and bounded pumping leave the shared executor running.
 
 ### Opt-in runtime v2
@@ -133,7 +208,7 @@ any minor).
 - Add [bounded-1](docs/RUNTIME-V2.md) for one u64 input and a u32
   result or stream item. Generic and generated callers verify the BFF2
   probe and receive BFER errors on supported channels. The existing
-  static profile stays non-loadable. The CLI and default runtime use v1.
+  static profile stays non-loadable.
 
 ### Wire encoding and static metadata
 
@@ -142,7 +217,7 @@ any minor).
   v1 metadata and wire tags are preserved.
 - Add optional Rust descriptors and [static schema v2](docs/SCHEMA-V2.md)
   sealing, validation and comparison. The experimental profile rejects
-  native loading. Default bindings and the CLI continue to use v1.
+  native loading.
 
 ### Sessions and profiling
 
@@ -249,6 +324,8 @@ any minor).
   reject truncated boolean and invalid UTF-8 records.
 - Correct Bun 1.5 subprocess exit-code typing and await asynchronous
   test assertions.
+
+</details>
 
 ## [0.2.3] - 2026-09-21
 

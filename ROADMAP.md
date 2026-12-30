@@ -1,8 +1,10 @@
 # 0.x stability roadmap
 
-The current version remains 0.2.3. ABI and schema v1 are the stability
-candidate. The proposed 0.3.0 RC and 1.0.0 are future milestones.
-Before choosing a release version, collect candidate-specific CI and
+The source candidate is **0.3.0**, unpublished. New bindings use
+full-1. Existing 0.2.3 consumers can keep ABI 1 explicitly. See the
+[migration guide](README.md#migrating-an-existing-binding). Historical
+fixture results below do not certify the candidate.
+Before publishing, collect candidate-specific CI and
 staging receipts, exact package and downstream evidence on supported
 hosts, a protected sanitizer run, and interactive Wry evidence where
 claimed. Check existing v1 bindings against the candidate. Keep
@@ -121,4 +123,4 @@ GNU tests covered installed `createNative()` from another working directory
 and diagnostics for a missing optional platform dependency. The
 [pinned runner](scripts/distribution/README.md) also checks clean recovery
 and eight console suites. Wry still requires Windows and WebView2. Before release,
-verify clean installs and execution on the remaining seven targets. Track legacy runtimes under the [BE policy](docs/CI-CD.md#runtime-policy).
+verify clean installs and execution of this exact candidate on all eight targets. Track legacy runtimes under the [BE policy](docs/CI-CD.md#runtime-policy).

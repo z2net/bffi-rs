@@ -1,6 +1,29 @@
 # bffi-rs C ABI calling convention
 
-> Canonical reference for every C ABI crossing in bffi-rs. The
+## ABI 2 full-1
+
+Use the [control table](../../docs/adr/ADR-W17-r2.md#contract) for exact
+C prototypes. The 64-byte little-endian BFF2 probe holds five u32 values
+(2, 3, 3, 2, 2), a u64 mask at 24 and the 32-byte digest at 32.
+Short capacity returns 10 without partial writes. Resolve the complete
+symbol set before opening an owner. One image has one v2 probe.
+
+`bffi_full1_call(owner,index,self,p,len,out,err)` returns u32 status.
+Owner, self, length and tickets are u64, index is u32. Set self to zero
+for free functions. Supply separate zeroed u64 slots for output and E2.
+For reference add, direct_0 takes u64 owner, two u32 arguments and those
+two pointers. Direct bool uses u8 and i64/u64 require bigint in Bun.
+Never retry a dispatch. A direct success needs no transient frame.
+
+An exclusive call adds a zeroed u32 admission slot before out. After
+admission take/box consumes even on error. Handoff instead transfers
+a shared reference to a registered destination. Ordinary buffer controls
+return status without recursive E2. See [wire](../../docs/WIRE-VALIDATION.md)
+and [shutdown](../../docs/SESSION-LIFECYCLE.md).
+
+## Legacy ABI 1
+
+> Reference for legacy ABI 1 crossings. The
 > generators (`#[bffi]`, `#[bffi_async]`, `#[bffi_stream]`,
 > `#[bffi_class]`/`#[bffi_impl]` in `bffi-macros`, `bffi_runtime_abi!()`
 > in `bffi::build`) implement
@@ -386,3 +409,31 @@ Async rejection carries text only in this ABI. Synchronous rich error fields
 are read independently when their accessors exist. The JS metadata adds
 no required C symbols. Payloads can contain bigint and application data.
 Avoid logging them wholesale.
+
+## Optional ABI 2 fast-1
+
+See [profile selection](../../docs/FAST-1.md). The extra prototypes are
+`uint32_t bffi_fast1_get(uint64_t owner, uint32_t index, uint64_t self, uint8_t *reply, uint32_t capacity)`
+and `uint32_t bffi_fast1_direct_I(uint64_t owner, /* 0–2 sealed scalar arguments */ uint8_t *reply, uint32_t capacity)`.
+The exact declarations are part of the operation projection.
+
+The caller supplies exclusive, initialized, nonoverlapping stable storage
+aligned to eight bytes. Capacity below 4120 returns 10, above returns 11,
+null returns 9, unaligned or wrapping returns 11. A nonzero initial header
+also returns 11. No write or admission occurs on these failures. The caller
+must establish actual pointer validity. Clear the entire 24-byte header
+before each entry and retain storage through final decode and cleanup.
+
+LE fields are bits u64 at 0, kind u32 at 8, length u32 at 12, ticket u64
+at 16 and 4096 inline bytes at 24. Unused fields must be zero. Kind commits
+last. Status zero requires kind 16 through 27 for unit, bool, i8, i16, i32,
+i64, u8, u16, u32, u64, f32 and f64 in order. Extend integers canonically,
+use 0 or 1 for bool and zero for unit. Encode f32 exactly widened to binary64
+and use 0x7ff8000000000000 for NaN. Preserve signed zero and infinities.
+
+Framework errors use sync.call and codes 1 through 19 except 14. Kind 0
+carries status alone. Kind 1 carries a complete BFER v2 of 12–4096 bytes.
+Kind 2 carries only an owner-bound ticket of 4097–1048576 bytes. Free a
+confirmed ticket on interrupted preparation. Copy-release consumes it on
+entry even on null or short output. Never free again after entry. Leave any
+ambiguous ticket untouched and quarantine the image.

@@ -226,7 +226,7 @@ async function install(app: string, partial: boolean) {
     `
  import {resolvePlatformBinary} from "@z2net/bffi";
  import {strict as assert} from "node:assert";
- await assert.rejects(resolvePlatformBinary("${base}",{binary:"bffi_native",triple:"${report.target}",from:import.meta.dir}), e=>["${native} is not installed", "optional dependencies are enabled", "retry in a clean project"].every(text=>String(e).includes(text)));
+ await assert.rejects(resolvePlatformBinary("${base}",{abi:2,binary:"bffi_native",triple:"${report.target}",from:import.meta.dir}), e=>["${native} is not installed", "optional dependencies are enabled", "retry in a clean project"].every(text=>String(e).includes(text)));
  `,
   );
   await run(work, bun, "--no-install", join(app, "missing.ts"));
@@ -380,6 +380,10 @@ async function check() {
     "run",
     "bffi",
     "pack",
+    "--abi",
+    "2",
+    "--profile",
+    "full-1",
     "--src",
     referenceLibrary,
     "--triple",
@@ -404,16 +408,43 @@ async function check() {
   await install(app, false);
   pass("fresh cache and project");
   const cli = join(app, "node_modules/@z2net/bffi-cli/bin/bffi.ts");
-  const module = join(root, "crates/bffi-native/.bffi/bffi.api.json");
+  const module = join(app, "node_modules", base, "src/bffi.api.json");
   const platformName = base + "-" + report.target;
   const path = await realpath(join(app, "node_modules", platformName, binary));
   step = "inspect";
-  report.artifacts.referenceManifest = sha(await bytes(module));
+  const config = await loadConfigFile(join(root, "crates/bffi-native"));
+  assert.equal(config.abi, 2);
+  assert.equal(config.profile ?? "full-1", "full-1");
+  assert.equal(config.version, version);
+  const manifestBytes = await bytes(module);
+  assert.deepEqual(manifestBytes, await bytes(join(root, "packages/native/src/bffi.api.json")));
+  report.artifacts.referenceManifest = sha(manifestBytes);
+  const source = new TextDecoder().decode(manifestBytes);
   const inspection = JSON.parse(
-    await run(app, bun, "--no-install", cli, "inspect", module, "--json", "--library", path),
+    await run(
+      app,
+      bun,
+      "--no-install",
+      cli,
+      "inspect",
+      module,
+      "--abi",
+      "2",
+      "--profile",
+      "full-1",
+      "--json",
+      "--library",
+      path,
+    ),
   );
-  assert(inspection.ok && inspection.verification === "abi-and-hash");
-  pass();
+  assert.equal(inspection.ok, true);
+  assert.equal(inspection.verification, "probe-and-contract");
+  assert.equal(inspection.probe.symbol, "bffi_contract_probe_v2");
+  assert.equal(inspection.manifest.abiVersion, config.abi);
+  assert.equal(inspection.manifest.profile, "full-1");
+  assert.equal(inspection.manifest.module, config.module);
+  assert.match(inspection.manifest.contractHash, /^sha256:[a-f0-9]{64}$/);
+  pass(inspection.verification);
   step = "loaders";
   const entry = join(app, "consumer.ts");
   await Bun.write(
@@ -421,12 +452,13 @@ async function check() {
     `
 import { strict as assert } from "node:assert";
 import { realpath } from "node:fs/promises";
-import { createApi, resolvePlatformBinary } from "@z2net/bffi";
+import { load, manageSession, resolvePlatformBinary } from "@z2net/bffi";
 import { createNative } from "@z2net/bffi-native";
 
 async function main() {
   const sidecar = process.argv[2];
   const path = sidecar ?? await resolvePlatformBinary("${base}", {
+    abi: 2,
     binary: "bffi_native",
     from: import.meta.dir,
     libc: "${musl ? "musl" : "glibc"}",
@@ -442,11 +474,19 @@ async function main() {
       assert.equal(await realpath(Bun.resolveSync("@z2net/bffi", from)), apiEntry);
     }
   }
-  using generated = await createNative(sidecar ?? ${musl ? "path" : "undefined"});
-  using generic = createApi(${await Bun.file(module).text()}, path);
-  for (const api of [generated, generic]) {
-    assert.equal(api.add(20, 22), 42);
-    assert.equal(api.version(), "${version}");
+  for (const open of [
+    () => createNative(sidecar ?? ${musl ? "path" : "undefined"}),
+    () => load(${JSON.stringify(source)}, path, { abi: 2, profile: "full-1" }),
+  ]) {
+    const api = await open();
+    try {
+      assert.equal(api.contract.profile, "full-1");
+      assert.equal(api.contract.contractHash, ${JSON.stringify(inspection.manifest.contractHash)});
+      assert.equal(api.add(20, 22), 42);
+      assert.equal(api.version(), "${version}");
+    } finally {
+      assert.equal(await manageSession(api).close({ pump: api.pump, timeoutMs: 1000 }), "closed");
+    }
   }
   console.log(sidecar ? "ok" : await realpath(path));
 }
@@ -492,11 +532,29 @@ main().catch((error) => {
   report.cargoLocks.examplesOriginal = sha(await bytes(join(src, "Cargo.lock")));
   const manifest = join(src, "Cargo.toml");
   const original = await Bun.file(manifest).text();
+  assert(original.includes('"wry",'), "missing Wry workspace member");
   const members = gui ? original : original.replace(/^\s*"wry",/m, "");
   await Bun.write(
     manifest,
     members + "\n[patch.crates-io]\nbffi = { path = " + JSON.stringify(join(root, "crates/bffi")) + " }\n",
   );
+  // Keep the historical tests and their ABI, but resolve the candidate Rust crates.
+  for (const name of jobs) {
+    if (name === "wry" && !gui) continue;
+    const directory = join(src, name);
+    const cargo = join(directory, "Cargo.toml");
+    const content = await Bun.file(cargo).text();
+    const pin = /^(bffi\s*=\s*(?:\{\s*version\s*=\s*)?)"[^"]+"/m;
+    assert(pin.test(content), "Missing bffi dependency in " + name);
+    await Bun.write(
+      cargo,
+      content.replace(pin, (_old, prefix: string) => prefix + '"=' + version + '"'),
+    );
+    const file = join(directory, ".bffi/bffi.json");
+    const legacy = await Bun.file(file).json();
+    assert.equal(legacy.profile, undefined, "Unexpected profile in pinned example " + name);
+    await Bun.write(file, JSON.stringify({ ...legacy, abi: 1 }, null, 2) + "\n");
+  }
   await run(src, "cargo", "update", "-p", "bffi", "--quiet");
   const lock = await bytes(join(src, "Cargo.lock"));
   report.cargoLocks.examplesResolved = sha(lock);
@@ -505,7 +563,8 @@ main().catch((error) => {
   );
   for (const name of ["bffi", "bffi-macros"]) {
     const matches = graph.packages.filter((p: { name: string }) => p.name === name);
-    assert.equal(matches.length, 1);
+    assert.equal(matches.length, 1, "Expected one resolved Cargo package for " + name);
+    assert.equal(matches[0].version, version, "Unexpected Cargo version for " + name);
     assert.equal(
       await realpath(matches[0].manifest_path),
       await realpath(join(root, "crates", name, "Cargo.toml")),
@@ -543,6 +602,8 @@ main().catch((error) => {
         cli,
         "codegen",
         join(dir, "bffi.api.json"),
+        "--abi",
+        "1",
         "-o",
         join(dir, "api.gen.ts"),
       );

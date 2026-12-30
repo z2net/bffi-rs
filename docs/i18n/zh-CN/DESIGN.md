@@ -1,6 +1,19 @@
 # bffi-rs - 设计文档
 
-[English](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/DESIGN.md) | **简体中文**
+0.3.0 是尚未发布的候选版本。默认使用 full-1（ABI 2、模式 3、wire 3、E2）。
+源码构建最低要求 Rust 1.88.0。参阅[各提交的验证结果](../../CI-CD.md#candidate-evidence)。
+
+配置版本保持 `bffi: 1`。旧项目保留 `createApiFromJson`，添加 `abi: 1`，
+使用 `--abi 1` 并将原始 JSON 文本传给 `load(source, path, { abi: 1 })`。
+迁移到 full-1 时一起重新生成库、描述文件和包装器。[Fast-1](../../FAST-1.md)
+需要单独构建 ABI 2 库（模式和 wire 4、错误版本 3），并指定 `--profile fast-1`。
+不会自动切换。只加载可信库。
+
+[W17](../../adr/ADR-W17-r2.md) 由同一所有者管理交付与关闭。
+持续调用 `pump` 并重试 `close`，直到返回 `closed`。下文保留 2026-09-10 的原始设计，
+其中每个函数单独生成 C 包装器的示例属于 ABI 1。
+
+[English](../../DESIGN.md) | [Русский](../ru/DESIGN.md) | **简体中文**
 
 **状态:** 已接受  
 **日期:** 2026-09-10  
@@ -70,7 +83,6 @@ JavaScript 只运行在一个线程上。三个角色围绕它协作:
 
 排空是一份**显式契约**:嵌入方代码自行选择时机泵送(或运行循环)- 通常遵循文档写明的周期性模式。框架从不安装隐藏的定时器,也从不隐式泵送。取消是协作式的 - 被取消的任务在下一次 poll 时被 drop - 超时则是一等公民的组合器。Tokio 是可选的执行器选择,并非必需。
 
-升级加载器后请重新生成绑定。两种工厂都检查 ABI，并根据描述符启用 task 和 stream。请使用 `using` 释放类实例、流和 API。释放 API 会请求取消任务。请在所属线程继续调用 pump，直到所有 Promise 完成。`bffi_stream_set_wake_v2` 支持关闭时撤销排队的唤醒。旧库使用轮询。CLI 通过嵌套 crate 的 Cargo.toml 构建，check 会检查生成文件是否过期。
 
 ## 6. TypeScript 与代码生成模型
 
@@ -101,7 +113,7 @@ JavaScript 只运行在一个线程上。三个角色围绕它协作:
 - [records](https://github.com/z2net/bffi-examples/tree/main/records) - 复合类型矩阵:record、enum、序列、`Option` 字段与返回值。
 - [streams](https://github.com/z2net/bffi-examples/tree/main/streams) - pull 与 push 生产者、背压、`Result` 项、wake 驱动投递。
 - [errors](https://github.com/z2net/bffi-examples/tree/main/errors) - `#[derive(BffiError)]`:用户码、`e.name` / `e.payload`。
-- [wry](https://github.com/z2net/bffi-examples/tree/main/wry) - 由 Bun 驱动的 webview 窗口(GUI 绑定参考;见 [docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md))。
+- [wry](https://github.com/z2net/bffi-examples/tree/main/wry) - 由 Bun 驱动的 webview 窗口(GUI 绑定参考;见 [docs/BINDING-GUI.md](../../BINDING-GUI.md))。
 
 ## 9. 决策日志
 

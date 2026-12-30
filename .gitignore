@@ -11,6 +11,9 @@ node_modules/
 .bun/
 *.tsbuildinfo
 *.log
+# The emitter and pipeline rebuild local reference copies; packages/native/src holds the shipped files.
+/crates/bffi-native/.bffi/full.api.json
+/crates/bffi-native/.bffi/full.gen.ts
 # pattern-A platform packages are assembled artifacts (bffi pack)
 packages/native/platform/
 /platform/

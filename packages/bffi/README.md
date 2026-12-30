@@ -1,9 +1,54 @@
 # @z2net/bffi
 
-ABI and schema v1 are the default stability candidate in the 0.x series.
-For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum. See [release gates](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/CI-CD.md#candidate-evidence).
+Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
-**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Regenerate wrappers with the matching CLI and loader. Generated and generic APIs check the ABI before use. Release classes, iterators and APIs with `using`. API disposal requests cancellation. Continue pumping the owning event loop until outstanding promises settle. Libraries without `bffi_stream_set_wake_v2` use polling.
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
+
+Use the local package or its staged tarball. For an explicitly built
+fast-1 image (ABI 2, schema and wire 4, error version 3) call `load(source, path, { profile: "fast-1" })`. Keep the
+matching descriptor and binary together. Never retry with another profile.
+
+## Full-1 loader
+
+Read the canonical file as text. Use `generate(source)` for a typed module
+exporting `Api`, `Types`, `contract` and `load(path)`. The generic interface
+uses dynamic members. For example, given trusted reference paths:
+
+```ts
+import { load, manageSession } from "@z2net/bffi";
+const source = await Bun.file(descriptorPath).text();
+const api = load(source, libraryPath);
+const session = manageSession(api);
+try {
+  session.run(a => {
+    if (typeof a.add !== "function") throw new Error("missing add");
+    console.log(a.add(20, 22));
+  });
+} finally {
+  while (await session.close({ pump: api.pump, timeoutMs: 500 }) !== "closed") {
+    await Bun.sleep(10);
+  }
+}
+```
+
+Drain on the original owner. Disposal alone requests close. Keep Worker
+handoffs destination-bound. An expired Weak upgrades to null and a stale
+ticket fails. Use sync iteration only for iter, async iteration for
+pull/push. Require explicit trust for plugin builds.
+
+## Legacy API and earlier experimental profiles
+
+Use `@z2net/bffi/legacy` for createApi, renderModule and inspect.
+The following v1 examples assume config `abi: 1` and CLI `--abi 1`.
 
 Bun-only typed loader and build pipeline for
 [bffi-rs](https://github.com/z2net/bffi-rs) native modules. You write
@@ -24,11 +69,10 @@ Rust crate  ──cargo build──►  cdylib (.dll/.so/.dylib)
   [Version gate](#11-the-version-gate)); no Node.js or Deno support.
 - **Zero runtime dependencies.** Everything is built on `bun:ffi`,
   `Bun.file`/`Bun.write`, `Bun.resolveSync` and standard Web APIs.
-- License: MIT ([LICENSE](./LICENSE)).
+- License: MIT ([LICENSE](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/bffi/LICENSE)).
 
-```sh
-bun add @z2net/bffi
-```
+For 0.3.0, use the local workspace until publication. See the
+[checkout example](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/README.md#getting-started).
 
 The quickest possible look - the [sqlite
 example](https://github.com/z2net/bffi-examples/tree/main/sqlite):
@@ -48,7 +92,7 @@ that arrow chain.
 
 ## 1. The mental model
 
-The framework splits a native module into **two artifacts plus one
+In ABI 1 the framework splits a native module into **two artifacts plus one
 config**:
 
 | Artifact | Producer | Consumer |
@@ -97,8 +141,8 @@ const api: Api = await bffi({ config: ".bffi/bffi.json" });
    WITHOUT the `catch_unwind` boundary - panics abort and are easy to
    debug; release shims convert panics into `ErrorCode::Panic`).
 3. **Read + validate the loader JSON** (`.bffi/bffi.api.json` by
-   default; configurable through `files[0]`). Schema version
-   mismatch (`bffi !== 1`) is a hard error.
+   default; configurable through `files[0]`). This legacy example expects descriptor schema 1.
+   Full-1 requires schema 3 and fast-1 requires schema 4.
 4. **Generate `.bffi/api.gen.ts`** - a deterministic render of the
    schema (fixed header, LF endings, canonicalized field order; the
    write is SKIPPED when byte-identical so module caches stay warm).
@@ -116,7 +160,9 @@ Live walkthrough:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `bffi` | `1` | schema version - hard requirement |
+| `bffi` | `1` | Required config version for every descriptor schema |
+| `abi` | `1` or `2` | Defaults to 2. Set 1 for legacy JSON and `createApiFromJson`. |
+| `profile` | `"full-1"` or `"fast-1"` | ABI 2 only. Defaults to full-1. Must match the image and descriptor. |
 | `version` | string | the stack version (informational) |
 | `module` | string | module name; lands in the generated file header and the schema |
 | `os` | `"auto" \| "win32" \| "linux" \| "darwin"` | binary-resolution override (`auto` = running platform) |
@@ -128,19 +174,20 @@ Live walkthrough:
 | `crate.binary` | string | cdylib base name WITHOUT extension/lib prefix (`bffi_mylib`) |
 | `crate.targetDir` | string? | target dir relative to the project root; default `<crate.dir>/target`; shared workspaces can point to their target dir |
 | `crate.emitJsonBin` | string? | Cargo binary to run after build; receives the absolute loader JSON output path as its first argument. Omit for a custom `build.rs` workflow. |
-| `features` | object? | which built-in export groups the crate actually expands: `runtime` (default true), `callbacks` (opt-in), `async` and `stream` (inferred from descriptors unless configured) - **must match the `*_abi!()` macros the crate expands**, because `bun:ffi` throws at dlopen on any declared-but-missing symbol |
+| `features` | object? | Legacy ABI 1 built-in export groups the crate actually expands: `runtime` (default true), `callbacks` (opt-in), `async` and `stream` (inferred from descriptors unless configured) - **must match the `*_abi!()` macros the crate expands**, because `bun:ffi` throws at dlopen on any declared-but-missing symbol |
 | `generate.apiGen` / `generate.outFile` | boolean / string | codegen on/off (default on) and the output file (`api.gen.ts`) |
+| `generate.runtime` | string | Override the runtime module imported by generated code |
 | `files` | string[] | the working files inside `.bffi` (`[bffi.api.json, api.gen.ts]`); `files[0]` is the loader JSON the pipeline reads |
 | `libraryPath` | string \| null | explicit dlopen path - skips resolution entirely (tests, prebuilt platform packages) |
 
 A real config:
-[sqlite/.bffi/bffi.json](https://github.com/z2net/bffi-examples/tree/main/sqlite/.bffi/bffi.json).
+[sqlite/.bffi/bffi.json](https://github.com/z2net/bffi-examples/blob/main/sqlite/.bffi/bffi.json).
 
 ## 4. How ONE call crosses the boundary
 
 Take `#[bffi] pub fn open(path: &str) -> Result<u64, SqliteError>`
 (the sqlite example,
-[lib.rs](https://github.com/z2net/bffi-examples/tree/main/sqlite/src/lib.rs)).
+[lib.rs](https://github.com/z2net/bffi-examples/blob/main/sqlite/src/lib.rs)).
 The macro generates the shim `bffi_open(path_ptr: *const c_char,
 __ret: *mut u64) -> u32`; the loader generates the JS wrapper. A call
 then flows:
@@ -210,7 +257,7 @@ and enum entry (explicit instantiations included):
 `export type Shape = TsOf<"Shape", typeof moduleJson>;` - import the
 exact type instead of digging through parameter introspection.
 
-## 5. The runtime exports every crate must expand
+## 5. Runtime exports for legacy crates
 
 The crate (not this package!) expands `bffi_build::bffi_runtime_abi!()`,
 which emits the ten symbols the loader needs on EVERY module:
@@ -324,9 +371,9 @@ Subtleties worth knowing:
   (`ErrorCode::Timeout = 15`), and the callback executes on the JS
   thread during the pump. This is how GUI-library handlers (wry et
   al.) reach JavaScript - see
-  [docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md)
+  [docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/BINDING-GUI.md)
   and `bffi::invoke_wait` in
-  [CALLING-CONVENTION.md section 9.1](https://github.com/z2net/bffi-rs/blob/main/crates/bffi/CALLING-CONVENTION.md).
+  [CALLING-CONVENTION.md section 9.1](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi/CALLING-CONVENTION.md).
 - **Revocation while waiting is safe.** `invoke_wait` re-checks the
   handle inside the marshal job: a revoked handle surfaces as
   `InvalidHandle` through the slot, never a dead-pointer call.
@@ -355,7 +402,7 @@ Observe promise rejections before requesting shutdown. On the owner thread,
 `await session.close({ pump, timeoutMs: 500 })` drains with the supplied
 nonblocking pump. After `pending` or `timeout` keep the isolate alive and
 retry. `closed` covers tracked JS resources only. The library stays loaded.
-Dispose class instances separately. See [session ownership](https://github.com/z2net/bffi-rs/blob/dev/main/docs/SESSION-LIFECYCLE.md).
+Dispose class instances separately. See [session ownership](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/SESSION-LIFECYCLE.md).
 
 ## 10. Platform packages (napi-rs style)
 
@@ -364,6 +411,8 @@ Prebuilt binaries ship as per-platform npm packages, napi-rs style:
 ```
 @scope/mylib                          (pure TS; pins every platform below EXACTLY in optionalDependencies)
 @scope/mylib-win32-x64-msvc           (bffi_mylib.dll;        os: win32,  cpu: x64)
+@scope/mylib-win32-arm64-msvc         (bffi_mylib.dll;        os: win32,  cpu: arm64)
+@scope/mylib-linux-arm64-musl         (libbffi_mylib.so;      os: linux,  cpu: arm64, libc: musl)
 @scope/mylib-linux-x64-gnu            (libbffi_mylib.so;      os: linux,  cpu: x64,  libc: glibc)
 @scope/mylib-linux-x64-musl           (libbffi_mylib.so;      os: linux,  cpu: x64,  libc: musl)
 @scope/mylib-linux-arm64-gnu          (libbffi_mylib.so;      os: linux,  cpu: arm64, libc: glibc)
@@ -377,28 +426,28 @@ not break the install). Resolution:
 
 ```ts
 import { resolvePlatformBinary } from "@z2net/bffi";
-const path = await resolvePlatformBinary("@scope/mylib", { binary: "bffi_mylib" });
+const path = await resolvePlatformBinary("@scope/mylib", { abi: 2, binary: "bffi_mylib" });
 // Bun.resolveSync("@scope/mylib-<triple>", from) -> entry's directory
 // -> <dir>/[lib]<binary>.<ext>                   (the ARTIFACT CONVENTION)
 ```
 
-- the triple of the running platform: `win32-x64` -> `win32-x64-msvc`,
-  `linux-x64` -> `linux-x64-gnu` (`libc: "musl"` swaps the suffix),
-  `darwin-arm64` -> `darwin-aarch64`, `darwin-x64` -> `darwin-x64`;
+- Pass `abi: 2` for strict platform integrity and automatic Linux libc
+  detection. Omitting both ABI and profile on this low-level resolver
+  retains legacy behavior. For fast-1 include `profile: "fast-1"`.
 - the binary INSIDE the platform package follows the artifact
   convention `[lib]<binary>.<ext>` - `bffi pack`
-  ([@z2net/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli))
+  ([@z2net/bffi-cli](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/bffi-cli/README.md))
   renames the cdylib accordingly;
 - direct `resolvePlatformBinary` calls default to `process.cwd()`. Pass
   `from: import.meta.dir` in a package that owns the optional dependency,
-  as the reference `createNative()` does. Linux defaults to GNU even with
-  `libc: "auto"`. Select musl explicitly when needed.
+  as the reference `createNative()` does. Legacy ABI 1 defaults to GNU even with
+  `libc: "auto"`. Select musl explicitly when needed. ABI 2 detects mapped libc on Linux and requires an explicit choice on ambiguity.
 - If resolution fails, check the package name, lookup directory, pinned
   version and optional dependency settings. Compare a clean install before
   updating a lockfile that omits the platform package.
 
-A published, installable reference:
-[packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native)
+See the reference package layout in
+[packages/native](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/native/README.md)
 (`@z2net/bffi-native` + eight platform packages).
 
 ## 11. The version gate
@@ -410,7 +459,7 @@ The comparison is numeric (so `1.10.0` > `1.4.2`) and intentionally
 avoids `Bun.semver` (which postdates the older runtimes the gate
 rejects). The CLI prints the same message and exits `2`.
 
-## 12. Subtle rules worth memorizing
+## 12. Legacy ABI 1 rules
 
 1. **Every result crosses via an out-parameter**; the C return is
    always the status. A declared arity mismatch at the JS call site
@@ -440,7 +489,10 @@ rejects). The CLI prints the same message and exits `2`.
 
 ```
 src/
-├── index.ts      the 1:1 re-export of all barrels + the version gate
+├── index.ts      public facade and version gate
+├── inspect/      contract inspection               -> "@z2net/bffi/inspect"
+├── legacy.ts     ABI 1 helpers                      -> "@z2net/bffi/legacy"
+├── plugin/       trusted Bun builds                 -> "@z2net/bffi/plugin"
 ├── runtime/      wire codec, error drain, buffers, wrapTask/pumpUntil,
 │                 callback helpers, streams, dispose, version gate
 │                                                       -> "@z2net/bffi/runtime"
@@ -475,9 +527,9 @@ building, resolution and the API factory over a mock symbol table.
   - typed errors with user codes (`e.code` / `e.name` / `e.payload`);
 - [wry](https://github.com/z2net/bffi-examples/tree/main/wry)
   - a webview window driven from Bun - the GUI-binding reference
-    ([docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md)).
+    ([docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/BINDING-GUI.md)).
 
-## Native error diagnostics
+## Legacy ABI 1 native error diagnostics
 
 The JS type `BffiNativeError` extends `Error` structurally. Check the
 optional `code`, variant `name`, `payload` and `nativeStack` after narrowing
@@ -495,14 +547,14 @@ Avoid logging them wholesale.
 explicitly executes a trusted cdylib against the first schema. The v1
 manifest contains ABI and TypeScript metadata. Rust signatures are absent.
 Read `comparison?.structuredChanges` for classified differences. See the
-[inspector contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/ABI-INSPECTOR.md).
+[inspector contract](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/ABI-INSPECTOR.md).
 
-For the separate [experimental static contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/SCHEMA-V2.md),
+For the separate [experimental static contract](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/SCHEMA-V2.md),
 seal the Rust body with `sealContractV2` and read it with `inspectV2`.
-This API rejects a library argument. CLI inspection defaults to v1.
+This API rejects a library argument. Use --abi 1 for legacy CLI inspection.
 Use `bffi inspect --v2 module.json --json` for a bounded-1 manifest.
 Only pass `--library` for a trusted local binary. The optional
-[registry-v1 snapshots](https://github.com/z2net/bffi-rs/blob/dev/main/docs/RUNTIME-DIAGNOSTICS.md)
+[registry-v1 snapshots](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/RUNTIME-DIAGNOSTICS.md)
 require a live owner and a library exporting the companion.
 For additional observations open the owner with `diagnostics: "activity-v1"`
 and call `runtimeSnapshot({ api, activity: true, memory: false })`. Native
@@ -510,7 +562,7 @@ poll counts require a live companion. Loader counts cover registered Rust
 handlers and delivered errors only. Missing native counts remain unavailable.
 
 For a trusted local library implementing the separate
-[bounded-1 profile](https://github.com/z2net/bffi-rs/blob/dev/main/docs/RUNTIME-V2.md),
+[bounded-1 profile](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/RUNTIME-V2.md),
 use `inspectRuntimeV2`, `loadRuntimeV2` or `renderRuntimeV2` from the package
 root. The original aggregation accepts one u64 bigint, returns u32 numbers and
 supports one error family with positional u64 fields. A pull stream can
@@ -526,7 +578,7 @@ context. Retry `"pending"` or `"timeout"` on the owning isolate. The shared
 executor keeps running. Old libraries reject the explicit option. The
 manifest digest does not advertise these symbols.
 
-For the alternative [typed aggregation](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md),
+For the alternative [typed aggregation](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/TYPE-SUPPORT.md),
 use `loadRuntimeV2(source, library, { typed: true })`. For managed calls
 include `typed: true` alongside `lifecycle` and `limit` in the same options.
 Generated `load` selects the typed form from the manifest and accepts
@@ -562,10 +614,14 @@ ship the generated library beside the bundle by default. Experimental
 `assetBase: "embedded"` targets trusted Linux x64 AOT builds on Bun 1.5.x.
 Install explicitly in a private directory and retire offline only after
 all readers exit. Only Bun 1.5.0 was exercised. Cargo may execute build
-scripts. See the [guide](https://github.com/z2net/bffi-rs/blob/dev/main/docs/BUN-PLUGIN.md).
+scripts. See the [guide](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/BUN-PLUGIN.md).
 
 bffi designates Bun 1.5.x as its LTS line for active development.
 Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
 from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
 legacy implementation or dependencies. These labels describe bffi policy
 and imply no upstream LTS designation or guarantee for untested versions.
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/FAST-1.md).

@@ -12,19 +12,13 @@
 
 </div>
 
-bffi designates Bun 1.5.x as its LTS line for active development.
-Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
-from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
-legacy implementation or dependencies. These labels describe bffi policy
-and imply no upstream LTS designation or guarantee for untested versions.
+bffi connects Rust libraries to [Bun](https://bun.sh) through `bun:ffi`
+and a thin C ABI. Define exports in Rust and generate a typed Bun client.
 
-**0.2.3 developer preview.** ABI and schema v1 are the stability candidate. Static schema v2 and the opt-in bounded-1 runtime remain experimental. Only load trusted native code. See the [roadmap](ROADMAP.md) and [CI checks](docs/CI-CD.md).
-
-Regenerate bindings after updating the loader. Both API factories check the ABI. Use `using` for classes, streams and the API. Dispose requests cancellation, so pump the owning loop until pending promises settle. Older binaries without revocable v2 wakes use polling.
-
-Binding framework for Bun - a napi-rs-equivalent for [Bun](https://bun.sh), built on `bun:ffi` and a thin C ABI. Written in Rust, bottom-up from small focused crates.
-
-See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md) for the project's engineering rules.
+**0.3.0 is an unpublished stable candidate.** Use the checkout for the
+[quick start](#getting-started). See [migration](#migrating-an-existing-binding)
+for 0.2.3 projects and [candidate evidence](docs/CI-CD.md#candidate-evidence)
+for results by commit.
 
 ## Documentation
 
@@ -36,7 +30,6 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 - [packages/bffi](packages/bffi) - `@z2net/bffi`: the typed loader + build pipeline (see its README)
 - [packages/bffi-cli](packages/bffi-cli) - `@z2net/bffi-cli`: the `bffi` CLI (init, inspect, build, check, doctor, codegen, pack, fetch)
 - [packages/native](packages/native) - `@z2net/bffi-native`: the reference native module (platform npm package family)
-- [bffi-examples](https://github.com/z2net/bffi-examples) - example modules, each doubling as an e2e suite (sqlite, records, streams, errors, async, event-loop, callbacks, workers, wry)
 - [LLM index](llm.txt) and [agent guide](llm.md) - entrypoints and links to the supported contracts
 - [SECURITY.md](SECURITY.md) - security policy
 - [CONTACT.md](CONTACT.md) - contacts
@@ -45,17 +38,19 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 
 | Surface | Current contract |
 | --- | --- |
-| ABI and manifest v1 | Default for generated and generic bindings. See the [type evidence](docs/TYPE-SUPPORT.md). |
+| full-1 | Default ABI 2. Schema and wire 3, E2. See [available types](docs/TYPE-SUPPORT.md#full-1-availability). |
+| [fast-1](docs/FAST-1.md) | Explicit ABI 2 profile, schema and wire 4, error version 3. Separate image. |
+| ABI and manifest v1 | Explicit legacy only. See the [type evidence](docs/TYPE-SUPPORT.md). |
 | Static schema v2, bounded-1, owner-v1 and E1 | Experimental. See [runtime negotiation](docs/RUNTIME-V2.md). |
 | Bun 1.5.x | Primary project line. CI pins 1.5.0. |
 | Bun 1.4.2–1.4.5 | Best effort. See the [runtime policy](docs/CI-CD.md#runtime-policy). |
 | Native packages | Eight build targets. Consult the [host acceptance procedure](scripts/distribution/README.md) for execution evidence. |
-| Worker and GUI | See [session lifecycle](docs/SESSION-LIFECYCLE.md) and the [interactive Wry procedure](scripts/distribution/README.md). |
+| Worker and GUI | See [session lifecycle](docs/SESSION-LIFECYCLE.md) and the [interactive Wry procedure](https://github.com/z2net/bffi-examples/tree/67be0253474f4147551a8887ca70490a50ee374c/wry/g5) (WebView2 NOT RUN, AppKit design only). |
 
 ## Requirements
 
 - [Bun](https://bun.sh) >= 1.4.2 (runtime floor; development, CI and release builds use **Bun 1.5.0**).
-- Rust 1.98.0 (pinned via `rust-toolchain.toml`; rustup installs it automatically)
+- Rust 1.88.0 minimum for source builds. Development pins 1.98.0 via `rust-toolchain.toml`. Prebuilt packages require no Rust.
 - bash (for the commit-msg hook; preinstalled on macOS/Linux, Git Bash on Windows)
 
 `bun:ffi` is experimental in Bun itself. Load only native libraries you trust; a native ABI violation can terminate the host process. See [CI & releases](docs/CI-CD.md) and [the Bun 1.5 release notes](https://bun.com/blog/bun-v1.5).
@@ -64,91 +59,110 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 
 | Part | Purpose |
 | ---- | ------- |
-| `crates/bffi` | **The published crate** ([crates.io/crates/bffi](https://crates.io/crates/bffi)): the whole stack as feature-gated modules + the facade + macros re-exports |
-| `crates/bffi-macros` | The proc-macro crate ([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)): `#[bffi]`, `#[bffi_async]`, `#[bffi_class]`, `#[bffi_impl]`, `#[bffi_constructor]` |
-| `crates/bffi-native` | The reference cdylib (`add`/`shout`/`version` + runtime ABI); source of the `@z2net/bffi-native` platform package family |
+| `crates/bffi` | The Rust facade ([crates.io/crates/bffi](https://crates.io/crates/bffi)): the whole stack as feature-gated modules + the facade + macros re-exports |
+| `crates/bffi-macros` | The proc-macro crate ([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)): `#[bffi_export]`, `bffi_module!`, legacy `#[bffi]`, `#[bffi_async]`, `#[bffi_class]`, `#[bffi_impl]`, `#[bffi_constructor]` |
+| `crates/bffi-native` | The reference cdylib (`add`/`shout`/`version`/`roundtrip` + runtime ABI); source of the `@z2net/bffi-native` platform package family |
 | `packages/bffi` | Bun-only JS integration package: config, full pipeline (build → json → api.gen), typed loader (npm: `@z2net/bffi`) |
 | `packages/bffi-cli` | The `bffi` CLI: init, inspect, build, codegen, pack, fetch, check, doctor (npm: `@z2net/bffi-cli`) |
 
 ## Getting started
 
-In a Bun project, install the loader and local CLI.
+**Publication pending.** Use this checkout for 0.3.0. From its root, run
+`bun install --frozen-lockfile --ignore-scripts` and `bun run build:native`.
+Save this example as `demo.ts` at the root and run `bun demo.ts` on Linux.
+It imports the local entry point of `@z2net/bffi-native` (full-1, ABI 2)
+with your own trusted build.
+An explicit path bypasses platform package selection and digest checks.
 
-```sh
-bun add @z2net/bffi
-bun add -d @z2net/bffi-cli
-bun bffi init
-bun bffi build
-bun bffi check
+```ts
+import { manageSession } from "@z2net/bffi";
+import { createNative } from "./packages/native/src/index.ts";
+
+const api = await createNative("./target/release/libbffi_native.so");
+const session = manageSession(api);
+try {
+  session.run(a => console.log(a.add(20, 22), a.version())); // 42 0.3.0
+} finally {
+  while (await session.close({ pump: api.pump, timeoutMs: 500 }) !== "closed") {
+    await Bun.sleep(10);
+  }
+}
 ```
 
-For repository development see the [command table](docs/CONTRIBUTING.md#useful-commands).
-The build emits the reference cdylib, metadata and target/reference.gen.ts.
+For a new project with the exact 0.3.0 CLI and loader installed locally
+and the matching Rust crates available from a local source, run `bun bffi init`, `bun bffi build`, then `bun bffi check`.
+The scaffold uses `#[bffi_export]`, `bffi_module!`, sha2 and an exact
+facade dependency. See [reference regeneration](docs/CONTRIBUTING.md#reference-generation)
+for a checkout. Public registries do not supply this candidate.
 
-```sh
-bun install --frozen-lockfile
-bun run build
-bun run ci
-bun run test:native
+## Migrating an existing binding
+
+Use the candidate loader from a local checkout or a matching staged package.
+Keep the config version `bffi: 1`. Omit `abi` for full-1. To retain v1,
+set `abi: 1`, pass `--abi 1` to standalone CLI commands and keep the
+original `createApiFromJson` wrapper. Conflicts fail without automatic
+downgrade. Native initializers can run before the probe rejects a library.
+
+```ts
+import { load } from "@z2net/bffi";
+
+export async function openLegacy(json: string, library: string) {
+  return load(await Bun.file(json).text(), library, { abi: 1 });
+}
+
+export async function openFull(json: string, library: string) {
+  return load(await Bun.file(json).text(), library);
+}
 ```
 
-The internal modules (core, types, error, object, dts, build,
-callback, event-loop, async) live inside `crates/bffi/src/` as
-feature-gated modules - the published crate `bffi` is the single
-dependency covering the whole stack. The crates.io packages are
-published from this repository; see
-[crates/bffi](crates/bffi)
-and the [crates.io page](https://crates.io/crates/bffi).
+Keep the old wrapper with its original descriptor and binary. To switch,
+rebuild with `bffi_module!`, regenerate the wrapper and inspect the new
+contract. Review [E2 errors and value types](docs/TYPE-SUPPORT.md),
+including fixed lengths, NonZero bounds and bigint fields. Select
+[fast-1](docs/FAST-1.md) only with a separately built matching image.
+
+Each full-1 load creates an owner. Keep callbacks and the pump on that
+thread. A clone copies the Rust value, retain shares state and a weak
+upgrade can return null. Use a destination-bound handoff between Workers.
+End streams, revoke callbacks and pump admitted tasks until close returns
+`closed`. See [session lifecycle](docs/SESSION-LIFECYCLE.md) and
+[release notes](CHANGELOG.md).
 
 ## Generated TypeScript API
 
-The `#[bffi]` descriptors are the single source of truth: the crate's
-`emit-json` binary writes `.bffi/bffi.api.json` (schema v1) from the
-aggregated `ModuleDef`, and the `@z2net/bffi` pipeline does the rest -
-validate the manifest against the binary (ABI version + exports hash
-handshake runs BEFORE your first call), generate `.bffi/api.gen.ts`,
-resolve and `dlopen` the library. Deterministic bytes, safe to commit
-and diff.
-
-The generated factory emits one SPECIALIZED wrapper per function,
-method and field - the native symbol and the out-slot are hoisted,
-argument encoding and result decoding are inlined, and every
-signature is annotated against the embedded schema so `bun check` checks
-the generated file with the exact types you consume.
-
-This illustrative module exports a pump wrapper around `bffi::pump()` in addition to its application functions.
+Pass original canonical JSON text to `generate(source)`. The resulting
+module exports `contract`, `Api`, `Types` and `load(library)`. Generic
+`load(source, library)` uses the same dispatcher with dynamic members.
+The reference package wraps the generated loader in `createNative()`.
+Once built, its expected output below is 42, HELLO Bun!, 0.3.0 and pong.
 
 ```ts
-import { bffi, pumpUntil } from "@z2net/bffi";
-import type { Api } from "./.bffi/api.gen.ts";
+import { manageSession } from "@z2net/bffi";
+import { createNative } from "@z2net/bffi-native";
 
-using api: Api = await bffi();       // one call: build -> json -> gen -> dlopen
-api.add(1, 2);                       // number, typed; errors throw JS Errors
-using counter = new api.counter(10); // classes: FinalizationRegistry + release()
-await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_async]` -> Promise
-const sample = await pumpUntil(api.report(7n), () => api.pump()); // records: Promise<Report> / Sample / Sample[] | null
-
-// The dispose protocol (Bun executes `using` natively):
-{
-  using stream = api.numbers(10);    // streams release on dispose
-  // ...
-} // classes, callbacks and the Api itself dispose the same way
+// Requires a matching generated package and its verified platform binary.
+const api = await createNative();
+const session = manageSession(api);
+try {
+  session.run(a => {
+    const ticket = a.callbacks.bind("handler", text => text === "ping" ? "pong" : "unexpected");
+    try {
+      console.log(a.add(20, 22), a.shout("Bun"), a.version(), a.roundtrip(ticket));
+    } finally {
+      a.callbacks.revoke(ticket);
+    }
+  });
+} finally {
+  while (await session.close({ pump: api.pump, timeoutMs: 500 }) !== "closed") {
+    // In a host, report outstanding work and schedule another drain on this owner.
+    await Bun.sleep(10);
+  }
+}
 ```
 
-Composites cross the boundary as wire-encoded buffers, copy by
-default: `#[derive(BffiRecord)]` structs, `#[derive(BffiEnum)]`
-unit enums, `Vec<T>` sequences (including `Vec<Vec<u8>>`), and
-`Option<Record>` / `Option<Vec<T>>` returns rendering as
-`| null` (async: `Promise<Sample>`, `Promise<number[]>`).
-
-ABI v1 reads transient buffers with the pointer-based transport by default.
-With a rebuilt library and matching runtime and generated bindings, pass
-`{ bufferCopyRelease: true }` to `createApi(manifest, path, options)` or
-`createApiFromJson(path, options)` to select the two-call transport.
-Results are JS-owned in both modes. Turn the option off before rolling
-back the native binary. [Buffer lifetime and status contract](crates/bffi/CALLING-CONVENTION.md#5-runtime-exports-generated-by-bffi_runtime_abi)
-
 ## Typed errors
+
+The following macro example targets **legacy ABI 1**. Full-1 uses [E2](docs/WIRE-VALIDATION.md).
 
 Domain errors derive `BffiError` with stable user codes in the
 reserved range `0x1000..=0xFFFF`; the code replaces the framework
@@ -179,38 +193,26 @@ try {
 }
 ```
 
-The pipeline, its config (`.bffi/bffi.json`) and every subtlety are
-documented in
-[`packages/bffi`](packages/bffi);
-full worked examples live in
-[bffi-examples](https://github.com/z2net/bffi-examples).
-
 ## Examples
 
-The example modules live in their own repository,
-[bffi-examples](https://github.com/z2net/bffi-examples) - each one is
-a standalone crate there and doubles as an e2e suite against the
-published packages (the repo's CI runs the suites): sqlite (the full
-pipeline over rusqlite, the entry example), records, streams, errors,
-async, event-loop, callbacks, workers and wry.
-
-For explicit shutdown of a trusted module, see [session ownership](docs/SESSION-LIFECYCLE.md).
-Use `manageSession` to stop new calls and drain tracked deliveries on the owner thread.
+See the [pipeline and config](packages/bffi/README.md) and the standalone
+[bffi-examples](https://github.com/z2net/bffi-examples) suites. Check the
+example's dependency versions before following it with the candidate.
 
 ## Inspect, build and profile
 
-- `bun bffi inspect crates/bffi-native/.bffi/bffi.api.json --json` reads
+- `bun bffi inspect packages/native/src/bffi.api.json --json` reads
   metadata. Add `--compare other.json` for changes. Only `--library` loads
   a trusted local binary. The [inspector](docs/ABI-INSPECTOR.md) reports
-  structured changes and review hints. Schema v1 has no Rust source signatures.
+  structured changes. Inspect v1 outside ABI 2 projects with `--abi 1`.
 - For [experimental static metadata](docs/SCHEMA-V2.md), use `inspectV2`
   from `@z2net/bffi`. The static profile rejects native loading.
 - `bun bffi inspect --v2 --typed module.json --json` reads an exact
   [bounded-1 manifest](docs/ABI-INSPECTOR.md#experimental-bounded-1-report).
   Omit `--typed` for the fixed surface. Without `--library` the result is
   unchecked. A trusted probe verifies ABI, capabilities and contract hash.
-  It cannot authenticate the file. The default CLI reader remains v1.
-- [Runtime snapshots](docs/RUNTIME-DIAGNOSTICS.md) can request owner-scoped
+  It cannot authenticate the file. The default CLI reader expects full-1.
+- In bounded-1, [runtime snapshots](docs/RUNTIME-DIAGNOSTICS.md) can request owner-scoped
   class, task, stream and push wake counts with the optional `registry-v1`
   companion. Missing telemetry is reported as unavailable.
   Select `diagnostics: "activity-v1"` at owner creation and pass
@@ -232,7 +234,7 @@ Use `manageSession` to stop new calls and drain tracked deliveries on the owner 
   Pass `{ typed: true }` to `loadRuntimeV2`. Generated bindings select the
   form from the validated manifest. Each library exports one v2 aggregation.
   [Batched pull and bounded push](docs/TYPE-SUPPORT.md#batched-pull-and-bounded-push)
-  preserve item order. Any push binding requires `owner-v1` for both loaders
+  preserve item order. In bounded-1, push requires `owner-v1` for both loaders
   and an explicit pump. Each stream has one cooperative Rust iterator.
 - [Experimental owner classes](docs/TYPE-SUPPORT.md#experimental-async-methods-and-native-callables)
   support opt-in async methods on shared Rust receivers and synchronous
@@ -248,7 +250,7 @@ Use `manageSession` to stop new calls and drain tracked deliveries on the owner 
   directory. Stop all readers before offline retirement. See the
   [standalone lab](docs/BUN-STANDALONE-LAB.md) for the Bun 1.5.0 run.
 - [Rehearse package installation](scripts/distribution/README.md) against
-  pinned examples. Linux x64 GNU evidence covers eight console suites.
+  pinned examples. See [Linux results by commit](docs/CI-CD.md#candidate-evidence).
   Wry requires a separate interactive Windows run.
 - [Build the profiling fixture](scripts/profiling/README.md) and run
   `bun run profile --json` for schema 2 measurements. Use `--mode aot`
@@ -259,21 +261,8 @@ Use `manageSession` to stop new calls and drain tracked deliveries on the owner 
 
 ## Benchmarks
 
-JS boundary throughput of the reference library `bffi-native`,
-`add(1, 2)`, 1M calls per loader after a 50k warmup (`cargo build
---release -p bffi-native`, then `bun scripts/bench/bench.ts`),
-measured on a GitHub Actions ubuntu-latest runner:
-
-| Loader | Calls/s | vs specialized |
-| ------ | ------- | -------------- |
-| specialized (`api.gen.ts` via `createApiFromJson`) | ~172M | 1.00x |
-| generic (`createApi` over the same module JSON) | ~11M | 0.07x |
-
-The specialized codegen is the default since 0.1.3. Rust-side
-criterion benches for the wire codec and the handle registry live in
-`crates/bffi/benches/` (`cargo bench -p bffi`). The numbers come from
-the `bench` workflow (manual dispatch on GitHub Actions runners) -
-never from a maintainer's machine.
+Paired comparisons remain incomplete. GP has no passing result. The [measurement plan](docs/CI-CD.md#w17-performance)
+covers direct versus framed calls, pooling and batching. No speedup is established.
 
 ## Conventions
 
@@ -282,10 +271,14 @@ never from a maintainer's machine.
 - Pre-push runs the workspace tests.
 - CI selects jobs by changed paths. See [CI and releases](docs/CI-CD.md).
 
+## Diagnostics
+
+Run `bffi check --json --diff` to locate stale bindings without loading native code. In a trusted project, `bffi doctor` also checks Bun, Cargo and the source toolchain’s rustc. See [diagnostics](packages/bffi-cli/README.md#diagnostic-contract).
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](docs/FAST-1.md).
+
 ## License
 
 [MIT](LICENSE)
-
-## Diagnostics
-
-Run `bffi check --json --diff` to locate stale bindings without loading native code. In a trusted project, `bffi doctor` also checks Bun and Cargo. See [diagnostics](packages/bffi-cli/README.md#diagnostic-contract).

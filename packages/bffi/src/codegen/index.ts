@@ -6,3 +6,11 @@
 export * from "#bffi/codegen/schema.ts";
 export * from "#bffi/codegen/canonical.ts";
 export * from "#bffi/codegen/generate.ts";
+export {
+  parseFullContract,
+  parseFastContract,
+  type FastContract,
+  type FastProjection,
+  type FullContract,
+  type FullProjection,
+} from "./full.ts";

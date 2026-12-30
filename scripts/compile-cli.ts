@@ -31,7 +31,7 @@ const TARGETS: readonly CompiledTarget[] = [
   { triple: "linux-arm64", target: "bun-linux-arm64", exe: false },
   { triple: "linux-arm64-musl", target: "bun-linux-arm64-musl", exe: false },
   { triple: "darwin-x64", target: "bun-darwin-x64", exe: false },
-  { triple: "darwin-aarch64", target: "bun-darwin-aarch64", exe: false },
+  { triple: "darwin-aarch64", target: "bun-darwin-arm64", exe: false },
 ];
 
 const ROOT: string = import.meta.dir.replace(/[/\\]scripts$/, "");
@@ -70,7 +70,7 @@ function isMuslHost(): boolean {
 /** The triple of the machine running this script, in TARGETS terms. */
 function hostTriple(): string {
   const platform = process.platform === "win32" ? "windows" : process.platform;
-  const arch = process.arch === "x64" ? "x64" : "arm64";
+  const arch = platform === "darwin" && process.arch === "arm64" ? "aarch64" : process.arch;
   if (process.platform !== "linux") return `${platform}-${arch}`;
   return `${platform}-${arch}${isMuslHost() ? "-musl" : ""}`;
 }

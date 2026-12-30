@@ -1,48 +1,39 @@
 # bffi-rs
 
-ABI и схема v1 готовятся к стабилизации в серии 0.x. Профили v2 остаются экспериментальными и включаются явно. [CI](../../CI-CD.md) · [ABI](../../TYPE-SUPPORT.md)
-
 <div align="center">
 
 [![Bun](https://img.shields.io/badge/Bun-%3E%3D1.4.2-F472B6?logo=bun&logoColor=white)](https://bun.sh)
 [![Rust](https://img.shields.io/badge/Rust-1.98.0-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)](../../../LICENSE)
 [![GitHub Issues](https://img.shields.io/github/issues/z2net/bffi-rs)](https://github.com/z2net/bffi-rs/issues)
 [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/z2net/bffi-rs)](https://github.com/z2net/bffi-rs/pulls)
 
-[English](https://github.com/z2net/bffi-rs/blob/main/README.md) | **Русский** | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/README.md)
+[English](../../../README.md) | **Русский** | [简体中文](../zh-CN/README.md)
 
 </div>
 
-В bffi линия Bun 1.5.x обозначена LTS. Разработка, обязательный CI и выпуск
-используют 1.5.0. Bun 1.4.x начиная с 1.4.2 поддерживается по возможности
-(BE), без отдельной реализации. Это политика bffi.
+bffi связывает Rust и Bun через `bun:ffi` и тонкий C ABI.
 
-**Экспериментальная версия 0.x для разработчиков.** Минимальная версия Bun обозначает цель совместимости. Загружайте только доверенный код. См. [план развития](../../../ROADMAP.md) и [проверки CI](../../CI-CD.md).
-
-После обновления загрузчика заново сгенерируйте привязки. Обе фабрики проверяют ABI и подключают группы task и stream по описанию модуля. Используйте `using` для классов, потоков и API. Освобождение API запрашивает отмену задач. Вызывайте pump в потоке владельца до завершения обещаний. Символ `bffi_stream_set_wake_v2` гарантирует отзыв уведомлений при закрытии. Для старых библиотек используется опрос. CLI собирает вложенный крейт через его Cargo.toml, а check обнаруживает устаревшие привязки.
-
-Фреймворк привязок для Bun - аналог `napi-rs` для [Bun](https://bun.sh), построенный на `bun:ffi` и тонком C ABI. Написан на Rust, снизу вверх, из небольших специализированных крейтов.
-
-Архитектура описана в [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md), инженерные правила проекта - в [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md).
+0.3.0 — неопубликованный кандидат. По умолчанию выбран full-1 (ABI 2, схема 3, wire 3, E2).
+Минимальная версия Rust для сборки — 1.88.0. [Проверки по коммитам](../../CI-CD.md#candidate-evidence).
 
 ## Документация
 
-- [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) - архитектура и принятые решения
-- [crates/bffi/CALLING-CONVENTION.md](https://github.com/z2net/bffi-rs/blob/main/crates/bffi/CALLING-CONVENTION.md) - контракт C ABI (все пересечения границы, включая callback-экспорты)
-- [docs/CONTRIBUTING.md](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) - как вносить изменения (ветки, коммиты, PR)
-- [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) - правила для людей и ИИ-агентов
-- [packages/bffi](https://github.com/z2net/bffi-rs/blob/main/packages/bffi) - `@z2net/bffi`: типизированный лоадер + пайплайн сборки (подробности в его README)
-- [packages/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli) - `@z2net/bffi-cli`: CLI `bffi` (init, inspect, build, check, doctor, codegen, pack, fetch)
-- [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native) - `@z2net/bffi-native`: эталонный нативный модуль (семейство платформенных npm-пакетов)
+- [docs/DESIGN.md](../../DESIGN.md) - архитектура и принятые решения
+- [crates/bffi/CALLING-CONVENTION.md](../../../crates/bffi/CALLING-CONVENTION.md) - контракт C ABI (все пересечения границы, включая callback-экспорты)
+- [docs/CONTRIBUTING.md](../../CONTRIBUTING.md) - как вносить изменения (ветки, коммиты, PR)
+- [AGENTS.md](../../../AGENTS.md) - правила для людей и ИИ-агентов
+- [packages/bffi](../../../packages/bffi) - `@z2net/bffi`: типизированный лоадер + пайплайн сборки (подробности в его README)
+- [packages/bffi-cli](../../../packages/bffi-cli) - `@z2net/bffi-cli`: CLI `bffi` (init, inspect, build, check, doctor, codegen, pack, fetch)
+- [packages/native](../../../packages/native) - `@z2net/bffi-native`: эталонный нативный модуль (семейство платформенных npm-пакетов)
 - [bffi-examples](https://github.com/z2net/bffi-examples) - примеры-модули, каждый из них ещё и набор e2e-тестов (sqlite, records, streams, errors, async, event-loop, callbacks, workers, wry)
-- [SECURITY.md](https://github.com/z2net/bffi-rs/blob/main/SECURITY.md) - политика безопасности
-- [CONTACT.md](https://github.com/z2net/bffi-rs/blob/main/CONTACT.md) - контакты
+- [SECURITY.md](../../../SECURITY.md) - политика безопасности
+- [CONTACT.md](../../../CONTACT.md) - контакты
 
 ## Требования
 
 - [Bun](https://bun.sh) >= 1.4.2 (минимальная версия рантайма; разработка, CI и сборка релизов используют **Bun 1.5.0**).
-- Rust 1.98.0 (закреплён через `rust-toolchain.toml`; rustup установит его сам)
+- Для разработки закреплён Rust 1.98.0. Для готовых пакетов Rust не нужен.
 - bash (для хука commit-msg; предустановлен на macOS/Linux, на Windows - Git Bash)
 
 `bun:ffi` остаётся экспериментальным API самого Bun. Загружайте только доверенные нативные библиотеки. См. [CI/CD](../../CI-CD.md).
@@ -52,44 +43,50 @@ ABI и схема v1 готовятся к стабилизации в сери�
 | Часть | Назначение |
 | ---- | ------- |
 | `crates/bffi` | **Публикуемый крейт** ([crates.io/crates/bffi](https://crates.io/crates/bffi)): весь стек как feature-gated модули (core, types, error, object, dts, build, callback, event-loop, async) + фасад + реэкспорт макросов |
-| `crates/bffi-macros` | Proc-macro крейт ([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)): `#[bffi]`, `#[bffi_async]`, `#[bffi_class]`, `#[bffi_impl]`, `#[bffi_constructor]` |
-| `crates/bffi-native` | Эталонная cdylib (`add`/`shout`/`version` + рантайм ABI); источник семейства платформенных пакетов `@z2net/bffi-native` |
+| `crates/bffi-macros` | Proc-macro крейт ([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)): `#[bffi_export]`, `bffi_module!`, для ABI 1 — `#[bffi]`, `#[bffi_async]`, `#[bffi_class]`, `#[bffi_impl]`, `#[bffi_constructor]` |
+| `crates/bffi-native` | Эталонная cdylib (`add`/`shout`/`version`/`roundtrip` + рантайм ABI); источник семейства платформенных пакетов `@z2net/bffi-native` |
 | `packages/bffi` | Bun-only JS-пакет интеграции: конфиг, полный пайплайн (build → json → api.gen), типизированный лоадер (npm: `@z2net/bffi`) |
 | `packages/bffi-cli` | CLI `bffi`: init, inspect, build, codegen, pack, fetch, check, doctor (npm: `@z2net/bffi-cli`) |
 
 ## Быстрый старт
 
-В проекте Bun установите загрузчик и CLI через `bun add @z2net/bffi` и
-`bun add -d @z2net/bffi-cli`. Проверьте установку через `bun bffi --help`.
-Для Rust достаточно крейта `bffi` с нужными возможностями.
-
-Для разработки из корня репозитория используйте [таблицу команд](../../CONTRIBUTING.md#useful-commands).
-Сборка создаёт cdylib, метаданные и target/reference.gen.ts.
-
-```sh
-bun install --frozen-lockfile
-bun run build
-bun run ci
-bun run test:native
-```
-
-## Генерируемый типизированный API
-
-Дескрипторы `#[bffi]` - единственный источник истины: бинарник `emit-json` внутри крейта пишет `.bffi/bffi.api.json` (схема v1) из агрегированного `ModuleDef`, а пайплайн `@z2net/bffi` делает остальное - валидирует, генерирует `.bffi/api.gen.ts`, находит и `dlopen`-ит библиотеку. Байты детерминированы: файл можно коммитить и спокойно смотреть в diff.
-
-В этом примере модуль экспортирует собственную обёртку pump над `bffi::pump()`.
+Из корня репозитория на Linux выполните `bun install --frozen-lockfile --ignore-scripts`
+и `bun run build:native`. Сохраните пример в `demo.ts` и запустите `bun demo.ts`.
+Явный путь обходит проверку хеша пакета. Ожидаемый результат — `42 HELLO Bun! 0.3.0 pong`.
+Отзовите callback и вызывайте `close` с `pump` в потоке владельца до `closed`.
 
 ```ts
-import { bffi, pumpUntil } from "@z2net/bffi";
-import type { Api } from "./.bffi/api.gen.ts";
+import { manageSession } from "@z2net/bffi";
+import { createNative } from "./packages/native/src/index.ts";
 
-using api: Api = await bffi();       // один вызов: build -> json -> gen -> dlopen
-api.add(1, 2);                       // number, типизировано; ошибки бросают JS Error
-using counter = new api.counter(10); // классы: FinalizationRegistry + release()
-await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_async]` -> Promise
+const api = await createNative("./target/release/libbffi_native.so");
+const session = manageSession(api);
+try {
+  session.run(a => {
+    const ticket = a.callbacks.bind("handler", text => text === "ping" ? "pong" : "unexpected");
+    try {
+      console.log(a.add(20, 22), a.shout("Bun"), a.version(), a.roundtrip(ticket));
+    } finally {
+      a.callbacks.revoke(ticket);
+    }
+  });
+} finally {
+  while (await session.close({ pump: api.pump, timeoutMs: 500 }) !== "closed") {
+    await Bun.sleep(10);
+  }
+}
 ```
 
-Пайплайн, его конфигурация (`.bffi/bffi.json`) и все тонкости описаны в [`packages/bffi`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi); разобранные примеры живут в отдельном репозитории [bffi-examples](https://github.com/z2net/bffi-examples) - каждый пример это самостоятельный крейт и набор e2e-тестов против опубликованных пакетов (входной пример - [sqlite](https://github.com/z2net/bffi-examples/tree/main/sqlite), полный пайплайн поверх rusqlite).
+## Миграция с 0.2.3
+
+Версия конфигурации остаётся `bffi: 1`. Для v1 сохраните `createApiFromJson`,
+добавьте `abi: 1`, используйте `--abi 1` и `load(source, path, { abi: 1 })`
+с исходным текстом JSON. Для перехода на full-1 пересоберите библиотеку,
+описание и обёртку вместе. [Fast-1](../../FAST-1.md) требует отдельной
+сборки ABI 2 (схема и wire 4, версия ошибок 3) и `--profile fast-1`.
+Автоматического переключения нет. Загружайте только доверенные библиотеки.
+
+См. [типы и ресурсы](../../TYPE-SUPPORT.md#full-1-availability) и [генерацию](../../CONTRIBUTING.md#reference-generation).
 
 ## Конвенции
 
@@ -98,14 +95,14 @@ await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_asy
 - Pre-push запускает тесты workspace.
 - CI выбирает проверки по изменённым путям. См. [CI и выпуск](../../CI-CD.md).
 
-## Лицензия
-
-[MIT](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
-
 ## Диагностика
 
-Команда `bffi check --json --diff` покажет расхождения без загрузки библиотеки. В доверенном проекте `bffi doctor` проверит также Bun и Cargo. См. [описание диагностики](../../../packages/bffi-cli/README.md#diagnostic-contract).
+Команда `bffi check --json --diff` покажет расхождения без загрузки библиотеки. В доверенном проекте `bffi doctor` проверит также Bun, Cargo и rustc. См. [описание диагностики](../../../packages/bffi-cli/README.md#diagnostic-contract).
 
 `bun bffi inspect manifest.json` читает метаданные. Только явный `--library`
 загружает доверенную библиотеку. См. [плагин Bun](../../BUN-PLUGIN.md),
 [профилирование](../../../scripts/profiling/README.md) и [матрицу проверок](../../CI-CD.md#runtime-policy).
+
+## Лицензия
+
+[MIT](../../../LICENSE)

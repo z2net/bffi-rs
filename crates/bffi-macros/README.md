@@ -1,17 +1,64 @@
 # bffi-macros
 
-ABI and schema v1 are the default stability candidate in the 0.x series.
-For experimental profiles and their limits, see the [type evidence](https://github.com/z2net/bffi-rs/blob/dev/main/docs/TYPE-SUPPORT.md).
+## Writing a full-1 module
 
-**Experimental 0.x.** Development uses Bun 1.5.0 and Rust 1.98.0. Bun 1.4.2 is the runtime floor. Compatibility with 1.4.2–1.4.5 is best effort. Use matching versions of the facade, loader and CLI. Regenerate TypeScript when descriptors change. The loader checks ABI version, return slots and the supplied exports hash.
+For a project beside the candidate checkout, use local sources.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-1.98.0-DEA584?logo=rust&logoColor=white)](https://github.com/z2net/bffi-rs/blob/main/rust-toolchain.toml)
+```toml
+[dependencies]
+bffi = { path = "../bffi-rs/crates/bffi", version = "=0.3.0" }
+sha2 = "0.10"
+```
 
-The single ABI generator of [bffi-rs](https://github.com/z2net/bffi-rs/blob/main/README.md) -
+The facade pins its matching macros. A staged consumer needs both crates
+from the same build. For fast-1, explicitly set `profile = "fast-1",` in
+the aggregate and select that profile in the client (ABI 2, schema and
+wire 4, error version 3).
+Keep panic unwinding enabled for the release cdylib. Also emit an rlib
+so the project's emit-json binary can call `module_def::emit(&path)`.
+
+```rust
+use sha2::{Digest, Sha256};
+fn digest(input: &[u8]) -> [u8; 32] { Sha256::digest(input).into() }
+
+#[bffi::bffi_export]
+fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+
+bffi::bffi_module!(
+    module = "math", id = "math", sha256 = digest,
+    functions = [add], types = [], classes = [], callbacks = []
+);
+```
+
+This signature selects direct dispatch. Register classes with
+`#[bffi_export_class]`. Only declared shared classes can retain, downgrade
+and transfer. Keep borrowed inputs within a synchronous call. Drain owner
+work until close acknowledges cleanup.
+
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum. See [release gates](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/CI-CD.md#candidate-evidence).
+Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
+
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
+
+## Legacy macro guide (ABI 1)
+
+The following examples target earlier releases. Select ABI 1 explicitly.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639)](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-1.98.0-DEA584?logo=rust&logoColor=white)](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/rust-toolchain.toml)
+
+The single ABI generator of [bffi-rs](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/README.md) -
 the Bun-only native binding framework. The `#[bffi]` attribute macro owns everything that crosses
 the FFI boundary: no hand-written shims, no drift between the Rust signature and the generated C
-ABI (see [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md)).
+ABI (see [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/DESIGN.md)).
 
 The macro runs in the USER crate: the expansion lands wherever `#[bffi]` is used and names
 the `bffi` facade (`::bffi::{core,types,dts,object,build,r#async}`) in that crate's
@@ -31,18 +78,20 @@ those) and `Result<T, E>` through the err channel. Class declarations (`#[bffi_c
 
 | Module                                                        | Provides                                                         |
 | ------------------------------------------------------------- | ---------------------------------------------------------------- |
-| [`src/model.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/model.rs)     | `FnModel` - the parsed, validated function signature             |
-| [`src/mapping.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/mapping.rs) | Type classification and TypeScript name mapping                  |
-| [`src/errors.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/errors.rs)   | `MacroDiagnostic` - stable `E001`..`E004` compile-time codes     |
-| [`src/shim.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/shim.rs)       | `extern "C"` shim codegen under the boundary policy              |
-| [`src/meta.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/meta.rs)       | Const `bffi_meta_*` descriptor codegen for `bffi-dts`            |
-| [`src/class/`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/class)         | The `#[bffi_class]` / `#[bffi_impl]` family - constructor, `&self` methods, field getters, generated `release` (`E005`..`E008`) |
-| [`src/async_fn.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/async_fn.rs) | `#[bffi_async]` - async fn parsing and the spawn shim returning a task handle |
-| [`src/stream_fn.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/stream_fn.rs) | `#[bffi_stream]` - pull/push stream model and spawn shims (stream-table registration) |
-| [`src/derive.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/derive.rs)   | `#[derive(BffiRecord)]` / `#[derive(BffiEnum)]` - descriptors and wire encode/decode pairs |
-| [`src/instantiation.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/instantiation.rs) | `bffi_impl_wire!` - explicit instantiation of a local generic struct under a distinct wire name (`E016`) |
-| [`src/error_derive.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/error_derive.rs) | `#[derive(BffiError)]` - typed domain error enums with stable user codes (`E013`..`E014`) |
-| [`src/support/`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/src/support)     | Shared internals - `kind`, `classify`, `codegen`, `diagnostics`, `abi`, `paths`, `util` |
+| [`src/full.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/full.rs) | `#[bffi_export]` and `bffi_module!` for full-1 and opt-in fast-1 |
+| [`src/class/full.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/class/full.rs) | `#[bffi_export_class]` class declarations and receivers |
+| [`src/model.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/model.rs)     | `FnModel` - the parsed, validated function signature             |
+| [`src/mapping.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/mapping.rs) | Type classification and TypeScript name mapping                  |
+| [`src/errors.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/errors.rs)   | `MacroDiagnostic` - stable `E001`..`E004` compile-time codes     |
+| [`src/shim.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/shim.rs)       | `extern "C"` shim codegen under the boundary policy              |
+| [`src/meta.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/meta.rs)       | Const `bffi_meta_*` descriptor codegen for `bffi-dts`            |
+| [`src/class/`](https://github.com/z2net/bffi-rs/tree/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/class)         | The `#[bffi_class]` / `#[bffi_impl]` family - constructor, `&self` methods, field getters, generated `release` (`E005`..`E008`) |
+| [`src/async_fn.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/async_fn.rs) | `#[bffi_async]` - async fn parsing and the spawn shim returning a task handle |
+| [`src/stream_fn.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/stream_fn.rs) | `#[bffi_stream]` - pull/push stream model and spawn shims (stream-table registration) |
+| [`src/derive.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/derive.rs)   | `#[derive(BffiRecord)]` / `#[derive(BffiEnum)]` - descriptors and wire encode/decode pairs |
+| [`src/instantiation.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/instantiation.rs) | `bffi_impl_wire!` - explicit instantiation of a local generic struct under a distinct wire name (`E016`) |
+| [`src/error_derive.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/error_derive.rs) | `#[derive(BffiError)]` - typed domain error enums with stable user codes (`E013`..`E014`) |
+| [`src/support/`](https://github.com/z2net/bffi-rs/tree/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/src/support)     | Shared internals - `kind`, `classify`, `codegen`, `diagnostics`, `abi`, `paths`, `util` |
 
 ---
 
@@ -111,7 +160,7 @@ borrowed: it never outlives the call, so owned returns copy
 `ParamDef` - the `(ptr, len)` pair is ABI-level only.
 
 **Buffer returns (P2).** `String` / `Vec<u8>` / `CopiedBuf` / `Option` of these are
-copied into the [`bffi-build`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi/src/build)
+copied into the [`bffi-build`](https://github.com/z2net/bffi-rs/tree/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi/src/build)
 transient-buffer table; the shim returns a handle the JS side reads through the
 `bffi_buffer` / `bffi_buffer_length` pair and releases with `bffi_types_free`
 (the full ABI contract lives in that crate's CALLING-CONVENTION.md).
@@ -128,7 +177,7 @@ returns the matching `ErrorCode`; success returns `ErrorCode::Ok` and stores not
 
 `#[bffi]` takes one optional option:
 
-- `#[bffi]` - default: the expansion names the [`bffi`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi)
+- `#[bffi]` - default: the expansion names the [`bffi`](https://github.com/z2net/bffi-rs/tree/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi)
   facade namespaces (`::bffi::core`, `::bffi::types`, `::bffi::dts`,
   `::bffi::build`, `::bffi::r#async`), so a dependency on `bffi`
   alone suffices.
@@ -207,7 +256,7 @@ per record and enum entry), so consumers import the exact type directly.
 ## Diagnostics
 
 Rejections carry stable codes - do not renumber, the golden `.stderr` files in
-[`tests/ui`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/tests/ui) lock them:
+[`tests/ui`](https://github.com/z2net/bffi-rs/tree/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/tests/ui) lock them:
 
 | Code   | Meaning                                                          |
 | ------ | ---------------------------------------------------------------- |
@@ -227,13 +276,13 @@ error: bffi[E002]: unsupported type `Vec < u8 >` for parameter `data`
 ```
 
 This is the compile-time counterpart of the runtime `BffiError` scheme
-(code + message + source, in [`bffi-core`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi/src/core));
-mapping runtime errors to JS is [`bffi-error`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi/src/error)'s
+(code + message + source, in [`bffi-core`](https://github.com/z2net/bffi-rs/tree/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi/src/core));
+mapping runtime errors to JS is [`bffi-error`](https://github.com/z2net/bffi-rs/tree/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi/src/error)'s
 job - the macro never depends on it.
 
 ## Requirements on the user crate
 
-- Default: a dependency on the [`bffi`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi)
+- Default: a dependency on the [`bffi`](https://github.com/z2net/bffi-rs/tree/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi)
   facade - the expansion names `::bffi::core`, `::bffi::types`,
   `::bffi::dts`, and `::bffi::build` (plus `::bffi::r#async` for
   `#[bffi_async]`), which the facade re-exports.
@@ -253,10 +302,10 @@ job - the macro never depends on it.
 In a downstream crate, depend on [`bffi`](https://crates.io/crates/bffi)
 (the facade re-exports these macros) and annotate plain functions;
 render `.d.ts` from the descriptors (as in
-[`tests/descriptor.rs`](https://github.com/z2net/bffi-rs/blob/main/crates/bffi-macros/tests/descriptor.rs)):
+[`tests/descriptor.rs`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/crates/bffi-macros/tests/descriptor.rs)):
 
 ```rust
-use bffi::dts::{FunctionDef, ModuleDef};
+use bffi::{FunctionDef, ModuleDef};
 
 #[bffi::bffi]
 /// Adds two numbers.
@@ -272,14 +321,25 @@ fn greet(who: &str) -> u32 {
 
 static FNS: &[FunctionDef] = &[bffi_meta_add::FUNCTION, bffi_meta_greet::FUNCTION];
 
-let rendered = bffi::dts::render(&ModuleDef { name: "math", fns: FNS });
+fn main() {
+    let module = ModuleDef {
+        name: "math",
+        fns: FNS,
+        classes: &[],
+        records: &[],
+        enums: &[],
+        errors: &[],
+    };
+    let rendered = bffi::render(&module);
+    println!("{rendered}");
+}
 // /** Adds two numbers. */
 // export function add(a: number, b: number): number;
 // export function greet(who: string): number;
 ```
 
 At runtime the JS side links `bffi_add` / `bffi_greet` through `bun:ffi` - the typed
-loader ships with the `bffi` crate and the `@z2net/bffi` npm package.
+loader ships in the `@z2net/bffi` npm package.
 
 ## Testing
 
@@ -316,13 +376,13 @@ facade:
 
 ## Requirements
 
-- Rust **1.98.0** (pinned workspace-wide via `rust-toolchain.toml`)
+- Rust **1.88.0** minimum. Development pins 1.98.0 via `rust-toolchain.toml`.
 - No Bun is needed to use or test this crate - no Bun e2e in P1, the shims are tested
   from Rust
 
 ## License
 
-MIT - see [LICENSE](https://github.com/z2net/bffi-rs/blob/main/LICENSE).
+MIT - see [LICENSE](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/LICENSE).
 
 ## Reading errors
 

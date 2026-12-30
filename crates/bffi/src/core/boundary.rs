@@ -61,13 +61,17 @@ where
 /// fixed description.
 #[must_use]
 pub fn panic_message(payload: &(dyn Any + Send)) -> String {
-    if let Some(message) = payload.downcast_ref::<&'static str>() {
-        return (*message).to_owned();
-    }
-    if let Some(message) = payload.downcast_ref::<String>() {
-        return message.clone();
-    }
-    "panic payload was not a string".to_owned()
+    panic_text(payload)
+        .unwrap_or("panic payload was not a string")
+        .to_owned()
+}
+
+// Let bounded error writers inspect the same strings without cloning the payload.
+pub(crate) fn panic_text(payload: &(dyn Any + Send)) -> Option<&str> {
+    payload
+        .downcast_ref::<&'static str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
 }
 
 /// Executes the body of an `extern "C"` function under the production

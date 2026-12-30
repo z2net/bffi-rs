@@ -1,10 +1,16 @@
 # Как внести вклад в bffi-rs
 
+Выполняйте [генерацию](../../CONTRIBUTING.md#reference-generation) через emit-json и reference.ts. Проверяйте оба файла в packages/native/src. target/reference.gen.ts относится к v1. Не меняйте эталоны и базу W16. Не ставьте тег RC.
+
+0.3.0 — неопубликованный кандидат. По умолчанию выбран full-1 (ABI 2, схема 3, wire 3, E2).
+Минимальная версия Rust для сборки — 1.88.0. [Проверки по коммитам](../../CI-CD.md#candidate-evidence).
+Для v1 сохраняйте `bffi: 1`, задавайте `abi: 1` и `--abi 1`. Загружайте только доверенные библиотеки. Автоматического отката нет.
+
 В bffi линия Bun 1.5.x обозначена LTS. Разработка, обязательный CI и выпуск
 используют 1.5.0. Bun 1.4.x начиная с 1.4.2 поддерживается по возможности
 (BE), без отдельной реализации. Это политика bffi.
 
-[English](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) | **[Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/CONTRIBUTING.md)** | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/CONTRIBUTING.md)
+[English](../../CONTRIBUTING.md) | **[Русский](CONTRIBUTING.md)** | [简体中文](../zh-CN/CONTRIBUTING.md)
 
 Спасибо за ваш интерес к внесению вклада.
 
@@ -13,9 +19,9 @@
 
 Пожалуйста, прочитайте также:
 
-- [DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/DESIGN.md) - архитектура и решения
-- [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/AGENTS.md) - правила для людей и AI-агентов
-- [CODE_OF_CONDUCT.md](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/CODE_OF_CONDUCT.md)
+- [DESIGN.md](DESIGN.md) - архитектура и решения
+- [AGENTS.md](AGENTS.md) - правила для людей и AI-агентов
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
 ---
 
@@ -42,7 +48,10 @@ bun install --frozen-lockfile
 ### Полезные команды
 
 Для разработки из корня репозитория используйте [таблицу команд](../../CONTRIBUTING.md#useful-commands).
-Сборка создаёт cdylib, метаданные и target/reference.gen.ts.
+`bun run build` собирает cdylib, запускает emit-json, проверяет файлы full-1
+в `packages/native/src` и создаёт `target/reference.gen.ts` для ABI 1.
+`bun run check:generated` проверяет JSON и TS пакета и старый JSON по Git,
+а с эталоном TS крейта сравнивает только результат ABI 1.
 
 ```sh
 bun run check
@@ -140,8 +149,7 @@ gitGraph
 
 - Теги имеют вид `v<semver>` (например, `v0.1.0`) и создаются **только на `main`** и только владельцем.
 - Теги **аннотированные** (`git tag -a v0.1.0 -m "..."`) и указывают на мерж-коммит `dev/main` → `main`.
-- Версия в `Cargo.toml` / `package.json` повышается в том же релизном мерже; мерж-коммит имеет вид `chore(release): v0.1.0`.
-- Пре-релизные теги (`v0.2.0-rc.1`) могут опционально ставиться на `dev/main` для промежуточных сборок.
+- До staging согласуйте версии Cargo и npm, lock-файлы и точные внутренние зависимости. Не ставьте тег кандидату.
 
 ---
 
@@ -189,7 +197,7 @@ gitGraph
 
 ## Кодекс поведения
 
-Будьте уважительны. См. [CODE_OF_CONDUCT.md](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/CODE_OF_CONDUCT.md).
+Будьте уважительны. См. [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 Травля, токсичное поведение или недобросовестные вклады не допускаются.
 

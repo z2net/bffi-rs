@@ -29,6 +29,7 @@ cp "$lab/build.ts.in" build.ts
 mkdir mixed
 cp -r "$fixture"/{Cargo.lock,src} mixed/
 cp "$fixture/mixed.rs" mixed/src/lib.rs
+cp "$fixture/emit-legacy.rs" mixed/src/bin/emit.rs
 rust=$(realpath "$package/../../crates/bffi")
 bun -e 'const input=await Bun.file(Bun.argv[1]).text(); await Bun.write("mixed/Cargo.toml",input.replace(JSON.stringify("../../../../../crates/bffi"),JSON.stringify(Bun.argv[2])))' "$fixture/Cargo.toml" "$rust"
 bun build.ts

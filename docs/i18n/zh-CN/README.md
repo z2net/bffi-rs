@@ -1,100 +1,89 @@
 # bffi-rs
 
-ABI 和 schema v1 是 0.x 系列的稳定候选接口。v2 配置仍为实验功能，需要显式启用。 [CI](../../CI-CD.md) · [ABI](../../TYPE-SUPPORT.md)
-
 <div align="center">
 
 [![Bun](https://img.shields.io/badge/Bun-%3E%3D1.4.2-F472B6?logo=bun&logoColor=white)](https://bun.sh)
 [![Rust](https://img.shields.io/badge/Rust-1.98.0-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white)](../../../LICENSE)
 [![GitHub Issues](https://img.shields.io/github/issues/z2net/bffi-rs)](https://github.com/z2net/bffi-rs/issues)
 [![GitHub Pull Requests](https://img.shields.io/github/issues-pr/z2net/bffi-rs)](https://github.com/z2net/bffi-rs/pulls)
 
-[English](https://github.com/z2net/bffi-rs/blob/main/README.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/README.md) | **简体中文**
+[English](../../../README.md) | [Русский](../ru/README.md) | **简体中文**
 
 </div>
 
-bffi 将 Bun 1.5.x 作为项目的 LTS 系列，开发、必需的 CI 和发布固定使用 1.5.0。
-Bun 1.4.x 从 1.4.2 起仅尽力兼容 (BE)，不维护独立实现。这是 bffi 自身的支持策略。
+bffi 通过 `bun:ffi` 和薄层 C ABI 连接 Rust 与 Bun。
 
-**实验性 0.x 开发者预览版。** Bun 最低版本表示兼容性目标。仅加载可信代码。参见[路线图](../../../ROADMAP.md)和 [CI/CD](../../CI-CD.md)。
-
-升级加载器后请重新生成绑定。两种工厂都检查 ABI，并根据描述符启用 task 和 stream。请使用 `using` 释放类实例、流和 API。释放 API 会请求取消任务。请在所属线程继续调用 pump，直到所有 Promise 完成。`bffi_stream_set_wake_v2` 支持关闭时撤销排队的唤醒。旧库使用轮询。CLI 通过嵌套 crate 的 Cargo.toml 构建，check 会检查生成文件是否过期。
-
-Bun 的绑定框架 - [Bun](https://bun.sh) 的 napi-rs 等价物,构建于 `bun:ffi` 与一层薄 C ABI 之上。用 Rust 编写,自底向上,由多个小而专一的 crate 组成。
-
-架构见 [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md),项目工程规则见 [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md)。
+0.3.0 是尚未发布的候选版本。默认使用 full-1（ABI 2、模式 3、wire 3、E2）。
+源码构建最低要求 Rust 1.88.0。参阅[各提交的验证结果](../../CI-CD.md#candidate-evidence)。
 
 ## 文档
 
-- [docs/DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) - 架构与决策
-- [crates/bffi/CALLING-CONVENTION.md](https://github.com/z2net/bffi-rs/blob/main/crates/bffi/CALLING-CONVENTION.md) - C ABI 契约(每一次跨界,含回调导出)
-- [docs/CONTRIBUTING.md](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) - 如何贡献(分支、提交、PR)
-- [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/AGENTS.md) - 面向人类与 AI 代理的工程规则
-- [packages/bffi](https://github.com/z2net/bffi-rs/blob/main/packages/bffi) - `@z2net/bffi`:类型化加载器 + 构建流水线(见其 README)
-- [packages/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli) - `@z2net/bffi-cli`:`bffi` CLI(init、inspect、build、check、doctor、codegen、pack、fetch)
-- [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native) - `@z2net/bffi-native`:参考原生模块(平台 npm 包家族)
+- [docs/DESIGN.md](../../DESIGN.md) - 架构与决策
+- [crates/bffi/CALLING-CONVENTION.md](../../../crates/bffi/CALLING-CONVENTION.md) - C ABI 契约(每一次跨界,含回调导出)
+- [docs/CONTRIBUTING.md](../../CONTRIBUTING.md) - 如何贡献(分支、提交、PR)
+- [AGENTS.md](../../../AGENTS.md) - 面向人类与 AI 代理的工程规则
+- [packages/bffi](../../../packages/bffi) - `@z2net/bffi`:类型化加载器 + 构建流水线(见其 README)
+- [packages/bffi-cli](../../../packages/bffi-cli) - `@z2net/bffi-cli`:`bffi` CLI(init、inspect、build、check、doctor、codegen、pack、fetch)
+- [packages/native](../../../packages/native) - `@z2net/bffi-native`:参考原生模块(平台 npm 包家族)
 - [bffi-examples](https://github.com/z2net/bffi-examples) - 示例模块,每一个同时也是一个 e2e 测试套件(sqlite、records、streams、errors、async、event-loop、callbacks、workers、wry)
-- [SECURITY.md](https://github.com/z2net/bffi-rs/blob/main/SECURITY.md) - 安全策略
-- [CONTACT.md](https://github.com/z2net/bffi-rs/blob/main/CONTACT.md) - 联系方式
+- [SECURITY.md](../../../SECURITY.md) - 安全策略
+- [CONTACT.md](../../../CONTACT.md) - 联系方式
 
 ## 环境要求
 
 - [Bun](https://bun.sh) >= 1.4.2(最低运行时版本; 开发、CI 和发布构建使用 **Bun 1.5.0**).
-- Rust 1.98.0(经 `rust-toolchain.toml` 锁定;rustup 会自动安装)
+- 开发固定使用 Rust 1.98.0。使用预编译包无需 Rust。
 - bash(commit-msg 钩子需要;macOS/Linux 预装,Windows 上为 Git Bash)
 
 ## 组件
 
 | 部分 | 用途 |
 | ---- | ------- |
-| `crates/bffi` | **已发布的 crate**([crates.io/crates/bffi](https://crates.io/crates/bffi)):整个技术栈作为 feature 门控模块(core、types、error、object、dts、build、callback、event-loop、async)+ 门面 + 宏再导出 |
-| `crates/bffi-macros` | proc-macro crate([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)):`#[bffi]`、`#[bffi_async]`、`#[bffi_class]`、`#[bffi_impl]`、`#[bffi_constructor]` |
-| `crates/bffi-native` | 参考 cdylib(`add`/`shout`/`version` + 运行时 ABI);`@z2net/bffi-native` 平台包家族的源头 |
+| `crates/bffi` | **Rust 门面 crate**([crates.io/crates/bffi](https://crates.io/crates/bffi)):整个技术栈作为 feature 门控模块(core、types、error、object、dts、build、callback、event-loop、async)+ 门面 + 宏再导出 |
+| `crates/bffi-macros` | proc-macro crate([crates.io/crates/bffi-macros](https://crates.io/crates/bffi-macros)):`#[bffi_export]`、`bffi_module!`，旧版 ABI 1 使用 `#[bffi]`、`#[bffi_async]`、`#[bffi_class]`、`#[bffi_impl]`、`#[bffi_constructor]` |
+| `crates/bffi-native` | 参考 cdylib(`add`/`shout`/`version`/`roundtrip` + 运行时 ABI);`@z2net/bffi-native` 平台包家族的源头 |
 | `packages/bffi` | 仅限 Bun 的 JS 集成包:配置、完整流水线(build → json → api.gen)、类型化加载器(npm: `@z2net/bffi`) |
 | `packages/bffi-cli` | `bffi` CLI:init、inspect、build、codegen、pack、fetch、check、doctor(npm: `@z2net/bffi-cli`) |
 
 ## 快速开始
 
-在 Bun 项目中运行 `bun add @z2net/bffi` 和 `bun add -d @z2net/bffi-cli`，
-然后用 `bun bffi --help` 验证安装。Rust 端使用 `bffi` 并启用所需特性。
-
-在仓库根目录开发时请参阅[命令表](../../CONTRIBUTING.md#useful-commands)。
-构建会生成 cdylib、元数据和 target/reference.gen.ts。
-
-```sh
-bun install --frozen-lockfile
-bun run build
-bun run ci
-bun run test:native
-```
-
-## 生成的 TypeScript API
-
-`#[bffi]` 描述符是唯一事实来源:crate 的 `emit-json` 二进制从聚合的
-`ModuleDef` 写出 `.bffi/bffi.api.json`(schema v1),其余步骤由
-`@z2net/bffi` 流水线完成 - 校验、生成 `.bffi/api.gen.ts`、解析并
-`dlopen` 动态库。逐字节确定,可放心提交与 diff。
-
-此示例假定模块还导出了调用 `bffi::pump()` 的 pump 函数。
+在 Linux 仓库根目录执行 `bun install --frozen-lockfile --ignore-scripts`
+和 `bun run build:native`。将示例保存为 `demo.ts`，运行 `bun demo.ts`。
+显式路径会跳过包摘要验证。预期输出为 `42 HELLO Bun! 0.3.0 pong`。
+撤销回调，在所属线程用 `pump` 重试 `close`，直到返回 `closed`。
 
 ```ts
-import { bffi, pumpUntil } from "@z2net/bffi";
-import type { Api } from "./.bffi/api.gen.ts";
+import { manageSession } from "@z2net/bffi";
+import { createNative } from "./packages/native/src/index.ts";
 
-using api: Api = await bffi();       // one call: build -> json -> gen -> dlopen
-api.add(1, 2);                       // number, typed; errors throw JS Errors
-using counter = new api.counter(10); // classes: FinalizationRegistry + release()
-await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_async]` -> Promise
+const api = await createNative("./target/release/libbffi_native.so");
+const session = manageSession(api);
+try {
+  session.run(a => {
+    const ticket = a.callbacks.bind("handler", text => text === "ping" ? "pong" : "unexpected");
+    try {
+      console.log(a.add(20, 22), a.shout("Bun"), a.version(), a.roundtrip(ticket));
+    } finally {
+      a.callbacks.revoke(ticket);
+    }
+  });
+} finally {
+  while (await session.close({ pump: api.pump, timeoutMs: 500 }) !== "closed") {
+    await Bun.sleep(10);
+  }
+}
 ```
 
-流水线、它的配置(`.bffi/bffi.json`)以及每一处细节都记录在
-[`packages/bffi`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi);
-完整的实战示例位于独立仓库
-[bffi-examples](https://github.com/z2net/bffi-examples) - 每个示例
-在那里都是独立的 crate,同时也是一个针对已发布包的 e2e 测试套件
-(入门示例是 [sqlite](https://github.com/z2net/bffi-examples/tree/main/sqlite),
-在 rusqlite 之上跑通完整流水线)。
+## 从 0.2.3 迁移
+
+配置版本保持 `bffi: 1`。旧项目保留 `createApiFromJson`，添加 `abi: 1`，
+使用 `--abi 1` 并将原始 JSON 文本传给 `load(source, path, { abi: 1 })`。
+迁移到 full-1 时一起重新生成库、描述文件和包装器。[Fast-1](../../FAST-1.md)
+需要单独构建 ABI 2 库（模式和 wire 4、错误版本 3），并指定 `--profile fast-1`。
+不会自动切换。只加载可信库。
+
+参阅[类型与资源](../../TYPE-SUPPORT.md#full-1-availability)及[生成步骤](../../CONTRIBUTING.md#reference-generation)。
 
 ## 约定
 
@@ -103,13 +92,13 @@ await pumpUntil(api.compute(21), () => api.pump());               // `#[bffi_asy
 - pre-push 运行 workspace 测试。
 - CI 根据变更路径选择检查。详见 [CI 与发布](../../CI-CD.md)。
 
-## 许可证
-
-[MIT](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
-
 ## 诊断
 
-运行 `bffi check --json --diff` 可定位过期的绑定，无需加载本机库。在可信项目中，`bffi doctor` 还会检查 Bun 和 Cargo。参阅[诊断说明](../../../packages/bffi-cli/README.md#diagnostic-contract)。
+运行 `bffi check --json --diff` 可定位过期的绑定，无需加载本机库。在可信项目中，`bffi doctor` 还会检查 Bun、Cargo 和 rustc。参阅[诊断说明](../../../packages/bffi-cli/README.md#diagnostic-contract)。
 
 `bun bffi inspect manifest.json` 默认仅读取元数据。仅在显式指定 `--library` 时加载可信库。
 参阅 [Bun 插件](../../BUN-PLUGIN.md)、[性能分析](../../../scripts/profiling/README.md)和[兼容性测试](../../CI-CD.md#runtime-policy)。
+
+## 许可证
+
+[MIT](../../../LICENSE)

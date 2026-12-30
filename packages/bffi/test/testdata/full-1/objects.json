@@ -1,0 +1,348 @@
+{
+  "body": {
+    "bffi": 3,
+    "abiVersion": 2,
+    "wireVersion": 3,
+    "errorVersion": 2,
+    "profile": "full-1",
+    "module": "objects",
+    "moduleId": "fixtures.objects",
+    "required": [
+      "async",
+      "bounded",
+      "callback-kinds",
+      "callbacks",
+      "classes",
+      "copy-release",
+      "error-frame",
+      "exclusive",
+      "instance-clone",
+      "instance-shared",
+      "instance-weak",
+      "owner",
+      "pool",
+      "typed-wire"
+    ],
+    "controls": [
+      "buffer_copy_release",
+      "buffer_free",
+      "buffer_length",
+      "call",
+      "callback_bind",
+      "callback_fail",
+      "callback_invoke",
+      "callback_revoke",
+      "close",
+      "exclusive_call",
+      "instance_clone",
+      "instance_downgrade",
+      "instance_export",
+      "instance_import",
+      "instance_retain",
+      "instance_revoke_export",
+      "lost",
+      "open",
+      "pool_acquire",
+      "pool_return",
+      "pump",
+      "release",
+      "snapshot",
+      "task_attach",
+      "task_cancel",
+      "task_discard",
+      "weak_release",
+      "weak_upgrade"
+    ],
+    "types": [],
+    "functions": [
+      {
+        "id": "roundtrip",
+        "name": "roundtrip",
+        "mode": "sync",
+        "params": [
+          {
+            "id": "handler",
+            "name": "handler",
+            "type": {
+              "kind": "handle",
+              "resource": "callback",
+              "targetId": "OnEvent"
+            },
+            "access": "value"
+          }
+        ],
+        "result": {
+          "kind": "utf8"
+        },
+        "failure": null,
+        "itemFailure": null,
+        "resource": "buffer",
+        "receiver": "none",
+        "route": "frame",
+        "batch": false
+      }
+    ],
+    "classes": [
+      {
+        "id": "Cloned",
+        "name": "Cloned",
+        "constructor": {
+          "id": "constructor",
+          "name": "constructor",
+          "mode": "sync",
+          "params": [],
+          "result": {
+            "kind": "handle",
+            "resource": "instance",
+            "targetId": "Cloned"
+          },
+          "failure": null,
+          "itemFailure": null,
+          "resource": "instance",
+          "receiver": "none",
+          "route": "frame",
+          "batch": false
+        },
+        "getters": [],
+        "methods": [
+          {
+            "id": "append",
+            "name": "append",
+            "mode": "sync",
+            "params": [
+              {
+                "id": "chunk",
+                "name": "chunk",
+                "type": {
+                  "kind": "bytes"
+                },
+                "access": "borrow-call"
+              }
+            ],
+            "result": {
+              "kind": "unit"
+            },
+            "failure": null,
+            "itemFailure": null,
+            "resource": "buffer",
+            "receiver": "write",
+            "route": "frame",
+            "batch": false
+          }
+        ],
+        "release": "release",
+        "flavor": "instance",
+        "ownership": "local",
+        "clone": true,
+        "pool": null
+      },
+      {
+        "id": "Decoder",
+        "name": "Decoder",
+        "constructor": {
+          "id": "constructor",
+          "name": "constructor",
+          "mode": "sync",
+          "params": [],
+          "result": {
+            "kind": "handle",
+            "resource": "instance",
+            "targetId": "Decoder"
+          },
+          "failure": null,
+          "itemFailure": null,
+          "resource": "instance",
+          "receiver": "none",
+          "route": "frame",
+          "batch": false
+        },
+        "getters": [
+          {
+            "id": "size",
+            "name": "size",
+            "mode": "sync",
+            "params": [],
+            "result": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "failure": null,
+            "itemFailure": null,
+            "resource": "buffer",
+            "receiver": "read",
+            "route": "frame",
+            "batch": false
+          }
+        ],
+        "methods": [],
+        "release": "release",
+        "flavor": "instance",
+        "ownership": "local",
+        "clone": false,
+        "pool": {
+          "capacity": 4,
+          "maxBytes": 1048576
+        }
+      },
+      {
+        "id": "Shared",
+        "name": "Shared",
+        "constructor": {
+          "id": "constructor",
+          "name": "constructor",
+          "mode": "sync",
+          "params": [],
+          "result": {
+            "kind": "handle",
+            "resource": "instance",
+            "targetId": "Shared"
+          },
+          "failure": null,
+          "itemFailure": null,
+          "resource": "instance",
+          "receiver": "none",
+          "route": "frame",
+          "batch": false
+        },
+        "getters": [],
+        "methods": [],
+        "release": "release",
+        "flavor": "instance",
+        "ownership": "shared",
+        "clone": false,
+        "pool": null
+      },
+      {
+        "id": "SharedClone",
+        "name": "SharedClone",
+        "constructor": {
+          "id": "constructor",
+          "name": "constructor",
+          "mode": "sync",
+          "params": [],
+          "result": {
+            "kind": "handle",
+            "resource": "instance",
+            "targetId": "SharedClone"
+          },
+          "failure": null,
+          "itemFailure": null,
+          "resource": "instance",
+          "receiver": "none",
+          "route": "frame",
+          "batch": false
+        },
+        "getters": [],
+        "methods": [
+          {
+            "id": "fetchValue",
+            "name": "fetchValue",
+            "mode": "task",
+            "params": [],
+            "result": {
+              "kind": "scalar",
+              "repr": "u64"
+            },
+            "failure": null,
+            "itemFailure": null,
+            "resource": "task",
+            "receiver": "read",
+            "route": "frame",
+            "batch": false
+          }
+        ],
+        "release": "release",
+        "flavor": "async_owned",
+        "ownership": "shared",
+        "clone": true,
+        "pool": null
+      }
+    ],
+    "callbacks": [
+      {
+        "id": "Native",
+        "name": "Native",
+        "direction": "native",
+        "callKind": "mut",
+        "params": [
+          {
+            "id": "value",
+            "name": "value",
+            "type": {
+              "kind": "wire"
+            },
+            "access": "value"
+          }
+        ],
+        "result": {
+          "kind": "unit"
+        }
+      },
+      {
+        "id": "OnEvent",
+        "name": "OnEvent",
+        "direction": "js",
+        "callKind": "once",
+        "params": [
+          {
+            "id": "event",
+            "name": "event",
+            "type": {
+              "kind": "utf8"
+            },
+            "access": "value"
+          }
+        ],
+        "result": {
+          "kind": "utf8"
+        }
+      }
+    ]
+  },
+  "source": "{\"abiVersion\":2,\"bffi\":3,\"callbacks\":[{\"callKind\":\"mut\",\"direction\":\"native\",\"id\":\"Native\",\"name\":\"Native\",\"params\":[{\"access\":\"value\",\"id\":\"value\",\"name\":\"value\",\"type\":{\"kind\":\"wire\"}}],\"result\":{\"kind\":\"unit\"}},{\"callKind\":\"once\",\"direction\":\"js\",\"id\":\"OnEvent\",\"name\":\"OnEvent\",\"params\":[{\"access\":\"value\",\"id\":\"event\",\"name\":\"event\",\"type\":{\"kind\":\"utf8\"}}],\"result\":{\"kind\":\"utf8\"}}],\"classes\":[{\"clone\":true,\"constructor\":{\"batch\":false,\"failure\":null,\"id\":\"constructor\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"constructor\",\"params\":[],\"receiver\":\"none\",\"resource\":\"instance\",\"result\":{\"kind\":\"handle\",\"resource\":\"instance\",\"targetId\":\"Cloned\"},\"route\":\"frame\"},\"flavor\":\"instance\",\"getters\":[],\"id\":\"Cloned\",\"methods\":[{\"batch\":false,\"failure\":null,\"id\":\"append\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"append\",\"params\":[{\"access\":\"borrow-call\",\"id\":\"chunk\",\"name\":\"chunk\",\"type\":{\"kind\":\"bytes\"}}],\"receiver\":\"write\",\"resource\":\"buffer\",\"result\":{\"kind\":\"unit\"},\"route\":\"frame\"}],\"name\":\"Cloned\",\"ownership\":\"local\",\"pool\":null,\"release\":\"release\"},{\"clone\":false,\"constructor\":{\"batch\":false,\"failure\":null,\"id\":\"constructor\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"constructor\",\"params\":[],\"receiver\":\"none\",\"resource\":\"instance\",\"result\":{\"kind\":\"handle\",\"resource\":\"instance\",\"targetId\":\"Decoder\"},\"route\":\"frame\"},\"flavor\":\"instance\",\"getters\":[{\"batch\":false,\"failure\":null,\"id\":\"size\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"size\",\"params\":[],\"receiver\":\"read\",\"resource\":\"buffer\",\"result\":{\"kind\":\"scalar\",\"repr\":\"u32\"},\"route\":\"frame\"}],\"id\":\"Decoder\",\"methods\":[],\"name\":\"Decoder\",\"ownership\":\"local\",\"pool\":{\"capacity\":4,\"maxBytes\":1048576},\"release\":\"release\"},{\"clone\":false,\"constructor\":{\"batch\":false,\"failure\":null,\"id\":\"constructor\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"constructor\",\"params\":[],\"receiver\":\"none\",\"resource\":\"instance\",\"result\":{\"kind\":\"handle\",\"resource\":\"instance\",\"targetId\":\"Shared\"},\"route\":\"frame\"},\"flavor\":\"instance\",\"getters\":[],\"id\":\"Shared\",\"methods\":[],\"name\":\"Shared\",\"ownership\":\"shared\",\"pool\":null,\"release\":\"release\"},{\"clone\":true,\"constructor\":{\"batch\":false,\"failure\":null,\"id\":\"constructor\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"constructor\",\"params\":[],\"receiver\":\"none\",\"resource\":\"instance\",\"result\":{\"kind\":\"handle\",\"resource\":\"instance\",\"targetId\":\"SharedClone\"},\"route\":\"frame\"},\"flavor\":\"async_owned\",\"getters\":[],\"id\":\"SharedClone\",\"methods\":[{\"batch\":false,\"failure\":null,\"id\":\"fetchValue\",\"itemFailure\":null,\"mode\":\"task\",\"name\":\"fetchValue\",\"params\":[],\"receiver\":\"read\",\"resource\":\"task\",\"result\":{\"kind\":\"scalar\",\"repr\":\"u64\"},\"route\":\"frame\"}],\"name\":\"SharedClone\",\"ownership\":\"shared\",\"pool\":null,\"release\":\"release\"}],\"contractHash\":\"sha256:02a647fdff09910983bc45fdb27416f4b4533d7004df8b88fbd018be51625867\",\"controls\":[\"buffer_copy_release\",\"buffer_free\",\"buffer_length\",\"call\",\"callback_bind\",\"callback_fail\",\"callback_invoke\",\"callback_revoke\",\"close\",\"exclusive_call\",\"instance_clone\",\"instance_downgrade\",\"instance_export\",\"instance_import\",\"instance_retain\",\"instance_revoke_export\",\"lost\",\"open\",\"pool_acquire\",\"pool_return\",\"pump\",\"release\",\"snapshot\",\"task_attach\",\"task_cancel\",\"task_discard\",\"weak_release\",\"weak_upgrade\"],\"errorVersion\":2,\"functions\":[{\"batch\":false,\"failure\":null,\"id\":\"roundtrip\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"roundtrip\",\"params\":[{\"access\":\"value\",\"id\":\"handler\",\"name\":\"handler\",\"type\":{\"kind\":\"handle\",\"resource\":\"callback\",\"targetId\":\"OnEvent\"}}],\"receiver\":\"none\",\"resource\":\"buffer\",\"result\":{\"kind\":\"utf8\"},\"route\":\"frame\"}],\"module\":\"objects\",\"moduleId\":\"fixtures.objects\",\"profile\":\"full-1\",\"required\":[\"async\",\"bounded\",\"callback-kinds\",\"callbacks\",\"classes\",\"copy-release\",\"error-frame\",\"exclusive\",\"instance-clone\",\"instance-shared\",\"instance-weak\",\"owner\",\"pool\",\"typed-wire\"],\"types\":[],\"wireVersion\":3}",
+  "mask": 9683919,
+  "probe": "424646320200000003000000030000000200000002000000cfc393000000000002a647fdff09910983bc45fdb27416f4b4533d7004df8b88fbd018be51625867",
+  "rows": [
+    [
+      "roundtrip",
+      null,
+      "call"
+    ],
+    [
+      "constructor",
+      0,
+      "call"
+    ],
+    [
+      "append",
+      0,
+      "exclusive_call"
+    ],
+    [
+      "constructor",
+      1,
+      "pool_acquire"
+    ],
+    [
+      "size",
+      1,
+      "call"
+    ],
+    [
+      "constructor",
+      2,
+      "call"
+    ],
+    [
+      "constructor",
+      3,
+      "call"
+    ],
+    [
+      "fetchValue",
+      3,
+      "call"
+    ]
+  ],
+  "direct": {}
+}

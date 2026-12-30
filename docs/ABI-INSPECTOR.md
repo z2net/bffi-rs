@@ -1,5 +1,19 @@
 # Inspect a local bffi contract
 
+## Full-1 default
+
+Use `inspectContract(path)` or `bun bffi inspect module.json --json`.
+Static verification is unchecked and runs neither Cargo nor native code.
+Use `--compare next.json` to review stable IDs, ordered slots, failure,
+ownership, route and capabilities. Regenerate even for additive digest
+drift. Only add `--library ./trusted.so` after checking origin and integrity.
+Native initializers execute during loading. A successful probe reports
+`probe-and-contract` without calling application code or opening an owner.
+It cannot establish prototype correctness. Use `--abi 1` for legacy files.
+Never mix `--abi` with experimental `--v2` flags.
+
+## Legacy ABI 1
+
 Use trusted loader JSON from your build. Static inspection reads the named
 files only. It does not run Cargo, the emitter, a consumer module or native code.
 The [shared schema validator](WIRE-VALIDATION.md) checks nested declarations
@@ -8,9 +22,9 @@ reported JSON path to the manifest entry and correct the Rust declaration
 or regenerate stale metadata.
 
 ```sh
-bun bffi inspect .bffi/bffi.api.json
-bun bffi inspect old.json --compare next.json --json
-bun bffi inspect module.json --library ./trusted.so --json
+bun bffi inspect --abi 1 .bffi/bffi.api.json
+bun bffi inspect --abi 1 old.json --compare next.json --json
+bun bffi inspect --abi 1 module.json --library ./trusted.so --json
 ```
 
 ```ts
@@ -85,7 +99,7 @@ conflict detected before loading. A library failure is `error`.
 
 ## Experimental bounded-1 report
 
-The default command remains the v1 reader. Select the negotiated contract
+The default reader expects full-1. Select the negotiated contract
 format explicitly. Use the exact canonical file emitted by the Rust module.
 Pretty printing or adding a newline changes the input accepted by the reader.
 
@@ -158,3 +172,7 @@ Stages include shape, semantics, canonical-hash, load, probe and negotiate.
 Unsupported profiles or versions are explicit. CLI summaries omit raw
 diff values, exception causes, native paths, addresses and stack traces.
 Human output is bounded at 65,536 UTF-16 code units.
+
+## Optional fast-1 profile
+
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](FAST-1.md).

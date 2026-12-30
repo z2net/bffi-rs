@@ -30,6 +30,7 @@ pub(super) fn registered(owner: u64) -> u64 {
 
 pub fn insert<T: 'static>(owner: u64, value: T) -> Result<u64, Failure> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
+    #[allow(deprecated, reason = "Atomic try_update is unstable on Rust 1.88")]
     let ticket = NEXT
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |x| x.checked_add(1))
         .map_err(|_| invalid())?;

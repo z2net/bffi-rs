@@ -1,13 +1,19 @@
 # @z2net/bffi-native
 
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum. See [release gates](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/CI-CD.md#candidate-evidence).
+Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
+
+`createNative` loads the full-1 reference binding (ABI 2, schema and wire
+3, E2). Use a trusted local build or matching staged wrapper, loader and
+platform tarball. Native initializers run before a probe can reject an image.
+
 The [bffi-rs](https://github.com/z2net/bffi-rs) reference native
 module, distributed with the napi-rs-style platform-package
 layout: this main package is pure TypeScript; every platform
 ships as its own npm package carrying the prebuilt cdylib.
-npm/Bun installs only the one matching the running platform
-through `optionalDependencies`.
-
-**Bun only** (>= 1.4.2).
+The package manager selects host binaries through `optionalDependencies`.
 
 ## The package family
 
@@ -25,87 +31,90 @@ through `optionalDependencies`.
 
 This package pins all eight platform packages in
 `optionalDependencies` with EXACT versions (no caret - a loose pin
-would let npm pair a JS update with a stale binary). npm/Bun installs
-only the entry matching the running `os`/`cpu`; the others are
-skipped, which is expected and harmless.
+would let npm pair a JS update with a stale binary). Selection depends on
+`os`, `cpu`, Linux `libc` and package manager settings.
 
 32-bit systems (i686, armv7) are NOT supported: Bun itself ships
 64-bit builds only.
 
 ## Where the binary comes from
 
-The Rust source is `crates/bffi-native` in the repository - a
-minimal cdylib expanding the runtime ABI
-(`bffi_build::bffi_runtime_abi!()`) with a deliberately tiny surface
-(one function per boundary path):
+The reference cdylib in `crates/bffi-native` exposes direct u32 add,
+framed shout and version, plus roundtrip with a declared reusable JS
+string handler. Its legacy symbols serve a separate ABI 1 aggregation.
 
-| Export | Rust | Boundary path |
-| --- | --- | --- |
-| `add(a, b) -> u32` | primitives | the `__ret` out-parameter |
-| `shout(name) -> string` | `&str` -> `String` | cstring parameter in; string return through the transient-buffer pair |
-| `version() -> string` | static string | buffer return |
-
-The build matrix
-([.github/workflows/release-native.yml](https://github.com/z2net/bffi-rs/blob/main/.github/workflows/release-native.yml),
-manual trigger) compiles the crate on all eight triples:
-`windows-latest` (msvc x64), `windows-11-arm` (msvc arm64),
-`ubuntu-latest` (glibc x64),
-`ubuntu-24.04-arm` (glibc arm64), the musl pair on the same
-runners (the crates are pure Rust, so musl needs only
-`rustup target add` - no extra system packages) and the macOS
-pair (`macos-13` builds the x64 side, `macos-latest` arm64); it
-uploads the cdylibs; each is then assembled with `bffi pack` from
-[@z2net/bffi-cli](https://github.com/z2net/bffi-rs/blob/main/packages/bffi-cli)
-- which renames the binary to the artifact convention, writes the
-`os`/`cpu`/`libc` package.json and the `{ path }` entry shim.
-
-Publish order matters: **platform packages first, then this main
-package** - a main release with missing platform pins is the
-classic napi-rs-style distribution breakage.
+The [platform workflow](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/.github/workflows/release-platform.yml)
+targets all eight triples and uses `bffi pack` to assemble each binary,
+its platform constraints and an integrity digest. The musl jobs use
+musl-tools and dynamic linking. Build coverage alone does not establish
+installation or execution on each host.
 
 ## Usage
 
 ```ts
+import { manageSession } from "@z2net/bffi";
 import { createNative } from "@z2net/bffi-native";
 
-const native = await createNative(); // resolves + dlopens the platform binary
-
-native.add(3, 4);        // => 7
-native.shout("bffi");    // => "HELLO bffi!"
-native.version();        // => "0.2.0"
+// Requires a matching generated package and its verified platform binary.
+const api = await createNative();
+const session = manageSession(api);
+try {
+  session.run(a => {
+    const ticket = a.callbacks.bind("handler", text => text === "ping" ? "pong" : "unexpected");
+    try {
+      console.log(a.add(20, 22), a.shout("Bun"), a.version(), a.roundtrip(ticket));
+    } finally {
+      a.callbacks.revoke(ticket);
+    }
+  });
+} finally {
+  while (await session.close({ pump: api.pump, timeoutMs: 500 }) !== "closed") {
+    // In a host, report outstanding work and schedule another drain on this owner.
+    await Bun.sleep(10);
+  }
+}
 ```
 
-What `createNative()` does:
+Automatic lookup starts from the installed package and requires a platform
+digest. ABI 2 Linux detection checks mapped libc in /proc/self/maps.
+On ambiguity use `createNative(undefined, { libc: "musl" })` or specify
+`"glibc"` for a known GNU host. The loader never tries both. Passing
+a trusted explicit library path bypasses package selection and integrity.
+The expected version is 0.3.0. Eight-host acceptance remains open.
 
-1. `resolvePlatformBinary("@z2net/bffi-native", { binary: "bffi_native" })`
-   (from `@z2net/bffi`) resolves the installed platform package and
-   returns the absolute binary path - the artifact convention makes
-   this a pure lookup, no package code has to execute; the async
-   return carries the integrity verification (Bun's file readers are
-   async);
-2. `createApiFromJson(path)` (the generated
-   [api.gen.ts](https://github.com/z2net/bffi-rs/blob/main/packages/native/src/api.gen.ts))
-   dlopens the library and builds the typed API object.
+For a checkout build on Linux, run `bun run build:native` at the root,
+import `createNative` from `"./packages/native/src/index.ts"` in a root
+script and pass `"./target/release/libbffi_native.so"`. The source entry
+uses the committed full-1 wrapper. With no path, it resolves the optional
+platform package relative to that entry, even inside a checkout.
 
-An explicit library path overrides resolution (tests, locally built
-artifacts):
+## Missing platform dependency
 
-```ts
-const native = await createNative("D:/path/to/bffi_native.dll");
-```
+Check the exact package named by the error, its pinned version in
+`@z2net/bffi-native/package.json` and the installer's optional dependency
+settings. Confirm the version is available in your trusted registry.
+A lockfile produced during a partial release can omit that package even
+after a repeat install. Reproduce in a fresh project with the same exact
+versions, then compare the resolved dependencies and review any lockfile
+update before applying it. Keep the original lockfile for rollback.
+The loader never installs packages or changes the lockfile.
 
 ## Rebuilding locally
 
+From the repository root, regenerate only from the production emitter.
+
 ```sh
-cargo build --release -p bffi-native
-bunx @z2net/bffi-cli pack --src target/release/bffi_native.dll \
-  --triple win32-x64-msvc --name @z2net/bffi-native
+bun install --frozen-lockfile --ignore-scripts
+cargo build --locked --release -p bffi-native
+cargo run --locked --release -p bffi-native --bin emit-json
+bun --no-install crates/bffi-native/.bffi/reference.ts write
+bun --no-install crates/bffi-native/.bffi/reference.ts check
+bun check --no-script -p .github/scripts/tsconfig.json
 ```
 
-The loader JSON (`crates/bffi-native/.bffi/bffi.api.json`) is emitted
-by the crate's `emit-json` binary from the single `ModuleDef`
-aggregation; `packages/native/src/api.gen.ts` is generated from it.
+Review the emitted full.api.json against packages/native/src/bffi.api.json
+and its generated sibling api.gen.ts. Preserve the crate's v1 goldens.
 
 ## License
 
-MIT - see [LICENSE](./LICENSE).
+MIT - see [LICENSE](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/native/LICENSE).

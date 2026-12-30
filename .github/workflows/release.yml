@@ -1,0 +1,46 @@
+# The single entrypoint for publications. A manual retry MUST select the
+# already-published annotated release tag, not a feature or main branch.
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    uses: ./.github/workflows/release-check.yml
+
+  platforms:
+    needs: gate
+    uses: ./.github/workflows/release-platform.yml
+
+  crates:
+    needs: platforms
+    uses: ./.github/workflows/release-crates.yml
+    secrets:
+      CRATES_TOKEN: ${{ secrets.CRATES_TOKEN }}
+
+  npm:
+    needs: [gate, crates]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release-npm.yml
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  compiled:
+    needs: [gate, npm]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-compiled.yml
+    with:
+      attach-release: true

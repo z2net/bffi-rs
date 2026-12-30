@@ -19,7 +19,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 
 /// The `AbiPrim` variant ident of a small boundary primitive.
-fn prim_variant(prim: PrimTy) -> TokenStream {
+pub(super) fn prim_variant(prim: PrimTy) -> TokenStream {
     match prim {
         PrimTy::I8 => quote! { I8 },
         PrimTy::I16 => quote! { I16 },
@@ -34,7 +34,7 @@ fn prim_variant(prim: PrimTy) -> TokenStream {
 }
 
 /// The `AbiPrim` variant ident of a 64-bit boundary integer.
-fn bigint_variant(big: BigIntTy) -> TokenStream {
+pub(super) fn bigint_variant(big: BigIntTy) -> TokenStream {
     match big {
         BigIntTy::I64 => quote! { I64 },
         BigIntTy::U64 => quote! { U64 },

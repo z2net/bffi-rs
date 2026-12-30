@@ -1,0 +1,13 @@
+i64_min 020000000000000080
+u64_max 0affffffffffffffff
+f32_nan 03000000000000f87f
+none 00
+empty_bytes 0600000000
+fixed_empty 0c00000000
+sequence_empty 0800000000
+duration 110100000000002000ffc99a3b
+duration_excess 11010000000000200000ca9a3b
+set_sorted 0f0200000004000401
+set_duplicate 0f0200000004000400
+nonzero_u64_zero 100a0000000000000000
+nonzero_u64_max 100affffffffffffffff

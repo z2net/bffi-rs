@@ -80,6 +80,10 @@ pub const MAX_WIRE_PAYLOAD: u32 = 64 * 1024 * 1024;
 /// hostile buffers; adjust via [`set_max_wire_depth`].
 pub const MAX_WIRE_DEPTH: u32 = 64;
 
+#[cfg(any(feature = "callback", feature = "async"))]
+pub(crate) const BOUNDED_CHILDREN: usize = 1 << 18;
+#[cfg(any(feature = "callback", feature = "async"))]
+pub(crate) const BOUNDED_NODES: usize = 1 << 20;
 static WIRE_PAYLOAD_LIMIT: AtomicU32 = AtomicU32::new(MAX_WIRE_PAYLOAD);
 static WIRE_DEPTH_LIMIT: AtomicU32 = AtomicU32::new(MAX_WIRE_DEPTH);
 
@@ -424,14 +428,25 @@ pub fn decode_error_rich(bytes: &[u8], offset: usize) -> Result<(ErrorEnvelope, 
 
 /// Appends one UTF-8 string value record.
 pub fn encode_str(out: &mut Vec<u8>, value: &str) {
-    out.push(TAG_STR);
-    push_u32_le(out, value.len() as u32);
-    out.extend_from_slice(value.as_bytes());
+    encode_payload(out, TAG_STR, value.as_bytes());
 }
 
 /// Appends one raw-bytes value record.
 pub fn encode_bytes(out: &mut Vec<u8>, value: &[u8]) {
-    out.push(TAG_BYTES);
+    encode_payload(out, TAG_BYTES, value);
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "capacity overflow panics like Vec::reserve"
+)]
+fn encode_payload(out: &mut Vec<u8>, tag: u8, value: &[u8]) {
+    let additional = value
+        .len()
+        .checked_add(5)
+        .expect("wire payload size overflow");
+    out.reserve(additional);
+    out.push(tag);
     push_u32_le(out, value.len() as u32);
     out.extend_from_slice(value);
 }

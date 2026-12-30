@@ -1,6 +1,7 @@
 # JS boundary benchmark
 
-Compares the two loaders of the reference cdylib (`bffi-native`) on
+This microbenchmark covers legacy ABI 1 only. It cannot establish
+[W17 GP](../../docs/CI-CD.md#w17-performance). It compares two loaders of the reference cdylib (`bffi-native`) on
 `add(1, 2)`:
 
 - **specialized** - the generated module
@@ -16,10 +17,10 @@ loader.
 ## Run
 
 ```sh
-cargo build --release -p bffi-native            # the cdylib under test
-bun scripts/bench/bench.ts                      # default: target/release/<platform name>
-bun scripts/bench/bench.ts path/to/cdylib       # explicit cdylib path
-bun scripts/bench/bench.ts path/to/cdylib 2000000  # explicit call count (default 1M)
+bun run build:native            # the cdylib under test
+bun run bench                      # default: target/release/<platform name>
+bun run bench path/to/cdylib       # explicit cdylib path
+bun run bench path/to/cdylib 2000000  # explicit call count (default 1M)
 ```
 
 The default path is `target/release/bffi_native.dll` on Windows,

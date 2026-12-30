@@ -1,0 +1,6 @@
+import { open, type Api } from "bffi:local";
+import { again } from "./second.ts";
+using api = open();
+const typed: Api = api;
+const result: number = typed.increment(41);
+console.log(result, again === open);

@@ -40,7 +40,7 @@
 //! wakeup sources notify every slot condvar, so a registered runner
 //! never misses an untargeted arrival.
 //!
-//! The queues are `Mutex<VecDeque>` + `Condvar` on purpose: the
+//! The queues are `Mutex<Ready>` + `Condvar` on purpose: the
 //! lock-free machinery of P0 exists for handle tables (CAS traffic on
 //! every FFI call); a job queue sees a handful of transitions per job
 //! and does not need it (documented trade-off, see the README).
@@ -125,8 +125,103 @@ impl From<EventLoopError> for bffi_core::BffiError {
     }
 }
 
-/// One waitable job queue.
-type WaitQueue = (Mutex<VecDeque<Job>>, Condvar);
+/// Lane zero preserves FIFO for legacy jobs. Each nonzero generation
+/// has its own FIFO. Keep the next lane inline for the common single-owner
+/// case so it needs neither hashing nor allocation on each refill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Lane {
+    Legacy(u64),
+    #[cfg(feature = "build")]
+    Full(u64),
+}
+
+impl Default for Lane {
+    fn default() -> Self {
+        Self::Legacy(0)
+    }
+}
+
+#[derive(Default)]
+struct Ready {
+    current: Lane,
+    jobs: VecDeque<Job>,
+    waiting: HashMap<Lane, VecDeque<Job>>,
+    order: VecDeque<Lane>,
+    len: usize,
+}
+
+impl Ready {
+    fn is_empty(&self) -> bool {
+        self.jobs.is_empty()
+    }
+
+    fn push(&mut self, owner: u64, job: Job) {
+        self.push_lane(Lane::Legacy(owner), job);
+    }
+
+    fn push_lane(&mut self, owner: Lane, job: Job) {
+        self.len += 1;
+        if self.jobs.is_empty() || self.current == owner {
+            self.current = owner;
+            self.jobs.push_back(job);
+        } else {
+            self.waiting
+                .entry(owner)
+                .or_insert_with(|| {
+                    self.order.push_back(owner);
+                    VecDeque::new()
+                })
+                .push_back(job);
+        }
+    }
+
+    #[cfg(feature = "build")]
+    fn pop_lane(&mut self, owner: Lane) -> Option<Job> {
+        if self.current == owner {
+            return self.pop_front();
+        }
+        let jobs = self.waiting.get_mut(&owner)?;
+        let job = jobs.pop_front()?;
+        self.len -= 1;
+        if jobs.is_empty() {
+            self.waiting.remove(&owner);
+            self.order.retain(|id| *id != owner);
+        }
+        Some(job)
+    }
+
+    #[cfg(feature = "async")]
+    fn pop_legacy(&mut self) -> Option<Job> {
+        if matches!(self.current, Lane::Legacy(_)) {
+            return self.pop_front();
+        }
+        let next = *self
+            .order
+            .iter()
+            .find(|lane| matches!(lane, Lane::Legacy(_)))?;
+        self.pop_lane(next)
+    }
+
+    fn pop_front(&mut self) -> Option<Job> {
+        let job = self.jobs.pop_front()?;
+        self.len -= 1;
+        // Rotate before releasing the mutex. Nested pumps see the next
+        // generation. Only nonempty lanes appear in the waiting ring.
+        if let Some(next) = self.order.pop_front()
+            && let Some(mut jobs) = self.waiting.remove(&next)
+        {
+            std::mem::swap(&mut jobs, &mut self.jobs);
+            if !jobs.is_empty() {
+                self.order.push_back(self.current);
+                self.waiting.insert(self.current, jobs);
+            }
+            self.current = next;
+        }
+        Some(job)
+    }
+}
+
+type WaitQueue = (Mutex<Ready>, Condvar);
 
 static STOPPED: AtomicBool = AtomicBool::new(false);
 static RUNNERS: AtomicUsize = AtomicUsize::new(0);
@@ -134,7 +229,7 @@ static EXECUTED: AtomicU64 = AtomicU64::new(0);
 
 fn queue() -> &'static WaitQueue {
     static QUEUE: std::sync::OnceLock<WaitQueue> = std::sync::OnceLock::new();
-    QUEUE.get_or_init(|| (Mutex::new(VecDeque::new()), Condvar::new()))
+    QUEUE.get_or_init(|| (Mutex::new(Ready::default()), Condvar::new()))
 }
 
 /// The per-JS-thread slot queues, keyed by the callback layer's
@@ -154,20 +249,25 @@ fn thread_queues() -> MutexGuard<'static, HashMap<u64, Arc<WaitQueue>>> {
 /// stop concerns all of them (they drain the global queue too).
 fn notify_slots() {
     for slot in thread_queues().values() {
+        // Pair both global enqueue and stop with the slot's final
+        // predicate check and atomic unlock-and-wait. Callers must
+        // release the global queue mutex before taking a slot lock.
+        let _held = slot.0.lock().unwrap_or_else(PoisonError::into_inner);
         slot.1.notify_all();
     }
 }
 
 /// Opens a slot queue for the newly registered JS thread `id`.
 pub(crate) fn js_thread_registered(id: u64) {
-    thread_queues().insert(id, Arc::new((Mutex::new(VecDeque::new()), Condvar::new())));
+    thread_queues().insert(id, Arc::new((Mutex::new(Ready::default()), Condvar::new())));
 }
 
 /// Retires the slot queue of a deregistered JS thread `id`. Jobs
 /// still queued for the isolate drop with the slot - their waiters
 /// observe the documented timeout path.
 pub(crate) fn js_thread_gone(id: u64) {
-    thread_queues().remove(&id);
+    let retired = thread_queues().remove(&id);
+    drop(retired);
 }
 
 /// The calling thread's slot queue, if it is a registered JS thread.
@@ -203,7 +303,7 @@ pub fn enqueue(job: Job) -> Result<(), EventLoopError> {
         .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .push_back(job);
+        .push(0, job);
     queue().1.notify_one();
     notify_slots();
     Ok(())
@@ -219,7 +319,22 @@ pub fn enqueue(job: Job) -> Result<(), EventLoopError> {
 /// [`EventLoopError::NotRunning`] when `id` is not a registered JS
 /// thread (never registered, or its worker already terminated).
 pub fn enqueue_to(id: u64, job: Job) -> Result<(), EventLoopError> {
-    if STOPPED.load(Ordering::Acquire) {
+    enqueue_lane(id, 0, job)
+}
+
+pub(crate) fn enqueue_lane(id: u64, owner: u64, job: Job) -> Result<(), EventLoopError> {
+    enqueue_in_lane(id, Lane::Legacy(owner), job)
+}
+
+#[cfg(feature = "build")]
+pub(crate) fn enqueue_full(id: u64, owner: u64, job: Job) -> Result<(), EventLoopError> {
+    enqueue_in_lane(id, Lane::Full(owner), job)
+}
+
+fn enqueue_in_lane(id: u64, lane: Lane, job: Job) -> Result<(), EventLoopError> {
+    // Full owners may explicitly pump accepted work even if the legacy
+    // blocking host loop has stopped.
+    if matches!(lane, Lane::Legacy(_)) && STOPPED.load(Ordering::Acquire) {
         return Err(EventLoopError::Stopped);
     }
     let slot = thread_queues().get(&id).cloned();
@@ -228,8 +343,8 @@ pub fn enqueue_to(id: u64, job: Job) -> Result<(), EventLoopError> {
     };
     slot.0
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push_back(job);
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push_lane(lane, job);
     slot.1.notify_one();
     Ok(())
 }
@@ -255,8 +370,41 @@ pub fn marshal(job: Job) -> Result<(), EventLoopError> {
 /// Runs every queued job of one queue through the boundary policy.
 /// Returns the number of jobs executed by THIS call.
 fn drain(q: &WaitQueue) -> u64 {
+    drain_limit(q, u64::MAX)
+}
+#[cfg(feature = "async")]
+pub(crate) fn pump_targeted(limit: u64) -> u64 {
+    own_slot().map_or(0, |slot| {
+        drain_jobs(limit, || {
+            slot.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_legacy()
+        })
+    })
+}
+
+#[cfg(feature = "build")]
+pub(crate) fn pump_lane(owner: u64, limit: u64) -> u64 {
+    own_slot().map_or(0, |slot| {
+        drain_jobs(limit, || {
+            slot.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_lane(Lane::Full(owner))
+        })
+    })
+}
+
+fn drain_limit(q: &WaitQueue, limit: u64) -> u64 {
+    drain_jobs(limit, || pop(q))
+}
+
+fn drain_jobs(limit: u64, mut pop_job: impl FnMut() -> Option<Job>) -> u64 {
     let mut executed = 0_u64;
-    while let Some(job) = pop(q) {
+    while executed < limit
+        && let Some(job) = pop_job()
+    {
         executed += 1;
         EXECUTED.fetch_add(1, Ordering::Relaxed);
         let _ = bffi_core::boundary::run_extern_body(|| {
@@ -297,9 +445,6 @@ pub fn run() -> u64 {
         Some(slot) => loop {
             executed += drain(&slot);
             executed += drain(queue());
-            if STOPPED.load(Ordering::Acquire) {
-                break;
-            }
             // Wait for the next arrival under the slot mutex (all
             // wakeup sources notify this condvar - targeted jobs,
             // untargeted jobs, stop). The emptiness check and the
@@ -312,6 +457,9 @@ pub fn run() -> u64 {
             // very mutex and delivers its wakeup only once the wait
             // has begun.
             let mut queued = slot.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if STOPPED.load(Ordering::Acquire) {
+                break;
+            }
             if queued.is_empty()
                 && !queue()
                     .0
@@ -376,23 +524,16 @@ pub fn stop() {
         let _held = queue().0.lock().unwrap_or_else(PoisonError::into_inner);
         queue().1.notify_all();
     }
-    for slot in thread_queues().values() {
-        let _held = slot.0.lock().unwrap_or_else(PoisonError::into_inner);
-        slot.1.notify_all();
-    }
+    notify_slots();
 }
 
 /// Number of jobs waiting for execution across the global queue and
 /// every slot queue (a monotonic snapshot, for monitoring and tests).
 #[must_use]
 pub fn pending() -> u64 {
-    let mut total = queue()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .len() as u64;
+    let mut total = queue().0.lock().unwrap_or_else(PoisonError::into_inner).len as u64;
     for slot in thread_queues().values() {
-        total += slot.0.lock().unwrap_or_else(PoisonError::into_inner).len() as u64;
+        total += slot.0.lock().unwrap_or_else(PoisonError::into_inner).len as u64;
     }
     total
 }
@@ -456,6 +597,34 @@ mod tests {
         let process = crate::bffi_callback::process_state_lock();
         let queue = QUEUE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         (process, queue)
+    }
+
+    #[test]
+    fn nested_drain_rotates_ready_generations_and_preserves_fifo() {
+        let _guard = queue_guard();
+        let q = Arc::new((Mutex::new(Ready::default()), Condvar::new()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        for (owner, id) in [(1, 10), (1, 11), (2, 20), (2, 21), (0, 1), (0, 2), (3, 30)] {
+            let nested = Arc::clone(&q);
+            let tx = tx.clone();
+            q.0.lock().unwrap().push(
+                owner,
+                Box::new(move || {
+                    tx.send(id).unwrap();
+                    if id == 10 {
+                        assert_eq!(drain_limit(&nested, 2), 2)
+                    }
+                }),
+            );
+        }
+        assert_eq!(drain_limit(&q, 1), 1);
+        assert_eq!(q.0.lock().unwrap().len, 4);
+        assert_eq!(drain(&q), 4);
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [10, 20, 1, 30, 11, 21, 2]
+        );
+        assert!(q.0.lock().unwrap().is_empty());
     }
 
     #[test]

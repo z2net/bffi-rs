@@ -180,6 +180,16 @@ pub fn invoke(handle: Handle, args: &[Value]) -> Result<Value, CallbackError> {
 /// in v1 - no validation is performed beyond the type; an invocation
 /// through such a handle reports [`CallbackError::NullPointer`].
 ///
+/// # Safety
+/// A nonzero `ptr` must point to a live callable with precisely the C ABI
+/// described by `sig`, with valid return storage through the result copy.
+/// A JS trampoline must be bound on its registered owning thread. In an
+/// unregistered pure-Rust context, a nonzero pointer must instead be
+/// callable from any thread, including simultaneous calls. The caller must
+/// keep it alive until revocation AND completion of all in-flight calls;
+/// revocation alone is not a synchronization barrier. A zero pointer is
+/// permitted as a sentinel and never called.
+///
 /// The declared [`CallbackSig`] is carried verbatim in the slot;
 /// checking the arguments when the callback is raised is shared by
 /// the JS side (its own convention) and this crate's dispatch.
@@ -189,7 +199,7 @@ pub fn invoke(handle: Handle, args: &[Value]) -> Result<Value, CallbackError> {
 /// [`CallbackError::TableFull`] when the JS table has no free slot, or
 /// [`CallbackError::TagInUse`] if table initialization ever failed
 /// earlier in the process (the memoized outcome).
-pub fn bind_js_callback(sig: CallbackSig, ptr: usize) -> Result<Handle, CallbackError> {
+pub unsafe fn bind_js_callback(sig: CallbackSig, ptr: usize) -> Result<Handle, CallbackError> {
     tables()?;
     Registry::global()
         .insert(
@@ -381,8 +391,12 @@ mod tests {
     fn bind_then_js_callback_returns_the_slot() {
         let _guard = process_state_lock();
         let sig = CallbackSig::new(ValueType::Bool, &[ValueType::I32]);
-        let ptr = 0xdead_beef_usize;
-        let handle = bind_js_callback(sig, ptr).unwrap();
+        extern "C" fn stand_in(_: i32) -> u8 {
+            1
+        }
+        let ptr = stand_in as *const () as usize;
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        let handle = unsafe { bind_js_callback(sig, ptr) }.unwrap();
 
         let info = js_callback(handle).unwrap();
         assert_eq!(
@@ -396,7 +410,8 @@ mod tests {
     fn js_callback_after_revoke_is_invalid_handle() {
         let _guard = process_state_lock();
         let sig = CallbackSig::new(ValueType::Bool, &[]);
-        let handle = bind_js_callback(sig, 0).unwrap();
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        let handle = unsafe { bind_js_callback(sig, 0) }.unwrap();
 
         assert!(revoke(handle));
         assert_eq!(
@@ -413,7 +428,8 @@ mod tests {
             Arc::new(|_| Value::Bool(true)),
         )
         .unwrap();
-        let js = bind_js_callback(CallbackSig::new(ValueType::Bool, &[]), 0).unwrap();
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        let js = unsafe { bind_js_callback(CallbackSig::new(ValueType::Bool, &[]), 0) }.unwrap();
 
         assert!(revoke(native));
         assert!(revoke(js));

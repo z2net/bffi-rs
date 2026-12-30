@@ -321,7 +321,7 @@ pub fn bffi_constructor(_attrs: TokenStream, item: TokenStream) -> TokenStream {
 /// `bffi_wire_encode` / `bffi_wire_decode` pair over the shared wire
 /// codec. See `derive` module docs for the supported field matrix and
 /// the `E009`/`E010` rejections.
-#[proc_macro_derive(BffiRecord)]
+#[proc_macro_derive(BffiRecord, attributes(bffi_full))]
 pub fn bffi_record_derive(input: TokenStream) -> TokenStream {
     derive::record(input)
 }
@@ -333,7 +333,7 @@ pub fn bffi_record_derive(input: TokenStream) -> TokenStream {
 /// fields) and the TS side sees a discriminated union of
 /// `{ kind, ... }` objects. `E011` rejects generics; unsupported
 /// payload field types are rejected under `E010`.
-#[proc_macro_derive(BffiEnum)]
+#[proc_macro_derive(BffiEnum, attributes(bffi_full))]
 pub fn bffi_enum_derive(input: TokenStream) -> TokenStream {
     derive::enumeration(input)
 }
@@ -343,9 +343,14 @@ pub fn bffi_enum_derive(input: TokenStream) -> TokenStream {
 /// the generated `From<Self> for BffiError` crosses the code in the
 /// ABI status, the variant name as JS `e.name` and the named fields
 /// as the `e.payload` record. Rejections: `E013`/`E014`.
-#[proc_macro_derive(BffiError, attributes(bffi))]
+#[proc_macro_derive(BffiError, attributes(bffi, bffi_family, bffi_full))]
 pub fn bffi_error_derive(input: TokenStream) -> TokenStream {
-    error_derive::error(input)
+    error_derive::error(input, false)
+}
+/// Typed-only family. Supports named payloads without requiring a legacy stream codec.
+#[proc_macro_derive(BffiErrorV2, attributes(bffi, bffi_family, bffi_full))]
+pub fn bffi_error_v2(input: TokenStream) -> TokenStream {
+    error_derive::error(input, true)
 }
 
 /// Registers one concrete instantiation of a local generic struct as
@@ -402,4 +407,81 @@ pub fn bffi_stream(attrs: TokenStream, item: TokenStream) -> TokenStream {
         }
         Err(err) => err.to_compile_error().into(),
     }
+}
+
+mod typed;
+/// Experimental owner-local class. Pair with bffi_impl_v2.
+#[proc_macro_attribute]
+pub fn bffi_class_v2(attrs: TokenStream, item: TokenStream) -> TokenStream {
+    class::typed::structure(attrs.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+/// Experimental owner-local constructor and scalar methods.
+#[proc_macro_attribute]
+pub fn bffi_impl_v2(attrs: TokenStream, item: TokenStream) -> TokenStream {
+    class::typed::implementation(attrs.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+/// Emit experimental typed sync and owner shims. Optional string literal fixes the stable function ID.
+#[proc_macro_attribute]
+pub fn bffi_sync_v2(attr: TokenStream, input: TokenStream) -> TokenStream {
+    typed::function(attr.into(), input.into(), "sync")
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+/// Emit an owned typed task returning Result<T,E>.
+#[proc_macro_attribute]
+pub fn bffi_task_v2(attr: TokenStream, input: TokenStream) -> TokenStream {
+    typed::function(attr.into(), input.into(), "task")
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+/// Emit a pull binding with distinct item and producer Result layers.
+#[proc_macro_attribute]
+pub fn bffi_pull_v2(attr: TokenStream, input: TokenStream) -> TokenStream {
+    typed::function(attr.into(), input.into(), "stream")
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+/// Drive a Send iterator on the executor with per-stream backpressure and owner wake.
+#[proc_macro_attribute]
+pub fn bffi_push_v2(attr: TokenStream, input: TokenStream) -> TokenStream {
+    typed::function(attr.into(), input.into(), "push")
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+/// Add the bounded v2 codec alongside BffiRecord or BffiEnum.
+#[proc_macro_derive(BffiTyped)]
+pub fn typed_value(input: TokenStream) -> TokenStream {
+    typed::derive(syn::parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+mod full;
+
+/// Declares the full-1 export rows of a concrete inherent implementation.
+#[proc_macro_attribute]
+pub fn bffi_export_class(attrs: TokenStream, item: TokenStream) -> TokenStream {
+    class::full::expand(attrs.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Exports a concrete Rust function through the opt-in full-1 profile.
+#[proc_macro_attribute]
+pub fn bffi_export(attrs: TokenStream, item: TokenStream) -> TokenStream {
+    full::export(attrs.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Aggregates the opt-in full-1 module descriptor and C ABI.
+#[proc_macro]
+pub fn bffi_module(input: TokenStream) -> TokenStream {
+    full::module(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }

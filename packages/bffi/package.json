@@ -1,6 +1,6 @@
 {
   "name": "@z2net/bffi",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Bun-only bffi integration for TypeScript: config-driven pipeline (cargo build, api.gen generation, platform binary resolution) and a typed loader for bffi-rs native modules.",
   "license": "MIT",
   "repository": {
@@ -19,7 +19,7 @@
   "engines": {
     "bun": ">=1.4.2"
   },
-  "packageManager": "bun@1.4.2",
+  "packageManager": "bun@1.5.0",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -33,6 +33,9 @@
     "./loader": "./src/loader/index.ts",
     "./pipeline": "./src/pipeline/index.ts",
     "./codegen": "./src/codegen/index.ts",
+    "./inspect": "./src/inspect/index.ts",
+    "./legacy": "./src/legacy.ts",
+    "./plugin": "./src/plugin/index.ts",
     "./package.json": "./package.json"
   },
   "files": [

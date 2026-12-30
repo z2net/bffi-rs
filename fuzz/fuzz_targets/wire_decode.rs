@@ -12,7 +12,11 @@
 
 use libfuzzer_sys::fuzz_target;
 
+use bffi::full::{callbacks::Structural, value};
 use bffi::types::wire;
+use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU64;
+use std::time::Duration;
 
 /// Walker recursion bound. Mirrors the decoder's own MAX_WIRE_DEPTH
 /// limit; kept here as well so the fuzz walker is stack-safe even if
@@ -61,6 +65,13 @@ fn walk_value(bytes: &[u8], offset: usize, depth: u32) -> Result<usize, ()> {
 }
 
 fuzz_target!(|data: &[u8]| {
+    const MAX: usize = 1 << 20;
+    let _ = value::decode::<Structural>(data, MAX, "$");
+    let _ = value::decode::<[u32; 2]>(data, MAX, "$");
+    let _ = value::decode::<(NonZeroU64, Duration)>(data, MAX, "$");
+    let _ = value::decode::<HashMap<String, (NonZeroU64, Duration)>>(data, MAX, "$");
+    let _ = value::decode::<HashSet<u32>>(data, MAX, "$");
+
     // 1. Tag-dispatched recursive walk (the generated-decoder pattern).
     let _ = walk_value(data, 0, 0);
 

@@ -1,7 +1,59 @@
 # bffi
 
+## Writing a full-1 module
+
+For a project beside the candidate checkout, use local sources.
+
+```toml
+[dependencies]
+bffi = { path = "../bffi-rs/crates/bffi", version = "=0.3.0" }
+sha2 = "0.10"
+```
+
+The facade pins its matching macros. A staged consumer needs both crates
+from the same build. For fast-1, explicitly set `profile = "fast-1",` in
+the aggregate and select that profile in the client (ABI 2, schema and
+wire 4, error version 3).
+Keep panic unwinding enabled for the release cdylib. Also emit an rlib
+so the project's emit-json binary can call `module_def::emit(&path)`.
+
+```rust
+use sha2::{Digest, Sha256};
+fn digest(input: &[u8]) -> [u8; 32] { Sha256::digest(input).into() }
+
+#[bffi::bffi_export]
+fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+
+bffi::bffi_module!(
+    module = "math", id = "math", sha256 = digest,
+    functions = [add], types = [], classes = [], callbacks = []
+);
+```
+
+This signature selects direct dispatch. Register classes with
+`#[bffi_export_class]`. Only declared shared classes can retain, downgrade
+and transfer. Keep borrowed inputs within a synchronous call. Drain owner
+work until close acknowledges cleanup.
+
+**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
+(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
+is the declared source minimum. See [release gates](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/CI-CD.md#candidate-evidence).
+Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
+
+New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
+Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
+`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
+`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
+descriptors and generated `createApiFromJson` imports intact. Conflicting
+selections fail. There is no automatic downgrade. Only open trusted local
+libraries. Their initializers run before a probe can reject them.
+
+## Legacy macro guide (ABI 1)
+
+The following examples target earlier releases. Select ABI 1 explicitly.
+
 [![Crates.io](https://img.shields.io/crates/v/bffi)](https://crates.io/crates/bffi)
-[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639)](https://github.com/z2net/bffi-rs/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-3DA639)](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.98.0-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org)
 
 The single Rust crate of [bffi-rs](https://github.com/z2net/bffi-rs) -
@@ -9,7 +61,7 @@ a native-binding framework for [Bun](https://bun.sh), the `napi-rs`
 equivalent built on `bun:ffi` and a thin C ABI.
 
 Write a Rust module, annotate it, and import fully typed functions
-from TypeScript. One dependency, feature-gated:
+from TypeScript. Historical 0.2 dependency for legacy bindings:
 
 ```toml
 [dependencies]
@@ -54,8 +106,8 @@ crate's namespaces (`::bffi::core`, ...) out of the box; an optional
 | `class` *(default)* | `#[bffi_class]`, `#[bffi_impl]` | macros/object |
 | `tokio` | poll async tasks on a tokio runtime | async |
 
-Everything is on by default; trim with `default-features = false` +
-the slices you need.
+Tokio is optional. Enable it with `features = ["tokio"]`. To trim the
+default set, use `default-features = false` and select the slices you need.
 
 ## Async
 
@@ -135,9 +187,9 @@ The JS side gets a constructor with methods and a `release()`
 The TypeScript integration ships separately:
 [`@z2net/bffi`](https://www.npmjs.com/package/@z2net/bffi) (the
 pipeline + typed loader), [`@z2net/bffi-cli`](https://www.npmjs.com/package/@z2net/bffi-cli)
-(scaffold/build/publish) and
+(scaffold/build/pack) and
 [`@z2net/bffi-native`](https://www.npmjs.com/package/@z2net/bffi-native)
-(the published reference module). One JS call takes a crate from
+(the reference module, pending publication for 0.3.0). One JS call takes a crate from
 `cargo build` to a fully typed API - see the
 [bffi-rs repo](https://github.com/z2net/bffi-rs) for the complete
 documentation and examples.
@@ -150,12 +202,13 @@ documentation and examples.
   reused slot.
 - Panics never cross as undefined behavior: release builds convert
   them into JS errors.
-- The public API is 100% safe.
+- In 0.3.0 raw callback, resolver and wake-address APIs now require
+  explicit `unsafe`. Uphold the ABI, owning thread and lifetime contracts.
 
 ## Minimum Bun version
 
-The TypeScript side requires Bun >= 1.4.2 (enforced at runtime).
+The TypeScript side requires Bun >= 1.4.2 (runtime floor); this repository builds and tests with Bun 1.5.0.
 
 ## License
 
-MIT - see [LICENSE](https://github.com/z2net/bffi-rs/blob/main/LICENSE).
+MIT - see [LICENSE](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/LICENSE).

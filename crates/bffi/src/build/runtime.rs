@@ -10,7 +10,9 @@
 //! side stores a [`CopiedBuf`] and hands out an opaque [`Handle`]; the
 //! JS side reads the bytes through the `bffi_buffer` /
 //! `bffi_buffer_length` pointer pair and releases the slot with
-//! `bffi_types_free`.
+//! `bffi_types_free`. Callers can opt into `bffi_buffer_copy_release_v1`
+//! after reading the length to copy into their own allocation and
+//! release the handle in the same call.
 //!
 //! # Last-error transport (tag `0x0400`)
 //!
@@ -39,7 +41,7 @@ use crate::bffi_types;
 use std::error::Error as _;
 use std::sync::{Arc, OnceLock};
 
-use bffi_core::{Handle, Registry, TypeTag};
+use bffi_core::{BffiError, ErrorCode, Handle, Registry, TypeTag, set_last_error};
 use bffi_error::{JsErrorExt, JsErrorName, JsErrorShape};
 use bffi_types::CopiedBuf;
 
@@ -123,6 +125,50 @@ fn store_bytes_inner(bytes: CopiedBuf) -> Result<Handle, BuildError> {
         .map_err(|_| BuildError::TableFull(BUFFER_TAG))
 }
 
+/// An unpublished slot and a uniquely owned buffer header. Publishing moves
+/// bytes into this header without allocating or routing through the catalog.
+#[doc(hidden)]
+pub struct ReservedBuffer {
+    slot: crate::core::table::ReservedSlot<'static, CopiedBuf>,
+    bytes: Arc<CopiedBuf>,
+}
+
+impl ReservedBuffer {
+    /// Release the physical slot immediately. Only the unpublished, empty
+    /// allocation can be retained for another admission.
+    pub(crate) fn cancel(self) -> Arc<CopiedBuf> {
+        self.bytes
+    }
+
+    pub fn publish(mut self, bytes: Vec<u8>) -> Handle {
+        // Only reserve_buffer constructs this private Arc and no reference escapes
+        // before publication. Cancel the reservation if uniqueness is ever lost.
+        let Some(header) = Arc::get_mut(&mut self.bytes) else {
+            return Handle::NULL;
+        };
+        *header = bytes.into();
+        self.slot.publish(self.bytes)
+    }
+}
+
+#[doc(hidden)]
+pub fn reserve_buffer() -> Result<ReservedBuffer, BuildError> {
+    reserve_with_header(&mut None)
+}
+
+pub(crate) fn reserve_with_header(
+    header: &mut Option<Arc<CopiedBuf>>,
+) -> Result<ReservedBuffer, BuildError> {
+    tables()?;
+    let slot = Registry::global()
+        .reserve_transient::<CopiedBuf>()
+        .map_err(|_| BuildError::TableFull(BUFFER_TAG))?;
+    Ok(ReservedBuffer {
+        slot,
+        bytes: header.take().unwrap_or_default(),
+    })
+}
+
 /// Returns the pointer to the bytes behind `handle`, or a null pointer
 /// for null/stale/foreign handles.
 ///
@@ -152,9 +198,70 @@ pub fn buffer_len(handle: Handle) -> u64 {
 /// immediately.
 #[must_use]
 pub fn free_buffer(handle: Handle) -> bool {
-    Registry::global()
-        .remove_typed::<CopiedBuf>(handle)
-        .is_some()
+    take_buffer(handle).is_some()
+}
+
+pub(crate) fn take_buffer(handle: Handle) -> Option<Arc<CopiedBuf>> {
+    Registry::global().remove_typed::<CopiedBuf>(handle)
+}
+
+/// Takes a transient-buffer handle and copies its bytes into caller-owned storage.
+///
+/// A live handle is consumed even if the destination is too small or null.
+/// On failure, no bytes are written and the status is recorded as the last error.
+///
+/// # Safety
+///
+/// For a nonempty payload that fits, `destination` must point to a live,
+/// writable range of at least `capacity` bytes that does not overlap the
+/// native buffer. The caller must allow exclusive writes for this call.
+#[doc(hidden)]
+#[must_use]
+pub unsafe fn copy_release_buffer(
+    handle: Handle,
+    destination: *mut u8,
+    capacity: u64,
+) -> ErrorCode {
+    fn fail(code: ErrorCode) -> ErrorCode {
+        set_last_error(BffiError::new(code, code.to_string()));
+        code
+    }
+
+    if handle.tag() != BUFFER_TAG {
+        return fail(ErrorCode::InvalidHandle);
+    }
+    let Some(bytes) = take_buffer(handle) else {
+        return fail(ErrorCode::InvalidHandle);
+    };
+    // SAFETY: this wrapper preserves the caller's destination guarantees.
+    let code = unsafe { copy_taken_buffer(bytes.as_slice(), destination, capacity) };
+    if code != ErrorCode::Ok {
+        return fail(code);
+    }
+    code
+}
+
+/// Copies a buffer after its owner has irreversibly consumed the ticket.
+/// Both the historical and full profile adapters use this primitive.
+///
+/// # Safety
+/// A fitting nonempty destination must be writable and disjoint from bytes.
+pub(crate) unsafe fn copy_taken_buffer(
+    bytes: &[u8],
+    destination: *mut u8,
+    capacity: u64,
+) -> ErrorCode {
+    if capacity < bytes.len() as u64 {
+        return ErrorCode::BufferTooSmall;
+    }
+    if !bytes.is_empty() {
+        if destination.is_null() {
+            return ErrorCode::NullPointer;
+        }
+        // SAFETY: the caller owns the removed buffer and a disjoint destination.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), destination, bytes.len()) };
+    }
+    ErrorCode::Ok
 }
 
 /// Drains the thread-local [last error](bffi_core), converts it into a

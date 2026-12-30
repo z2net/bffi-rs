@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "bffi-plugin-example"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "arithmetic"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bffi = { path = "../../../../../crates/bffi" }
+sha2 = "0.10"
+
+[profile.release]
+panic = "unwind"

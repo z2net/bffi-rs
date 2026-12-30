@@ -66,6 +66,8 @@ pub(crate) struct MethodParam {
 
 /// The validated `#[bffi_constructor]` fn.
 pub(crate) struct ConstructorModel {
+    /// Exact pre-projection evidence.
+    pub evidence: proc_macro2::TokenStream,
     /// Constructor identifier (used for the plain Rust call only).
     pub ident: syn::Ident,
     /// Doc lines for the descriptor.
@@ -76,6 +78,11 @@ pub(crate) struct ConstructorModel {
 
 /// One validated `&self` method.
 pub(crate) struct MethodModel {
+    pub task: bool,
+    /// Preserve the source error family before lowering Result to RetKind.
+    pub family: Option<syn::Type>,
+    /// Exact pre-projection evidence.
+    pub evidence: proc_macro2::TokenStream,
     /// Method identifier.
     pub ident: syn::Ident,
     /// Doc lines for the descriptor.
@@ -237,6 +244,13 @@ impl ImplModel {
     /// Parses an `impl Type` block under `#[bffi_impl]` (optionally
     /// with `crate = "<name>"`).
     pub(crate) fn parse(attrs: &TokenStream, item: TokenStream) -> syn::Result<ImplModel> {
+        Self::with_tasks(attrs, item, false)
+    }
+    pub(crate) fn with_tasks(
+        attrs: &TokenStream,
+        item: TokenStream,
+        allow_tasks: bool,
+    ) -> syn::Result<ImplModel> {
         let paths = parse_impl_paths(attrs)?;
         let imp: ItemImpl = syn::parse2(item)
             .map_err(|err| impl_binding(err.span(), "only `impl Type` blocks are supported"))?;
@@ -280,11 +294,11 @@ impl ImplModel {
                         "multiple `#[bffi_constructor]` fns (exactly one is allowed)",
                     ));
                 }
-                let model = parse_constructor(method)?;
+                let model = parse_constructor(method, &paths)?;
                 constructor = Some(model);
                 continue;
             }
-            let model = parse_method(method)?;
+            let model = parse_method(method, &paths, allow_tasks)?;
             methods.push(model);
         }
         let Some(constructor) = constructor else {
@@ -360,7 +374,7 @@ fn parse_impl_paths(attrs: &TokenStream) -> syn::Result<PathCtx> {
 
 /// Parses one `#[bffi_constructor]` fn: no receiver, returns `Self`,
 /// parameters over the accepted matrix.
-fn parse_constructor(method: &syn::ImplItemFn) -> syn::Result<ConstructorModel> {
+fn parse_constructor(method: &syn::ImplItemFn, paths: &PathCtx) -> syn::Result<ConstructorModel> {
     if method.sig.asyncness.is_some() {
         return Err(method_shape(method.sig.span(), "async constructor"));
     }
@@ -418,6 +432,8 @@ fn parse_constructor(method: &syn::ImplItemFn) -> syn::Result<ConstructorModel> 
     }
 
     Ok(ConstructorModel {
+        evidence: crate::support::evidence::signature(&method.sig, &paths.dts, None, true),
+
         ident: method.sig.ident.clone(),
         docs: extract_docs(&method.attrs),
         params,
@@ -425,8 +441,12 @@ fn parse_constructor(method: &syn::ImplItemFn) -> syn::Result<ConstructorModel> 
 }
 
 /// Parses one `&self` method over the accepted matrix.
-fn parse_method(method: &syn::ImplItemFn) -> syn::Result<MethodModel> {
-    if method.sig.asyncness.is_some() {
+fn parse_method(
+    method: &syn::ImplItemFn,
+    paths: &PathCtx,
+    allow_tasks: bool,
+) -> syn::Result<MethodModel> {
+    if method.sig.asyncness.is_some() && !allow_tasks {
         return Err(method_shape(method.sig.ident.span(), "async method"));
     }
     if !method.sig.generics.params.is_empty() {
@@ -472,6 +492,13 @@ fn parse_method(method: &syn::ImplItemFn) -> syn::Result<MethodModel> {
     };
 
     Ok(MethodModel {
+        task: method.sig.asyncness.is_some(),
+        family: match &method.sig.output {
+            ReturnType::Type(_, ty) => crate::typed::split(ty).ok().map(|(_, e)| e.clone()),
+            ReturnType::Default => None,
+        },
+        evidence: crate::support::evidence::signature(&method.sig, &paths.dts, None, false),
+
         ident: method.sig.ident.clone(),
         docs: extract_docs(&method.attrs),
         params,

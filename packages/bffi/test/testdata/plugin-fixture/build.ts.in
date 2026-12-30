@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT
+import { bffiPlugin } from "@z2net/bffi/plugin";
+
+const name = Bun.argv[2];
+const plugin = bffiPlugin({
+  trust: "explicit", crateDir: import.meta.dir, name: "bffi-plugin-example",
+  binary: "arithmetic", emitJsonBin: "emit",
+}, async ({modules}) => {
+  await Bun.write(name + ".ready", modules[0].id);
+  const start = performance.now();
+  while (!await Bun.file("finish").exists()) {
+    if (performance.now() - start > 30000) throw new Error("timeout waiting for fixture");
+    await Bun.sleep(25);
+  }
+});
+await Bun.build({entrypoints: ["./main.ts"], outdir: name, target: "bun", plugins: [plugin]});

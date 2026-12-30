@@ -114,8 +114,12 @@ fn invoke_works_from_any_thread_while_unbound() {
 #[test]
 fn bind_js_callback_lifecycle() {
     let sig = CallbackSig::new(ValueType::Bool, &[ValueType::I32]);
-    let ptr = 0xfeed_face_usize;
-    let handle = bind_js_callback(sig, ptr).unwrap();
+    extern "C" fn stand_in(_: i32) -> u8 {
+        1
+    }
+    let ptr = stand_in as *const () as usize;
+    // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+    let handle = unsafe { bind_js_callback(sig, ptr) }.unwrap();
 
     let info = js_callback(handle).unwrap();
     assert_eq!(

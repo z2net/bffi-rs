@@ -1,14 +1,14 @@
 [
   // --- Rust: bin (launch + build) ----------------------------
   {
-    "label": "Rust: Debug bffi-rs binary",
+    "label": "Rust: Debug emit-json",
     "adapter": "CodeLLDB",
     "request": "launch",
     "build": {
       "command": "cargo",
-      "args": ["build", "--workspace"],
+      "args": ["build", "--locked", "-p", "bffi-native", "--bin", "emit-json"],
     },
-    "program": "$ZED_WORKTREE_ROOT/target/debug/bffi-rs",
+    "program": "$ZED_WORKTREE_ROOT/target/debug/emit-json",
     "sourceLanguages": ["rust"],
     "cwd": "$ZED_WORKTREE_ROOT",
     "stopOnEntry": false,
@@ -30,12 +30,12 @@
 
   // --- Rust: current crate tests -----------------------------
   {
-    "label": "Rust: Debug tests for current crate",
+    "label": "Rust: Debug bffi tests",
     "adapter": "CodeLLDB",
     "request": "launch",
     "build": {
       "command": "cargo",
-      "args": ["test", "--no-run", "-p", "$ZED_CUSTOM_RUST_PACKAGE"],
+      "args": ["test", "--no-run", "-p", "bffi"],
     },
     "sourceLanguages": ["rust"],
     "cwd": "$ZED_WORKTREE_ROOT",
@@ -47,7 +47,6 @@
     "label": "Rust: Attach to process",
     "adapter": "CodeLLDB",
     "request": "attach",
-    "program": "$ZED_WORKTREE_ROOT/target/debug/bffi-rs",
     "sourceLanguages": ["rust"],
     "pid": "${command:pickProcess}",
   },

@@ -1,7 +1,6 @@
 # Builds the reference native library (crates/bffi-native) on every
 # shipped platform and uploads the cdylib artifacts. Manual,
-# artifact-only companion of release-npm.yml (which builds, packs and
-# publishes the same binaries itself).
+# artifact-only companion of release-platform.yml.
 #
 # Platform notes:
 # - darwin-x64 is CROSS-COMPILED on the arm64 runner (Xcode links
@@ -36,11 +35,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       # The repo pins the toolchain via rust-toolchain.toml (1.98.0);
       # rustup resolves it on the first cargo invocation.
       - name: Set up the pinned Rust toolchain
-        run: rustup toolchain install
+        run: rustup toolchain install 1.98.0 --profile minimal
 
       - name: Install musl tools (musl cdylib linker)
         if: matrix.musl == 'true'
@@ -52,7 +53,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.5.0"
 
       - name: Build the release cdylib
         shell: bash
@@ -63,13 +64,13 @@ jobs:
           RUSTFLAGS: ${{ matrix.musl == 'true' && '-C target-feature=-crt-static' || '' }}
         run: |
           if [ -n "${{ matrix.target }}" ]; then
-            cargo build --release -p bffi-native --target ${{ matrix.target }}
+            bun run build:native --target ${{ matrix.target }}
           else
-            cargo build --release -p bffi-native
+            bun run build:native
           fi
 
       - name: Emit the loader JSON (schema sanity check)
-        run: cargo run -p bffi-native --bin emit-json
+        run: bun run emit:json
 
       - name: Upload the cdylib artifact
         uses: actions/upload-artifact@v4

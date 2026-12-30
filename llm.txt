@@ -1,0 +1,27 @@
+# bffi-rs
+
+Bun-only Rust bindings, unpublished 0.3.0. New calls select full-1
+(ABI 2, schema 3, wire 3, E2). Set abi: 1 for legacy projects.
+Use trusted local sources. Rust MSRV is 1.88.0. Bun starts at 1.4.2.
+
+- [Candidate evidence by commit](docs/CI-CD.md#candidate-evidence)
+- [Migration and loader examples](README.md#migrating-an-existing-binding)
+- [Explicit fast-1](docs/FAST-1.md)
+- [Inspector](docs/ABI-INSPECTOR.md)
+- [Profiler](scripts/profiling/README.md)
+- [Release notes](CHANGELOG.md)
+- [W17 contract](docs/adr/ADR-W17-r2.md)
+- [V11–V15 and examples](docs/TYPE-SUPPORT.md#full-1-availability)
+
+- [Getting started](README.md#getting-started)
+- [Type evidence and compatibility](docs/TYPE-SUPPORT.md)
+- [C ABI](crates/bffi/CALLING-CONVENTION.md)
+- [Resource ownership and Worker sessions](docs/SESSION-LIFECYCLE.md)
+- [Build plugin and trust requirements](docs/BUN-PLUGIN.md)
+- [CI, platforms and runtime policy](docs/CI-CD.md)
+- [Runtime diagnostics and v1 buffer transport](docs/RUNTIME-DIAGNOSTICS.md)
+- [Practical agent guide](llm.md)
+
+Packages are @z2net/bffi, @z2net/bffi-cli and @z2net/bffi-native.
+Development pins Bun 1.5.0 and Rust 1.98.0. See the CI runtime policy for
+Bun 1.4.x best effort support. Only load trusted native libraries.

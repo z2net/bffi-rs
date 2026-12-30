@@ -1,0 +1,469 @@
+{
+  "body": {
+    "bffi": 3,
+    "abiVersion": 2,
+    "wireVersion": 3,
+    "errorVersion": 2,
+    "profile": "full-1",
+    "module": "mixed",
+    "moduleId": "fixtures.mixed",
+    "required": [
+      "activity",
+      "async",
+      "batch",
+      "bounded",
+      "copy-release",
+      "direct",
+      "error-frame",
+      "native-stack",
+      "owner",
+      "push",
+      "registry",
+      "stream",
+      "sync-iter",
+      "typed-wire",
+      "values-ext",
+      "wake-revoke"
+    ],
+    "controls": [
+      "activity",
+      "batch",
+      "buffer_copy_release",
+      "buffer_free",
+      "buffer_length",
+      "call",
+      "close",
+      "direct_0",
+      "lost",
+      "open",
+      "pump",
+      "registry",
+      "snapshot",
+      "stream_drop",
+      "stream_next",
+      "stream_wake",
+      "task_attach",
+      "task_cancel",
+      "task_discard"
+    ],
+    "types": [
+      {
+        "id": "Failure",
+        "name": "Failure",
+        "kind": "error",
+        "variants": [
+          {
+            "id": "Vacant",
+            "name": "Vacant",
+            "code": 4096,
+            "fields": []
+          }
+        ]
+      },
+      {
+        "id": "Nested",
+        "name": "Nested",
+        "kind": "record",
+        "fields": [
+          {
+            "id": "entries",
+            "name": "entries",
+            "type": {
+              "kind": "seq",
+              "item": {
+                "kind": "ref",
+                "id": "Nested"
+              }
+            }
+          },
+          {
+            "id": "keys",
+            "name": "keys",
+            "type": {
+              "kind": "set",
+              "item": {
+                "kind": "scalar",
+                "repr": "i64"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "functions": [
+      {
+        "id": "add",
+        "name": "add",
+        "mode": "sync",
+        "params": [
+          {
+            "id": "a",
+            "name": "a",
+            "type": {
+              "kind": "scalar",
+              "repr": "i32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "b",
+            "name": "b",
+            "type": {
+              "kind": "scalar",
+              "repr": "i32"
+            },
+            "access": "value"
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "repr": "i32"
+        },
+        "failure": null,
+        "itemFailure": null,
+        "resource": "buffer",
+        "receiver": "none",
+        "route": "direct",
+        "batch": false
+      },
+      {
+        "id": "batchChecked",
+        "name": "batchChecked",
+        "mode": "sync",
+        "params": [
+          {
+            "id": "value",
+            "name": "value",
+            "type": {
+              "kind": "nonzero",
+              "repr": "u32"
+            },
+            "access": "value"
+          }
+        ],
+        "result": {
+          "kind": "scalar",
+          "repr": "u32"
+        },
+        "failure": {
+          "kind": "family",
+          "id": "Failure"
+        },
+        "itemFailure": null,
+        "resource": "buffer",
+        "receiver": "none",
+        "route": "frame",
+        "batch": true
+      },
+      {
+        "id": "iter",
+        "name": "iter",
+        "mode": "iter",
+        "params": [],
+        "result": {
+          "kind": "scalar",
+          "repr": "i32"
+        },
+        "failure": null,
+        "itemFailure": null,
+        "resource": "stream",
+        "receiver": "none",
+        "route": "frame",
+        "batch": false
+      },
+      {
+        "id": "pull",
+        "name": "pull",
+        "mode": "pull",
+        "params": [],
+        "result": {
+          "kind": "scalar",
+          "repr": "i32"
+        },
+        "failure": null,
+        "itemFailure": null,
+        "resource": "stream",
+        "receiver": "none",
+        "route": "frame",
+        "batch": false
+      },
+      {
+        "id": "push",
+        "name": "push",
+        "mode": "push",
+        "params": [],
+        "result": {
+          "kind": "scalar",
+          "repr": "i32"
+        },
+        "failure": null,
+        "itemFailure": null,
+        "resource": "stream",
+        "receiver": "none",
+        "route": "frame",
+        "batch": false
+      },
+      {
+        "id": "task",
+        "name": "task",
+        "mode": "task",
+        "params": [],
+        "result": {
+          "kind": "map",
+          "key": {
+            "kind": "utf8"
+          },
+          "value": {
+            "kind": "tuple",
+            "items": [
+              {
+                "kind": "fixed",
+                "item": {
+                  "kind": "scalar",
+                  "repr": "u32"
+                },
+                "n": 4
+              },
+              {
+                "kind": "nonzero",
+                "repr": "u32"
+              },
+              {
+                "kind": "duration"
+              }
+            ]
+          }
+        },
+        "failure": {
+          "kind": "converted"
+        },
+        "itemFailure": null,
+        "resource": "task",
+        "receiver": "none",
+        "route": "frame",
+        "batch": false
+      },
+      {
+        "id": "wide",
+        "name": "wide",
+        "mode": "sync",
+        "params": [
+          {
+            "id": "arg0",
+            "name": "arg0",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg1",
+            "name": "arg1",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg2",
+            "name": "arg2",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg3",
+            "name": "arg3",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg4",
+            "name": "arg4",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg5",
+            "name": "arg5",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg6",
+            "name": "arg6",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg7",
+            "name": "arg7",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg8",
+            "name": "arg8",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg9",
+            "name": "arg9",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg10",
+            "name": "arg10",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg11",
+            "name": "arg11",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg12",
+            "name": "arg12",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg13",
+            "name": "arg13",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg14",
+            "name": "arg14",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg15",
+            "name": "arg15",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          },
+          {
+            "id": "arg16",
+            "name": "arg16",
+            "type": {
+              "kind": "scalar",
+              "repr": "u32"
+            },
+            "access": "value"
+          }
+        ],
+        "result": {
+          "kind": "ref",
+          "id": "Nested"
+        },
+        "failure": null,
+        "itemFailure": null,
+        "resource": "buffer",
+        "receiver": "none",
+        "route": "frame",
+        "batch": false
+      }
+    ],
+    "classes": [],
+    "callbacks": []
+  },
+  "source": "{\"abiVersion\":2,\"bffi\":3,\"callbacks\":[],\"classes\":[],\"contractHash\":\"sha256:e00f165a19cbfe783b961f3d411611a8249388a360742842a85cd4e3986b520a\",\"controls\":[\"activity\",\"batch\",\"buffer_copy_release\",\"buffer_free\",\"buffer_length\",\"call\",\"close\",\"direct_0\",\"lost\",\"open\",\"pump\",\"registry\",\"snapshot\",\"stream_drop\",\"stream_next\",\"stream_wake\",\"task_attach\",\"task_cancel\",\"task_discard\"],\"errorVersion\":2,\"functions\":[{\"batch\":false,\"failure\":null,\"id\":\"add\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"add\",\"params\":[{\"access\":\"value\",\"id\":\"a\",\"name\":\"a\",\"type\":{\"kind\":\"scalar\",\"repr\":\"i32\"}},{\"access\":\"value\",\"id\":\"b\",\"name\":\"b\",\"type\":{\"kind\":\"scalar\",\"repr\":\"i32\"}}],\"receiver\":\"none\",\"resource\":\"buffer\",\"result\":{\"kind\":\"scalar\",\"repr\":\"i32\"},\"route\":\"direct\"},{\"batch\":true,\"failure\":{\"id\":\"Failure\",\"kind\":\"family\"},\"id\":\"batchChecked\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"batchChecked\",\"params\":[{\"access\":\"value\",\"id\":\"value\",\"name\":\"value\",\"type\":{\"kind\":\"nonzero\",\"repr\":\"u32\"}}],\"receiver\":\"none\",\"resource\":\"buffer\",\"result\":{\"kind\":\"scalar\",\"repr\":\"u32\"},\"route\":\"frame\"},{\"batch\":false,\"failure\":null,\"id\":\"iter\",\"itemFailure\":null,\"mode\":\"iter\",\"name\":\"iter\",\"params\":[],\"receiver\":\"none\",\"resource\":\"stream\",\"result\":{\"kind\":\"scalar\",\"repr\":\"i32\"},\"route\":\"frame\"},{\"batch\":false,\"failure\":null,\"id\":\"pull\",\"itemFailure\":null,\"mode\":\"pull\",\"name\":\"pull\",\"params\":[],\"receiver\":\"none\",\"resource\":\"stream\",\"result\":{\"kind\":\"scalar\",\"repr\":\"i32\"},\"route\":\"frame\"},{\"batch\":false,\"failure\":null,\"id\":\"push\",\"itemFailure\":null,\"mode\":\"push\",\"name\":\"push\",\"params\":[],\"receiver\":\"none\",\"resource\":\"stream\",\"result\":{\"kind\":\"scalar\",\"repr\":\"i32\"},\"route\":\"frame\"},{\"batch\":false,\"failure\":{\"kind\":\"converted\"},\"id\":\"task\",\"itemFailure\":null,\"mode\":\"task\",\"name\":\"task\",\"params\":[],\"receiver\":\"none\",\"resource\":\"task\",\"result\":{\"key\":{\"kind\":\"utf8\"},\"kind\":\"map\",\"value\":{\"items\":[{\"item\":{\"kind\":\"scalar\",\"repr\":\"u32\"},\"kind\":\"fixed\",\"n\":4},{\"kind\":\"nonzero\",\"repr\":\"u32\"},{\"kind\":\"duration\"}],\"kind\":\"tuple\"}},\"route\":\"frame\"},{\"batch\":false,\"failure\":null,\"id\":\"wide\",\"itemFailure\":null,\"mode\":\"sync\",\"name\":\"wide\",\"params\":[{\"access\":\"value\",\"id\":\"arg0\",\"name\":\"arg0\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg1\",\"name\":\"arg1\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg2\",\"name\":\"arg2\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg3\",\"name\":\"arg3\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg4\",\"name\":\"arg4\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg5\",\"name\":\"arg5\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg6\",\"name\":\"arg6\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg7\",\"name\":\"arg7\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg8\",\"name\":\"arg8\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg9\",\"name\":\"arg9\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg10\",\"name\":\"arg10\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg11\",\"name\":\"arg11\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg12\",\"name\":\"arg12\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg13\",\"name\":\"arg13\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg14\",\"name\":\"arg14\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg15\",\"name\":\"arg15\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}},{\"access\":\"value\",\"id\":\"arg16\",\"name\":\"arg16\",\"type\":{\"kind\":\"scalar\",\"repr\":\"u32\"}}],\"receiver\":\"none\",\"resource\":\"buffer\",\"result\":{\"id\":\"Nested\",\"kind\":\"ref\"},\"route\":\"frame\"}],\"module\":\"mixed\",\"moduleId\":\"fixtures.mixed\",\"profile\":\"full-1\",\"required\":[\"activity\",\"async\",\"batch\",\"bounded\",\"copy-release\",\"direct\",\"error-frame\",\"native-stack\",\"owner\",\"push\",\"registry\",\"stream\",\"sync-iter\",\"typed-wire\",\"values-ext\",\"wake-revoke\"],\"types\":[{\"id\":\"Failure\",\"kind\":\"error\",\"name\":\"Failure\",\"variants\":[{\"code\":4096,\"fields\":[],\"id\":\"Vacant\",\"name\":\"Vacant\"}]},{\"fields\":[{\"id\":\"entries\",\"name\":\"entries\",\"type\":{\"item\":{\"id\":\"Nested\",\"kind\":\"ref\"},\"kind\":\"seq\"}},{\"id\":\"keys\",\"name\":\"keys\",\"type\":{\"item\":{\"kind\":\"scalar\",\"repr\":\"i64\"},\"kind\":\"set\"}}],\"id\":\"Nested\",\"kind\":\"record\",\"name\":\"Nested\"}],\"wireVersion\":3}",
+  "mask": 7093951,
+  "probe": "424646320200000003000000030000000200000002000000bf3e6c0000000000e00f165a19cbfe783b961f3d411611a8249388a360742842a85cd4e3986b520a",
+  "rows": [
+    [
+      "add",
+      null,
+      "call"
+    ],
+    [
+      "batchChecked",
+      null,
+      "call"
+    ],
+    [
+      "iter",
+      null,
+      "call"
+    ],
+    [
+      "pull",
+      null,
+      "call"
+    ],
+    [
+      "push",
+      null,
+      "call"
+    ],
+    [
+      "task",
+      null,
+      "call"
+    ],
+    [
+      "wide",
+      null,
+      "call"
+    ]
+  ],
+  "direct": {
+    "direct_0": [
+      "u64",
+      "i32",
+      "i32",
+      "ptr",
+      "ptr"
+    ]
+  }
+}

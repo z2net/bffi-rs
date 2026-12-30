@@ -48,13 +48,14 @@ pub(crate) enum Outcome {
 
 /// Everything JS-facing about one task.
 pub(crate) struct TaskRecord {
+    pub(crate) detached: bool,
     /// The terminal state; `None` while the future is alive.
     outcome: Mutex<Option<Outcome>>,
     /// Set by `cancel`; the executor drops the future at the next
     /// poll boundary.
     pub cancel_requested: AtomicBool,
     /// The attached resolver pair, at most once.
-    resolvers: Mutex<Option<AttachedResolvers>>,
+    resolvers: Mutex<ResolverState>,
     /// Guards the one-shot delivery (whether a terminal outcome was
     /// already handed to a resolver pair).
     delivered: AtomicBool,
@@ -70,14 +71,24 @@ pub(crate) struct AttachedResolvers {
     pub(crate) resolve: usize,
     pub(crate) reject: usize,
     pub(crate) thread: u64,
+    pub(crate) completion: Option<Handle>,
+}
+
+#[derive(Default)]
+enum ResolverState {
+    #[default]
+    Unattached,
+    Attached(AttachedResolvers),
+    Discarded,
 }
 
 impl TaskRecord {
     pub(crate) fn new() -> Self {
         Self {
+            detached: false,
             outcome: Mutex::new(None),
             cancel_requested: AtomicBool::new(false),
-            resolvers: Mutex::new(None),
+            resolvers: Mutex::new(ResolverState::Unattached),
             delivered: AtomicBool::new(false),
         }
     }
@@ -140,27 +151,57 @@ impl TaskRecord {
     /// caller attaches from its own JS thread), and the delivery is
     /// targeted there.
     pub(crate) fn attach(&self, resolve: usize, reject: usize) -> Result<(), AttachError> {
+        self.bind(resolve, reject, None)
+    }
+
+    pub(crate) fn bind(
+        &self,
+        resolve: usize,
+        reject: usize,
+        completion: Option<Handle>,
+    ) -> Result<(), AttachError> {
         let mut resolvers = self
             .resolvers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if resolvers.is_some() {
-            return Err(AttachError::AlreadyAttached);
+        match *resolvers {
+            ResolverState::Unattached => {}
+            ResolverState::Attached(_) => return Err(AttachError::AlreadyAttached),
+            ResolverState::Discarded => return Err(AttachError::InvalidHandle),
         }
-        *resolvers = Some(AttachedResolvers {
+        *resolvers = ResolverState::Attached(AttachedResolvers {
             resolve,
             reject,
             thread: crate::bffi_callback::binding_thread(),
+            completion,
         });
         Ok(())
     }
 
     /// The attached resolver pair, if any.
     pub(crate) fn resolver_pair(&self) -> Option<AttachedResolvers> {
-        *self
+        match *self
             .resolvers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            ResolverState::Attached(pair) => Some(pair),
+            _ => None,
+        }
+    }
+
+    /// Reserve abandonment of an unattached task against concurrent attach.
+    pub(crate) fn discard_unattached(&self) -> bool {
+        let mut resolvers = self
+            .resolvers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(*resolvers, ResolverState::Unattached) {
+            *resolvers = ResolverState::Discarded;
+            true
+        } else {
+            false
+        }
     }
 
     /// A snapshot of the terminal outcome, `None` while running (or
@@ -223,10 +264,19 @@ fn tables() -> Result<(), bffi_core::RegistryError> {
 }
 
 /// Registers a fresh task record and returns its handle.
+#[cfg(any(test, feature = "tokio"))]
 pub(crate) fn register() -> Result<Handle, bffi_core::RegistryError> {
+    register_mode(false)
+}
+
+pub(crate) fn register_mode(detached: bool) -> Result<Handle, bffi_core::RegistryError> {
     tables()?;
+    let record = TaskRecord {
+        detached,
+        ..TaskRecord::new()
+    };
     Registry::global()
-        .insert(TASK_TAG, Arc::new(TaskRecord::new()))
+        .insert(TASK_TAG, Arc::new(record))
         .map_err(|_| bffi_core::RegistryError::TableFull(TASK_TAG))
 }
 
@@ -235,6 +285,12 @@ pub(crate) fn register() -> Result<Handle, bffi_core::RegistryError> {
 #[must_use]
 pub(crate) fn record(handle: Handle) -> Option<Arc<TaskRecord>> {
     Registry::global().get_typed::<TaskRecord>(handle)
+}
+
+/// Retires a task's generational handle after its outcome has been
+/// transferred to a one-shot delivery job, or it was discarded.
+pub(crate) fn release(handle: Handle) {
+    let _ = Registry::global().remove_typed::<TaskRecord>(handle);
 }
 
 #[cfg(test)]

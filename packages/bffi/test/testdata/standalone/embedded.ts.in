@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+import { installEmbedded, retireEmbedded, embeddedId } from "bffi:mixed";
+const action = Bun.isMainThread ? Bun.argv[2] : undefined;
+if (action === "install") {
+  console.log(installEmbedded({ offline: true }));
+} else if (action === "retire") {
+  retireEmbedded({ offline: true, token: (await Bun.stdin.text()).trim() });
+} else if (action === "id") {
+  console.log(embeddedId);
+} else {
+  await import("./main.ts");
+}

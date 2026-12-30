@@ -28,7 +28,7 @@ use super::task;
 /// Hard cap on tokio worker threads.
 const MAX_TOKIO_WORKERS: usize = 8;
 
-fn runtime() -> Result<&'static tokio::runtime::Runtime, super::AsyncError> {
+pub(crate) fn runtime() -> Result<&'static tokio::runtime::Runtime, super::AsyncError> {
     static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
     let initialized = RUNTIME.get_or_init(|| {
         let workers = std::thread::available_parallelism()
@@ -123,18 +123,20 @@ impl<F: Future> Future for CatchPanic<F> {
 /// same first-transition-wins protocol as the built-in executor) and
 /// enqueues the delivery; an aborter closure registered on the handle
 /// lets `cancel` abort the tokio task immediately.
-pub(crate) fn launch_on_tokio(handle: Handle, future: BoxFuture) {
-    let Ok(runtime) = runtime() else {
-        // Sticky runtime failure: record the failure so `cancel`/pending
-        // bookkeeping stays consistent (the live count drops).
-        executor::task_finished(handle);
-        return;
-    };
-
+pub(crate) fn launch_on_tokio(
+    runtime: &tokio::runtime::Runtime,
+    handle: Handle,
+    future: BoxFuture,
+) {
+    // The wrapper cannot complete before its aborter has been
+    // registered. The handle is not exposed until launch returns.
+    let (start_tx, start_rx) = tokio::sync::oneshot::channel();
     let join = runtime.spawn(async move {
-        let Some(record) = task::record(handle) else {
-            executor::task_finished(handle);
+        if start_rx.await.is_err() {
             return;
+        }
+        let Some(record) = task::record(handle) else {
+            return; // discard/cancel already did terminal bookkeeping
         };
         let outcome = CatchPanic::new(future).await;
         let won = match outcome {
@@ -144,7 +146,7 @@ pub(crate) fn launch_on_tokio(handle: Handle, future: BoxFuture) {
         };
         if won {
             executor::task_finished(handle);
-            executor::try_deliver(&record);
+            executor::try_deliver(handle, &record);
         }
         // Lost transition (cancel won earlier): cancel already ran the
         // terminal bookkeeping and delivered.
@@ -153,6 +155,7 @@ pub(crate) fn launch_on_tokio(handle: Handle, future: BoxFuture) {
     // `JoinHandle::abort` takes `&self`, so the closure keeps the
     // handle alive and aborts on call.
     executor::register_aborter(handle, Box::new(move || join.abort()));
+    let _ = start_tx.send(());
 }
 
 /// Whether `spawn` should route to tokio (the process-global mode).

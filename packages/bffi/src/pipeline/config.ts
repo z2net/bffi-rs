@@ -5,6 +5,7 @@
  * The config is the ONLY thing a consumer maintains - everything else
  * (pipeline, generation, binary resolution) is derived from it.
  */
+import type { Abi, Profile } from "../loader/full-options.ts";
 import { BFFI_DIR, CONFIG_FILE } from "#bffi/pipeline/paths.ts";
 
 /** The config schema version this package understands. */
@@ -19,6 +20,9 @@ export interface CrateConfig {
   name: string;
   /** The cdylib base name (WITHOUT extension/lib prefix). */
   binary: string;
+  /** Optional cargo binary that writes loader JSON to its first argument.
+   * Omit for existing crates that emit JSON via build.rs or another workflow. */
+  emitJsonBin?: string;
   /** Relative path of the target directory (from the project root).
    * Default: `<dir>/target`. Set it when a cargo WORKSPACE relocates
    * `target/` (e.g. `"../../target"` in a monorepo). */
@@ -29,6 +33,9 @@ export interface CrateConfig {
 export interface BffiConfig {
   /** Schema version (always 1 for now). */
   bffi: number;
+  /** Public ABI selection. Omission uses full-1. */
+  abi?: Abi;
+  profile?: Profile;
   /** Version of the bffi stack (crate/package compatibility). */
   version: string;
   /** The module name (the generated file's header). */
@@ -58,7 +65,7 @@ export interface BffiConfig {
     stream?: boolean;
   };
   /** Generation options. */
-  generate: { apiGen: boolean; outFile: string };
+  generate: { apiGen: boolean; outFile: string; runtime?: string };
   /** The working files living inside `.bffi`. */
   files: string[];
   /** Explicit library path override (skips resolution). */
@@ -101,9 +108,17 @@ function validate(raw: unknown, issues: ConfigIssue[], path: string): void {
   if (raw.bffi !== CONFIG_VERSION) {
     issues.push({
       path: `${path}.bffi`,
-      message: `unsupported config version ${JSON.stringify(raw.bffi)} (expected ${CONFIG_VERSION})`,
+      message: `unsupported config version ${typeof raw.bffi === "number" ? raw.bffi : typeof raw.bffi} (expected ${CONFIG_VERSION})`,
     });
   }
+  if (raw.abi !== undefined && raw.abi !== 1 && raw.abi !== 2) {
+    issues.push({ path: `${path}.abi`, message: "expected ABI 1 or 2" });
+  }
+  if (
+    raw.profile !== undefined &&
+    (raw.abi === 1 || !["full-1", "fast-1"].includes(String(raw.profile)) || typeof raw.profile !== "string")
+  )
+    issues.push({ path: `${path}.profile`, message: "expected full-1 or fast-1 with ABI 2" });
   str(issues, `${path}.version`, raw.version);
   str(issues, `${path}.module`, raw.module);
   if (raw.os !== undefined && raw.os !== "auto") {
@@ -137,6 +152,23 @@ function validate(raw: unknown, issues: ConfigIssue[], path: string): void {
     str(issues, `${path}.crate.dir`, raw.crate.dir);
     str(issues, `${path}.crate.name`, raw.crate.name);
     str(issues, `${path}.crate.binary`, raw.crate.binary);
+    if (raw.crate.emitJsonBin !== undefined) {
+      str(issues, `${path}.crate.emitJsonBin`, raw.crate.emitJsonBin);
+    }
+    if (raw.crate.targetDir !== undefined) {
+      str(issues, `${path}.crate.targetDir`, raw.crate.targetDir);
+    }
+  }
+  if (raw.features !== undefined) {
+    if (!isRecord(raw.features)) {
+      issues.push({ path: `${path}.features`, message: "expected an object of ABI flags" });
+    } else {
+      for (const key of ["runtime", "async", "callbacks", "stream"]) {
+        if (raw.features[key] !== undefined && typeof raw.features[key] !== "boolean") {
+          issues.push({ path: `${path}.features.${key}`, message: "expected a boolean" });
+        }
+      }
+    }
   }
   if (raw.cli !== undefined) {
     if (!isRecord(raw.cli)) {
@@ -152,6 +184,7 @@ function validate(raw: unknown, issues: ConfigIssue[], path: string): void {
       if (raw.generate.apiGen !== undefined && typeof raw.generate.apiGen !== "boolean") {
         issues.push({ path: `${path}.generate.apiGen`, message: "expected a boolean" });
       }
+      if (raw.generate.runtime !== undefined) str(issues, `${path}.generate.runtime`, raw.generate.runtime);
       if (raw.generate.outFile !== undefined) {
         str(issues, `${path}.generate.outFile`, raw.generate.outFile);
       }
@@ -187,6 +220,7 @@ export function validateConfig(raw: unknown): BffiConfig {
     generate: {
       apiGen: cfg.generate?.apiGen ?? true,
       outFile: cfg.generate?.outFile ?? "api.gen.ts",
+      ...(cfg.generate?.runtime === undefined ? {} : { runtime: cfg.generate.runtime }),
     },
     files: cfg.files ?? ["bffi.api.json", cfg.generate?.outFile ?? "api.gen.ts"],
     libraryPath: cfg.libraryPath ?? null,
@@ -216,7 +250,13 @@ export async function loadConfigFile(projectRoot: string): Promise<BffiConfig> {
     raw = JSON.parse(await file.text());
   } catch (error) {
     throw new ConfigValidationError([
-      { path, message: `cannot read or parse JSON: ${String(error)}` },
+      {
+        path,
+        message:
+          error instanceof SyntaxError
+            ? "invalid JSON. Check syntax and encoding"
+            : "cannot read JSON. Check permissions",
+      },
     ]);
   }
   return validateConfig(raw);
@@ -224,9 +264,7 @@ export async function loadConfigFile(projectRoot: string): Promise<BffiConfig> {
 
 /** Walks up from `startDir` looking for `.bffi/bffi.json`; returns
  * the PROJECT ROOT (the directory containing `.bffi`), or undefined. */
-export async function findProjectRoot(
-  startDir: string = process.cwd(),
-): Promise<string | undefined> {
+export async function findProjectRoot(startDir: string = process.cwd()): Promise<string | undefined> {
   let dir = startDir.replaceAll("\\", "/").replace(/\/+$/, "");
   while (true) {
     if (await Bun.file(`${dir}/${BFFI_DIR}/${CONFIG_FILE}`).exists()) {

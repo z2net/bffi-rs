@@ -1,6 +1,15 @@
 # 为 bffi-rs 做贡献
 
-[English](https://github.com/z2net/bffi-rs/blob/main/docs/CONTRIBUTING.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/CONTRIBUTING.md) | **[简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/CONTRIBUTING.md)**
+按[生成步骤](../../CONTRIBUTING.md#reference-generation)运行 emit-json 和 reference.ts，核对 packages/native/src 中的两个文件。target/reference.gen.ts 仅用于 v1。保留旧样本和 W16 基线，不打 RC 标签。
+
+0.3.0 是尚未发布的候选版本。默认使用 full-1（ABI 2、模式 3、wire 3、E2）。
+源码构建最低要求 Rust 1.88.0。参阅[各提交的验证结果](../../CI-CD.md#candidate-evidence)。
+旧项目保留 `bffi: 1`，指定 `abi: 1` 和 `--abi 1`。只加载可信库，不会自动回退。
+
+bffi 将 Bun 1.5.x 作为项目的 LTS 系列，开发、必需的 CI 和发布固定使用 1.5.0。
+Bun 1.4.x 从 1.4.2 起仅尽力兼容 (BE)，不维护独立实现。这是 bffi 自身的支持策略。
+
+[English](../../CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | **[简体中文](CONTRIBUTING.md)**
 
 感谢你有兴趣参与贡献。
 
@@ -9,9 +18,9 @@
 
 请同时阅读:
 
-- [DESIGN.md](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/DESIGN.md) - 架构与决策
-- [AGENTS.md](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/AGENTS.md) - 人类与 AI 代理的规则
-- [CODE_OF_CONDUCT.md](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/CODE_OF_CONDUCT.md)
+- [DESIGN.md](DESIGN.md) - 架构与决策
+- [AGENTS.md](AGENTS.md) - 人类与 AI 代理的规则
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
 ---
 
@@ -20,34 +29,34 @@
 ### 要求
 
 - **Rust / Cargo 1.98.0**(已锁定)
-- **Bun >= 1.4.2**
+- **Bun 1.5.0** 用于开发和 CI (最低运行时版本 1.4.2)
 - Git
 
 ```bash
 # Install / select Rust toolchain
 rustup toolchain install 1.98.0
-rustup default 1.98.0
 
 # Clone
 git clone https://github.com/z2net/bffi-rs.git
 cd bffi-rs
 
 # JS tooling
-bun install
+bun install --frozen-lockfile
 ```
 
 ### 常用命令
 
-```bash
-bun run lint          # oxlint
-bun run typecheck     # TypeScript 检查
-bun run build         # 构建参考 cdylib(release)
-bun run test:js       # 运行包的单元测试(bun test packages)
-bun run ci            # 完整 CI 等价:lint、typecheck、fmt、clippy、测试、JS 测试
-cargo fmt
-cargo clippy
-cargo check
-cargo test
+在仓库根目录开发时请参阅[命令表](../../CONTRIBUTING.md#useful-commands)。
+`bun run build` 构建 cdylib、运行 emit-json、核对 `packages/native/src`
+中的 full-1 文件并生成 ABI 1 的 `target/reference.gen.ts`。
+`bun run check:generated` 对照 Git 检查包内 JSON、TS 和旧 JSON，
+仅将 ABI 1 输出与 crate 的旧 TS 基准比较。
+
+```sh
+bun run check
+bun run fmt:check
+bun run ci
+bun run test:native
 ```
 
 ---
@@ -139,8 +148,7 @@ gitGraph
 
 - 标签为 `v<semver>`(例如 `v0.1.0`),**仅由所有者创建在 `main` 上**。
 - 标签是**附注标签**(`git tag -a v0.1.0 -m "..."`),指向 `dev/main` → `main` 的合并提交。
-- `Cargo.toml` / `package.json` 中的版本号在同一次发布合并中提升;合并提交信息为 `chore(release): v0.1.0`。
-- 预发布标签(`v0.2.0-rc.1`)可以按需放置在 `dev/main` 上,用于中间构建。
+- 暂存验证前统一 Cargo 和 npm 版本、锁文件及内部依赖的精确版本。不要给候选版本打标签。
 
 ---
 
@@ -188,7 +196,7 @@ gitGraph
 
 ## 行为准则
 
-请保持尊重。参见 [CODE_OF_CONDUCT.md](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/CODE_OF_CONDUCT.md)。
+请保持尊重。参见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 
 骚扰、恶意行为或不怀好意的贡献都不会被容忍。
 

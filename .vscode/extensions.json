@@ -8,7 +8,6 @@
 
     // ── Bun / JavaScript / TypeScript ─────────────────────────────
     "oven.bun-vscode",
-    "oxc.oxc-vscode",
 
     // ── Documentation / Metadata ──────────────────────────────────
     "redhat.vscode-yaml",

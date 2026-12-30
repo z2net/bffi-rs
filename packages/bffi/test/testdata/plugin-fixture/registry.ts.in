@@ -1,0 +1,25 @@
+import { open as math } from "bffi:math";
+import { open, openCallbacks } from "bffi:mixed";
+import { pumpUntil } from "@z2net/bffi";
+import { again } from "./second.ts";
+
+using numbers = math();
+using callbacks = openCallbacks();
+using api = open();
+using bound = callbacks.bind({ ret: "i32", params: ["i32"] }, x => Number(x) + 22);
+const value: bigint = api.project({ x: 40 }, 2n);
+const nullable: bigint = api.project({ x: 42 }, null);
+const stream = api.items();
+const first = await stream.next();
+await stream.return?.();
+const done = (await stream.next()).done;
+const items = await Array.fromAsync(api.items());
+const answer = await pumpUntil(api.answer(), api.drain);
+const worker = new Worker(new URL("./worker.js", import.meta.url));
+const reply = await new Promise<number>((resolve, reject) => {
+  worker.onmessage = event => resolve(event.data);
+  worker.onerror = event => reject(new Error(event.message));
+});
+worker.terminate();
+console.log(numbers.increment(41), api.increment(41), again === math, String(value), String(nullable),
+  api.notify(bound.handle), first.value, done, items.join(","), answer, reply);

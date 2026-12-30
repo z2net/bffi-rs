@@ -73,10 +73,13 @@ fn invoke_wait_on_the_owning_js_thread_is_direct_and_succeeds() {
     // Bind ON the JS thread so the entry records ITS id, with a real
     // stand-in pointer so the direct call produces a value.
     let handle = on_js_thread(|| {
-        bind_js_callback(
-            CallbackSig::new(ValueType::I32, &[ValueType::I32]),
-            fake_js_double as extern "C" fn(i32) -> i32 as usize,
-        )
+        // SAFETY: tests pass static ABI-matching functions or null sentinels, and valid output slots.
+        unsafe {
+            bind_js_callback(
+                CallbackSig::new(ValueType::I32, &[ValueType::I32]),
+                fake_js_double as extern "C" fn(i32) -> i32 as usize,
+            )
+        }
         .expect("bind ok")
     });
 

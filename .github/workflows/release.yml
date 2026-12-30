@@ -16,20 +16,66 @@ concurrency:
 
 jobs:
   gate:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     uses: ./.github/workflows/release-check.yml
 
-  platforms:
+  eligibility:
     needs: gate
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      eligible: ${{ steps.verify.outputs.eligible }}
+      macos: ${{ steps.verify.outputs.macos }}
+      attempt: ${{ steps.verify.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGGREGATE: ${{ needs.gate.result }}
+        run: python3 .github/scripts/release-gate.py eligibility
+
+  platforms:
+    needs: [eligibility]
+    if: >-
+      !cancelled() &&
+      needs.eligibility.result == 'success' &&
+      needs.eligibility.outputs.eligible == 'true' &&
+      needs.eligibility.outputs.attempt == github.run_attempt
     uses: ./.github/workflows/release-platform.yml
 
   crates:
-    needs: platforms
+    needs: [eligibility, platforms]
+    if: >-
+      !cancelled() &&
+      needs.eligibility.result == 'success' &&
+      needs.platforms.result == 'success' &&
+      needs.eligibility.outputs.eligible == 'true' &&
+      needs.eligibility.outputs.attempt == github.run_attempt
     uses: ./.github/workflows/release-crates.yml
     secrets:
       CRATES_TOKEN: ${{ secrets.CRATES_TOKEN }}
 
   npm:
-    needs: [gate, crates]
+    needs: [eligibility, platforms, crates]
+    if: >-
+      !cancelled() &&
+      needs.eligibility.result == 'success' &&
+      needs.platforms.result == 'success' &&
+      needs.crates.result == 'success' &&
+      needs.eligibility.outputs.eligible == 'true' &&
+      needs.eligibility.outputs.attempt == github.run_attempt
     permissions:
       contents: read
       id-token: write
@@ -38,7 +84,15 @@ jobs:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   compiled:
-    needs: [gate, npm]
+    needs: [eligibility, platforms, crates, npm]
+    if: >-
+      !cancelled() &&
+      needs.eligibility.result == 'success' &&
+      needs.platforms.result == 'success' &&
+      needs.crates.result == 'success' &&
+      needs.npm.result == 'success' &&
+      needs.eligibility.outputs.eligible == 'true' &&
+      needs.eligibility.outputs.attempt == github.run_attempt
     permissions:
       contents: write
     uses: ./.github/workflows/release-compiled.yml

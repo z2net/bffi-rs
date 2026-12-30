@@ -41,6 +41,10 @@ Includes the unpublished 0.3.0-rc.1 work. [Acceptance remains open](docs/CI-CD.m
 
 ### Fixed
 
+- Allow a tagged release to record `SKIP_INFRA` for verified macOS ARM64
+  runner allocation failure. Build both Darwin packages on Intel, smoke-test
+  x64 and verify all eight payloads before publication. The cross-built
+  ARM64 library has no runtime result from this build.
 - Preserve annotated tags during release and downstream verification.
 - Inspect the installed full-1 manifest and contract, require both loaders
   to close, and pin temporary downstream examples to the candidate with

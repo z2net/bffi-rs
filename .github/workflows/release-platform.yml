@@ -21,19 +21,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest,       triple: win32-x64-msvc,   artifact: bffi_native.dll,   pkg: bffi-native-win32-x64-msvc }
-          - { os: windows-11-arm,       triple: win32-arm64-msvc, artifact: bffi_native.dll,   pkg: bffi-native-win32-arm64-msvc }
-          - { os: ubuntu-latest,    triple: linux-x64-gnu,    artifact: libbffi_native.so, pkg: bffi-native-linux-x64-gnu }
-          - { os: ubuntu-latest,    triple: linux-x64-musl,   artifact: libbffi_native.so, pkg: bffi-native-linux-x64-musl,   target: x86_64-unknown-linux-musl, musl: "true" }
-          - { os: ubuntu-24.04-arm, triple: linux-arm64-gnu,  artifact: libbffi_native.so, pkg: bffi-native-linux-arm64-gnu }
-          - { os: ubuntu-24.04-arm, triple: linux-arm64-musl, artifact: libbffi_native.so, pkg: bffi-native-linux-arm64-musl, target: aarch64-unknown-linux-musl, musl: "true" }
-          - { os: macos-latest,     triple: darwin-aarch64,   artifact: libbffi_native.dylib, pkg: bffi-native-darwin-aarch64 }
-          # Publishing keeps the Xcode cross build on arm64.
-          # Staging uses the same package row on Intel for real execution.
-          - { os: macos-latest,     triple: darwin-x64,       artifact: libbffi_native.dylib, pkg: bffi-native-darwin-x64, target: x86_64-apple-darwin, staging-os: macos-15-intel }
+        # Only staging executes both packages on native Darwin hosts.
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]',
+            '{"os": "windows-latest", "triple": "win32-x64-msvc", "artifact": "bffi_native.dll", "pkg": "bffi-native-win32-x64-msvc"},
+            {"os": "windows-11-arm", "triple": "win32-arm64-msvc", "artifact": "bffi_native.dll", "pkg": "bffi-native-win32-arm64-msvc"},
+            {"os": "ubuntu-latest", "triple": "linux-x64-gnu", "artifact": "libbffi_native.so", "pkg": "bffi-native-linux-x64-gnu"},
+            {"os": "ubuntu-latest", "triple": "linux-x64-musl", "artifact": "libbffi_native.so", "pkg": "bffi-native-linux-x64-musl", "target": "x86_64-unknown-linux-musl", "musl": "true"},
+            {"os": "ubuntu-24.04-arm", "triple": "linux-arm64-gnu", "artifact": "libbffi_native.so", "pkg": "bffi-native-linux-arm64-gnu"},
+            {"os": "ubuntu-24.04-arm", "triple": "linux-arm64-musl", "artifact": "libbffi_native.so", "pkg": "bffi-native-linux-arm64-musl", "target": "aarch64-unknown-linux-musl", "musl": "true"}',
+            inputs.staging && ',{"os": "macos-latest", "triple": "darwin-aarch64", "artifact": "libbffi_native.dylib", "pkg": "bffi-native-darwin-aarch64"},
+            {"os": "macos-15-intel", "triple": "darwin-x64", "artifact": "libbffi_native.dylib", "pkg": "bffi-native-darwin-x64", "target": "x86_64-apple-darwin"}' || '')) }}
     name: build-platform (${{ matrix.triple }})
-    runs-on: ${{ inputs.staging && (matrix.staging-os || matrix.os) || matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -189,3 +189,81 @@ jobs:
           name: npm-${{ matrix.pkg }}
           path: platform/${{ matrix.pkg }}
           if-no-files-found: error
+
+  darwin:
+    if: ${{ !inputs.staging }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: "1.98.0"
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Build and inspect both Darwin payloads with Xcode
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in hw.optional.arm64)" != 1
+          rustup toolchain install 1.98.0 --profile minimal
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          test -d "$SDKROOT"
+          export SDKROOT
+          bun install --frozen-lockfile
+          for arch in x86_64 aarch64; do
+            target="$arch-apple-darwin"
+            triple="darwin-${arch/x86_64/x64}"
+            src="target/$target/release/libbffi_native.dylib"
+            bun run build:native --target "$target"
+            bun run bffi pack --src "$src" --triple "$triple" --name @z2net/bffi-native --binary bffi_native --out platform
+            python3 .github/scripts/release-platform.py "$triple" "$src"
+          done
+          echo 'Darwin ARM64 cross-build verified. Cross-built library runtime NOT RUN.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke-test the packed Intel library with the full-1 loader
+        run: |
+          bun --no-install -e '
+            import assert from "node:assert/strict";
+            import { load, manageSession } from "@z2net/bffi";
+            assert.equal(process.arch, "x64");
+            const source = await Bun.file("packages/native/src/bffi.api.json").text();
+            const api = load(source, process.cwd() + "/platform/bffi-native-darwin-x64/libbffi_native.dylib", { abi: 2 });
+            try {
+              assert.equal(api.contract.profile, "full-1");
+              assert.equal(api.contract.contractHash, JSON.parse(source).contractHash);
+              assert.equal(api.add(20, 22), 42);
+              assert.equal(api.version(), (await Bun.file("package.json").json()).version);
+            } finally {
+              assert.equal(await manageSession(api).close({ pump: api.pump, timeoutMs: 1000 }), "closed");
+            }'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-bffi-native-darwin-x64
+          path: platform/bffi-native-darwin-x64
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-bffi-native-darwin-aarch64
+          path: platform/bffi-native-darwin-aarch64
+          if-no-files-found: error
+
+  verify-payloads:
+    needs: [build-platform, darwin]
+    if: ${{ !inputs.staging }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: npm-bffi-native-*
+          path: payloads
+      - run: python3 .github/scripts/release-platform.py

@@ -51,6 +51,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   ci:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     needs: candidate
     uses: ./.github/workflows/ci.yml
     with:

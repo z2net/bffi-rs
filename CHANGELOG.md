@@ -7,26 +7,7 @@ any minor).
 
 ## [Unreleased]
 
-### Changed
-
-- Share one macOS ARM64 runner across Rust and native checks in full CI
-  to reduce queue requests while keeping every selected check mandatory.
-- Align checkout examples, translations and registry guides with the
-  profile selection, generation and shutdown contracts. Centralize
-  [candidate evidence](docs/CI-CD.md#candidate-evidence).
-
-### Fixed
-
-- Inspect the installed full-1 manifest and contract, require both loaders
-  to close, and pin temporary downstream examples to the candidate with
-  explicit ABI 1 configuration and generation.
-- Correct CLI help for profile selection, pack targets and fetch digests.
-  Remove the scaffold's claim that doctor checks Cargo panic settings.
-- Compile the Apple silicon CLI with Bun's `bun-darwin-arm64` target while
-  keeping the `bffi-darwin-aarch64` filename. Reject unsupported host
-  architectures instead of treating them as ARM64.
-
-## [0.3.0] (unpublished stable candidate)
+## [0.3.0] - 2026-12-30
 
 Includes the unpublished 0.3.0-rc.1 work. [Acceptance remains open](docs/CI-CD.md#candidate-evidence).
 
@@ -46,6 +27,11 @@ Includes the unpublished 0.3.0-rc.1 work. [Acceptance remains open](docs/CI-CD.m
 
 ### Changed
 
+- Share one macOS ARM64 runner across Rust and native checks in full CI
+  to reduce queue requests while keeping every selected check mandatory.
+- Align checkout examples, translations and registry guides with the
+  profile selection, generation and shutdown contracts. Centralize
+  [candidate evidence](docs/CI-CD.md#candidate-evidence).
 - Default to full-1 across the loader, generator, pipeline, CLI, plugin
   and reference native package. Select ABI 1 explicitly for older bindings.
 - Mark raw Rust callback, resolver and wake-address APIs unsafe.
@@ -55,6 +41,15 @@ Includes the unpublished 0.3.0-rc.1 work. [Acceptance remains open](docs/CI-CD.m
 
 ### Fixed
 
+- Preserve annotated tags during release and downstream verification.
+- Inspect the installed full-1 manifest and contract, require both loaders
+  to close, and pin temporary downstream examples to the candidate with
+  explicit ABI 1 configuration and generation.
+- Correct CLI help for profile selection, pack targets and fetch digests.
+  Remove the scaffold's claim that doctor checks Cargo panic settings.
+- Compile the Apple silicon CLI with Bun's `bun-darwin-arm64` target while
+  keeping the `bffi-darwin-aarch64` filename. Reject unsupported host
+  architectures instead of treating them as ARM64.
 - Preserve callback lifetimes and transient buffer ownership on failure.
   Retain bounded string panic messages when polling full-1 tasks.
 - Correct staged checks for E2 variants and payloads, enum argument paths,

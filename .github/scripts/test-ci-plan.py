@@ -43,32 +43,37 @@ class ClassifierTests(unittest.TestCase):
                 self.assertEqual(classify([path]), {**EMPTY, "js": True, "v2": True})
 
     def test_native_gate_and_matrix(self):
-        linux, windows, macos = "ubuntu-latest", "windows-latest", "macos-latest"
+        linux, windows = "ubuntu-latest", "windows-latest"
         v2 = "packages/bffi/test/registry-v1.test.ts"
         v1 = "packages/bffi/src/plugin/index.ts"
-        def rows(v1_hosts=(), v2_hosts=()):
-            return [{"os": os, "v1": os in v1_hosts, "v2": os in v2_hosts}
-                    for os in (linux, windows, macos) if os in (*v1_hosts, *v2_hosts)]
-
-        v1_hosts = (linux, windows)
-        full = (linux, windows, macos)
-        for paths, expected in [
-            (["docs/TYPE-SUPPORT.md"], []),
-            (["packages/bffi/test/wire.test.ts"], []),
-            ([v2], rows(v2_hosts=full)),
-            ([v1], rows(v1_hosts)),
-            ([v1, v2], rows(v1_hosts, full)),
-            (["crates/bffi/src/v2/owner.rs"], rows(v1_hosts, full)),
-            (["crates/bffi-macros/src/lib.rs"], rows(v1_hosts, full)),
-            (["packages/bffi/src/loader/runtime-v2.ts"], rows(v1_hosts, full)),
-            (["packages/bffi/src/codegen/runtime-v2.ts"], rows(v1_hosts, full)),
-            (["packages/bffi-cli/bin/bffi.ts"], rows(v1_hosts, full)),
-            (["packages/bffi-cli/src/commands/inspect.ts"], rows(v1_hosts, full)),
-            ([".github/workflows/ci.yml"], rows(full, full)),
+        plan = m["plan"]
+        for paths, suites, mode in [
+            (["docs/TYPE-SUPPORT.md"], (), "partial"),
+            (["docs/TYPE-SUPPORT.md"], ("v1", "v2"), "forced"),
+            (["packages/bffi/test/wire.test.ts"], (), "partial"),
+            (["crates/bffi/tests/example.rs"], (), "partial"),
+            ([v2], ("v2",), "partial"),
+            ([v1], ("v1",), "partial"),
+            ([v1, v2], ("v1", "v2"), "partial"),
+            (["crates/bffi/src/v2/owner.rs"], ("v1", "v2"), "partial"),
+            (["crates/bffi-macros/src/lib.rs"], ("v1", "v2"), "partial"),
+            (["packages/bffi/src/loader/runtime-v2.ts"], ("v1", "v2"), "partial"),
+            (["packages/bffi/src/codegen/runtime-v2.ts"], ("v1", "v2"), "partial"),
+            (["packages/bffi-cli/bin/bffi.ts"], ("v1", "v2"), "partial"),
+            (["packages/bffi-cli/src/commands/inspect.ts"], ("v1", "v2"), "partial"),
+            ([".github/workflows/ci.yml"], ("v1", "v2"), "full"),
         ]:
-            with self.subTest(paths=paths):
-                result = classify(paths)
-                out = m["workflow_outputs"](result, result == FULL)
+            with self.subTest(paths=paths, mode=mode):
+                full = mode in ("full", "forced")
+                want_v2 = "v2" in suites
+                with patch.dict(plan.__globals__, {"changed_paths": lambda *_: paths}):
+                    out = m["workflow_outputs"](*plan("pull_request", {}, force_full=mode == "forced"))
+                expected = [{"os": os, "v1": "v1" in suites, "v2": want_v2}
+                            for os in (linux, windows) if suites]
+                self.assertEqual(json.loads(out["rust-os"]), [linux, windows] if full else [linux])
+                self.assertEqual(out["full"], str(full).lower())
+                self.assertEqual(out["macos"], str(full or want_v2).lower())
+                self.assertEqual(out["v2"], str(want_v2).lower())
                 self.assertEqual(out["native"], str(bool(expected)).lower())
                 self.assertEqual(json.loads(out["native-matrix"]), {"include": expected})
 

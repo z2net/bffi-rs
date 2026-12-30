@@ -18,9 +18,9 @@ python3 .github/scripts/test-ci-plan.py
 python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)"
 ```
 
-See the [root scripts](CONTRIBUTING.md#useful-commands). The Rust job runs
+See the [root scripts](CONTRIBUTING.md#useful-commands). CI runs
 debug tests on each planned OS and adds release, Tokio and feature checks on
-Linux. The native job selects v1 and v2 independently.
+Linux. The planner selects v1 and v2 independently.
 The v1 step builds the reference cdylib, checks the full-1 outputs and legacy goldens,
 builds the async fixture and runs the existing isolated suites. The plugin
 suites share one process. The scaffold and plugin tests build temporary
@@ -188,7 +188,7 @@ runs a path-filtered workflow that would leave a required check absent.
 | --- | --- |
 | Documentation only, including root `llm.txt` and `llm.md` | Planner, stable gate |
 | JS mock tests, static-only inspector helpers, unrelated CLI commands | Bun lint, format check, typecheck, unit tests |
-| Profiler code or fixture | JS plus one bounded Linux JIT smoke in the JS job |
+| Profiler code or fixture | JS with bounded Linux JIT smoke, plus Linux Rust for fixture changes |
 | Plugin registry, aliases and plugin fixtures | JS plus single and multi-crate E2E in the native plan |
 | Feature check runner | JS and Rust |
 | V2 fixture, gated v2 suites, diagnostics and bounded Inspector | JS and Linux, Windows and macOS v2 within native E2E |
@@ -196,15 +196,25 @@ runs a path-filtered workflow that would leave a required check absent.
 | Loader benchmark | JS and v1 native smoke |
 | Distribution runner | JS checks only, installation rehearsal stays manual |
 | Fuzz runner TypeScript | JS checks only, fuzzing stays scheduled or manual |
-| Rust tests only | Rust lint/tests and feature checks on Linux |
+| Rust tests only | Rust lint/tests, feature checks and MSRV on Linux |
 | Rust core, macros and shared ABI | Rust, JS, v1 native on Linux and Windows, v2 on Linux, Windows and macOS |
 | JS loader, runtime, generator or root barrel | JS, v1 native on Linux and Windows, v2 on Linux, Windows and macOS |
 | Reference wrapper, v1 fixture or CLI build path | JS and v1 native on Linux and Windows |
 | Dependency/config/workflow or unknown paths | Full checks, including dependency policy |
 | Code push to main/dev/main; release | Full Linux, Windows, macOS matrix |
 
+The Rust and native matrices cover Linux and Windows. Full plans, including
+release calls with `force-full: true`, request one `macos-latest` runner for
+**macOS ARM64**. Clippy, debug tests and both native suites share setup.
+A Rust check failure still allows native checks to run. Partial plans request
+that runner only for v2 and its two-Worker check, even when Linux and Windows
+also run v1. The 60-minute full and 30-minute partial budgets cover execution.
+GitHub can still cancel a job while it waits for a runner.
+
 Unknown paths or missing git refs fail open to the full plan. The
 **CI gate** fails if a selected job fails, is cancelled, or skips.
+It also rejects missing or inconsistent full/macOS/v2 flags. The macOS job
+requires successful outcomes for each selected check, including v1 smoke.
 In branch protection for `dev/main` and `main`, require this stable
 check and the review policy in AGENTS.md. Do not require dynamic
 matrix job names that are deliberately absent on unrelated changes.

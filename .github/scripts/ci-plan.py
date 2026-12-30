@@ -160,14 +160,12 @@ def workflow_outputs(result, full_matrix):
     # The single gate expects native-e2e whenever either suite is selected.
     rust_os = ["ubuntu-latest"]
     if full_matrix:
-        rust_os += ["windows-latest", "macos-latest"]
+        rust_os.append("windows-latest")
     native_matrix = []
-    for os in ("ubuntu-latest", "windows-latest", "macos-latest"):
-        v1 = result["native"] and (full_matrix or os != "macos-latest")
-        v2 = result["v2"]
-        if v1 or v2:
-            native_matrix.append({"os": os, "v1": v1, "v2": v2})
-    jobs = {**result, "native": bool(native_matrix)}
+    if result["native"] or result["v2"]:
+        native_matrix = [{"os": os, "v1": result["native"], "v2": result["v2"]}
+                         for os in ("ubuntu-latest", "windows-latest")]
+    jobs = {**result, "native": bool(native_matrix), "macos": full_matrix or result["v2"], "full": full_matrix}
     return {**{k: str(v).lower() for k, v in jobs.items()},
             "rust-os": json.dumps(rust_os), "native-matrix": json.dumps({"include": native_matrix})}
 

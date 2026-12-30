@@ -9,6 +9,8 @@ any minor).
 
 ### Changed
 
+- Share one macOS ARM64 runner across Rust and native checks in full CI
+  to reduce queue requests while keeping every selected check mandatory.
 - Align checkout examples, translations and registry guides with the
   profile selection, generation and shutdown contracts. Centralize
   [candidate evidence](docs/CI-CD.md#candidate-evidence).

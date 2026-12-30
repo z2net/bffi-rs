@@ -212,7 +212,7 @@ also run v1. The 60-minute full and 30-minute partial budgets cover execution.
 GitHub can still cancel a job while it waits for a runner.
 
 Unknown paths or missing git refs fail open to the full plan. The
-**CI gate** fails if a selected job fails, is cancelled, or skips.
+**CI gate** on PRs, pushes and staging fails if a selected job fails, is cancelled, or skips.
 It also rejects missing or inconsistent full/macOS/v2 flags. The macOS job
 requires successful outcomes for each selected check, including v1 smoke.
 In branch protection for `dev/main` and `main`, require this stable
@@ -238,8 +238,8 @@ This section applies only to a future owner-approved stable release.
    registry-rendered README files. Create an annotated tag `vX.Y.Z`
    pointing to `main` and publish a corresponding GitHub Release.
 3. `release.yml` gates the exact tagged commit against the version
-   checks and complete CI, then builds all eight platform npm packages. Only after all uploads
-   succeed does publication start with Rust crates in dependency
+   checks and full CI plan below, then builds all eight platform npm packages. Only after all downloads
+   pass manifest and SHA-256 checks does publication start with Rust crates in dependency
    order, followed by platform packages,
    then the JS loader, native base, and CLI. Standalone CLI artifacts
    are attached only after the registry stages succeed.
@@ -247,6 +247,25 @@ This section applies only to a future owner-approved stable release.
    configured). A registry publication can partially complete if the
    network fails; rerun the same tagged workflow to fill missing
    versions rather than changing the released tag.
+
+### Release-only macOS capacity policy
+
+The tagged release still requests macOS ARM64 runtime checks. If GitHub
+cancels that job before assigning a hosted runner, both the CI gate and
+release eligibility job must confirm the same attempt, empty steps, absent
+runner assignment and GitHub Actions annotations for failed allocation
+and ARM64 capacity. They record **SKIP_INFRA** and preserve the cancelled
+job. Only successful execution counts as **PASS**. Missing evidence, a
+started job cancellation, workflow cancellation or any other mandatory
+failure blocks publication. All ten other gate jobs must succeed, including
+the full plan, Linux and Windows matrices and MSRV proof.
+
+The release builds both Darwin packages on one `macos-15-intel` host with
+Xcode and Rust targets. It checks Mach-O architecture, macOS load commands,
+dependencies, ABI exports and integrity, then runs a loader smoke test on
+x64. Execution of the cross-built ARM64 library is **NOT RUN**. Staging
+continues to require each native host. An unavailable Intel host or a
+missing package blocks publication.
 
 Configure `CRATES_TOKEN` and `NPM_TOKEN` under repository Actions secrets.
 Never put these credentials in files. Manual artifact-only native builds

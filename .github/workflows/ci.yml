@@ -7,6 +7,9 @@ on:
   # Check every PR and both mainlines.
   workflow_call:
     inputs:
+      release-policy:
+        type: boolean
+        default: false
       force-full:
         type: boolean
         default: true
@@ -53,6 +56,7 @@ jobs:
           FORCE_FULL: ${{ inputs.force-full }}
         run: |
           python3 .github/scripts/test-ci-plan.py
+          python3 .github/scripts/test-release-gate.py
           python3 .github/scripts/ci-plan.py
 
   rust:
@@ -459,6 +463,10 @@ jobs:
   # Require this stable check in branch protection. Skips are only valid
   # when the planner explicitly marked that component unnecessary.
   gate:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     name: CI gate
     if: always()
     needs: [plan, rust, msrv, js, native-e2e, macos, supply-chain]
@@ -482,7 +490,19 @@ jobs:
       NATIVE_RESULT: ${{ needs.native-e2e.result }}
       SUPPLY_RESULT: ${{ needs.supply-chain.result }}
     steps:
+      - uses: actions/checkout@v6.0.2
+        if: inputs.release-policy
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify full release plan and MSRV proof
+        if: ${{ inputs.release-policy && success() && !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/release-gate.py inner
       - name: Check that every planned job succeeded
+        if: ${{ !inputs.release-policy }}
         run: |
           status=0
           printf 'Planner result: %s\n\n' "$PLAN_RESULT" >> "$GITHUB_STEP_SUMMARY"

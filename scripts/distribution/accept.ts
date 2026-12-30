@@ -546,7 +546,10 @@ main().catch((error) => {
     const content = await Bun.file(cargo).text();
     const pin = /^(bffi\s*=\s*(?:\{\s*version\s*=\s*)?)"[^"]+"/m;
     assert(pin.test(content), "Missing bffi dependency in " + name);
-    await Bun.write(cargo, content.replace(pin, (_old, prefix: string) => prefix + '"=' + version + '"'));
+    await Bun.write(
+      cargo,
+      content.replace(pin, (_old, prefix: string) => prefix + '"=' + version + '"'),
+    );
     const file = join(directory, ".bffi/bffi.json");
     const legacy = await Bun.file(file).json();
     assert.equal(legacy.profile, undefined, "Unexpected profile in pinned example " + name);

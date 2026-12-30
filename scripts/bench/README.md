@@ -1,6 +1,7 @@
 # JS boundary benchmark
 
-Compares the two loaders of the reference cdylib (`bffi-native`) on
+This microbenchmark covers legacy ABI 1 only. It cannot establish
+[W17 GP](../../docs/CI-CD.md#w17-performance). It compares two loaders of the reference cdylib (`bffi-native`) on
 `add(1, 2)`:
 
 - **specialized** - the generated module

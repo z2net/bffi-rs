@@ -1,10 +1,20 @@
 # bffi-rs - Документ проектирования
 
-[V11–V15](../../TYPE-SUPPORT.md#full-1-availability) описывают точные типы и возможности классов. clone создаёт отдельный объект по правилам Rust, retain разделяет состояние. transferTo закрывает исходный ticket при экспорте, take/box поглощает его при допуске. Истёкший weak возвращает null, устаревший ticket даёт ошибку. iter синхронен, push/pull асинхронны. Вызывайте pump и повторяйте close на том же потоке до closed. Валидных пар A/B пока нет, GP открыт. Ниже сохранены примеры v1.
+0.3.0 — неопубликованный кандидат. По умолчанию выбран full-1 (ABI 2, схема 3, wire 3, E2).
+Минимальная версия Rust для сборки — 1.88.0. [Проверки по коммитам](../../CI-CD.md#candidate-evidence).
 
-Версия 0.3.0 пока не опубликована. По умолчанию используется full-1 (ABI 2, схема 3, wire 3, E2). В старом проекте сохраните `bffi: 1`, добавьте `abi: 1` и явно укажите `--abi 1` для старого JSON. Автоматического отката нет. Загружайте только доверенные библиотеки. Для `fb24baf` проверены исходники и пакет на Linux с Rust 1.88.0. Для разработки закреплены Rust 1.98.0 и Bun 1.5.0. Для готовых пакетов Rust не нужен. Bun 1.4.x с 1.4.2 поддерживается по возможности.
+Версия конфигурации остаётся `bffi: 1`. Для v1 сохраните `createApiFromJson`,
+добавьте `abi: 1`, используйте `--abi 1` и `load(source, path, { abi: 1 })`
+с исходным текстом JSON. Для перехода на full-1 пересоберите библиотеку,
+описание и обёртку вместе. [Fast-1](../../FAST-1.md) требует отдельной
+сборки ABI 2 (схема и wire 4, версия ошибок 3) и `--profile fast-1`.
+Автоматического переключения нет. Загружайте только доверенные библиотеки.
 
-[English](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) | **[Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/DESIGN.md)** | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/DESIGN.md)
+В [W17](../../adr/ADR-W17-r2.md) один владелец управляет доставкой и завершением.
+Вызывайте `pump` и повторяйте `close` до `closed`. Ниже сохранён исходный
+проект от 2026-09-10. Примеры с отдельными C-обёртками относятся к ABI 1.
+
+[English](../../DESIGN.md) | **[Русский](DESIGN.md)** | [简体中文](../zh-CN/DESIGN.md)
 
 **Статус:** Принят  
 **Дата:** 2026-09-10  
@@ -103,7 +113,7 @@ JavaScript исполняется ровно на одном потоке. Во�
 - [records](https://github.com/z2net/bffi-examples/tree/main/records) - матрица композитов: рекорды, энумы, последовательности, поля и возвраты `Option`.
 - [streams](https://github.com/z2net/bffi-examples/tree/main/streams) - pull- и push-продюсеры, обратное давление, элементы `Result`, доставка по wake.
 - [errors](https://github.com/z2net/bffi-examples/tree/main/errors) - `#[derive(BffiError)]`: пользовательские коды, `e.name` / `e.payload`.
-- [wry](https://github.com/z2net/bffi-examples/tree/main/wry) - окно веб-вью под управлением Bun (референс по привязке GUI; см. [docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md)).
+- [wry](https://github.com/z2net/bffi-examples/tree/main/wry) - окно веб-вью под управлением Bun (референс по привязке GUI; см. [docs/BINDING-GUI.md](../../BINDING-GUI.md)).
 
 ## 9. Журнал решений
 

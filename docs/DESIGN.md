@@ -2,6 +2,10 @@
 
 ## W17 default
 
+For the unpublished 0.3.0 candidate, [fast-1](FAST-1.md) requires an explicit
+ABI 2 build and client (schema and wire 4, error version 3). The dated
+design below preserves the original architecture and ABI 1 examples.
+
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
 Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
 `abi: 1` to its config, use `--abi 1` for standalone CLI commands and
@@ -18,7 +22,7 @@ The Bun projection supplies generic calls and generated types. A single
 owner controls delivery and retirement. Keep [legacy profiles](TYPE-SUPPORT.md#earlier-profiles)
 separate wherever the original design below describes v1 shims or TLS.
 
-[English](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/DESIGN.md) | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/DESIGN.md)
+[English](DESIGN.md) | [Русский](i18n/ru/DESIGN.md) | [简体中文](i18n/zh-CN/DESIGN.md)
 
 **Status:** Accepted  
 **Date:** 2026-09-10  
@@ -189,7 +193,7 @@ of the design:
 - [records](https://github.com/z2net/bffi-examples/tree/main/records) - the composite matrices: records, enums, sequences, `Option` fields and returns.
 - [streams](https://github.com/z2net/bffi-examples/tree/main/streams) - pull and push producers, backpressure, `Result` items, wake-driven delivery.
 - [errors](https://github.com/z2net/bffi-examples/tree/main/errors) - `#[derive(BffiError)]`: user codes, `e.name` / `e.payload`.
-- [wry](https://github.com/z2net/bffi-examples/tree/main/wry) - a webview window driven from Bun (the GUI-binding reference; see [docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md)).
+- [wry](https://github.com/z2net/bffi-examples/tree/main/wry) - a webview window driven from Bun (the GUI-binding reference; see [docs/BINDING-GUI.md](BINDING-GUI.md)).
 
 ## 9. Decisions log
 

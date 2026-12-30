@@ -1,11 +1,6 @@
 # CI and release delivery
 
-**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
-(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. Linux source and packaged consumer checks
-passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
-Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
-
+0.3.0 is an unpublished stable candidate. Rust 1.88.0 is the source minimum.
 Stable CI overrides the development pin for Rust and native subprocesses.
 Keep diagnostic snapshots and formatting on the pin. The Linux MSRV job
 checks both workspace feature slices and a fresh packaged consumer.
@@ -26,7 +21,7 @@ python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)"
 See the [root scripts](CONTRIBUTING.md#useful-commands). The Rust job runs
 debug tests on each planned OS and adds release, Tokio and feature checks on
 Linux. The native job selects v1 and v2 independently.
-The v1 step builds the reference cdylib, checks both generated copies,
+The v1 step builds the reference cdylib, checks the full-1 outputs and legacy goldens,
 builds the async fixture and runs the existing isolated suites. The plugin
 suites share one process. The scaffold and plugin tests build temporary
 trusted projects.
@@ -75,15 +70,49 @@ in its own nightly workspace. It is outside the PR gate.
 
 ### Candidate evidence
 
+**0.3.0 at `02f6372b3a0536d661f98ecdef9a6225e6f3298b`**
+(tree `c3f5a8827b1ae69da99746acca856343e01b4b5e`) remains unpublished.
+Results below apply only to that checkout.
+
+| Check | Result |
+| --- | --- |
+| Linux x64 GNU downstream | PASS full-1 67/67 and explicit ABI 1 67/67 |
+| Linux installed checks and historical 0.2.3 consumer | PASS 6/6 installed and PASS historical |
+| Linux Rust 1.88.0 | PASS source and packaged consumer |
+| [Stable staging 52537095022](https://github.com/z2net/bffi-rs/actions/runs/52537095022) | FAIL. Nine jobs passed. Both macOS jobs (Rust and native) were cancelled before any steps ran. |
+| Staging packaging | SKIPPED common npm, Cargo, standalone CLI and platform jobs |
+
+These Linux results do not establish the local distribution runner or
+eight-host acceptance. Track [examples PR #3](https://github.com/z2net/bffi-examples/pull/3)
+separately. The [fast-1 reply-address test](../packages/bffi/test/full-sync.test.ts)
+skips without a real matching `BFFI_FAST_LIBRARY`. Its execution remains
+unverified. GP is inconclusive. G4 and G5 are **NOT RUN** (ASan fuzzing
+and interactive WebView2 still lack evidence).
+
+#### Release tooling after 02f6372
+
+The [local runner](../scripts/distribution/README.md) now checks the installed
+full-1 contract and both owner closures. It selects ABI 1 explicitly for
+the pinned downstream examples. CLI help and scaffold comments changed,
+and the standalone compiler now maps Apple silicon to `bun-darwin-arm64`.
+The updated installation rehearsal, Bun CLI tests and native Apple silicon
+build are **NOT RUN**. Repeat candidate checks and staging on the exact
+reviewed revision. The owner still needs to confirm the
+[security support matrix](../SECURITY.md#supported-versions).
+
+#### Earlier revisions
+
 [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260)
-passed all 11 jobs for PR head `fb24baf`, including the Linux MSRV check.
-On `adb8ca1`, two macOS jobs in ordinary CI were cancelled.
+passed all 11 jobs for PR head `fb24bafc9475b8926ce88e3aded562b170b87f0f`, including the Linux MSRV check.
+On `adb8ca1b518a148010c19035370e7edf630c753e`, two macOS jobs in ordinary CI were cancelled.
 [RC staging 52510857442](https://github.com/z2net/bffi-rs/actions/runs/52510857442)
 for 0.3.0-rc.1 on that SHA had a cancelled Rust macOS job and skipped
-platform jobs. Packaging was incomplete. GP is inconclusive. G4 and G5
-are **NOT RUN**. Each staging SHA needs its own CI and platform receipts.
-ASan fuzzing and [interactive WebView2](BINDING-GUI.md) are **NOT RUN**
-for this candidate. Ordinary PR CI does not complete these gates.
+platform jobs. Packaging was incomplete.
+
+#### Staging requirements
+
+Each SHA needs its own CI and platform receipts. Ordinary PR CI does
+not establish ASan fuzz or [interactive WebView2](BINDING-GUI.md) coverage.
 
 RC staging requires separate approval and actual W16 paired evidence.
 The [Release staging workflow](../.github/workflows/release-staging.yml)
@@ -96,7 +125,7 @@ Run the matching preflight on a clean checkout of the exact candidate.
 | `review/w17-stable-0.3.0-check` | `0.3.0` | `python3 .github/scripts/check-release.py --candidate-sha "$(git rev-parse HEAD)"` |
 
 The workflow checks the version against the branch before full CI and
-artifact-only packaging. Stable staging has not run for this candidate.
+artifact-only packaging.
 GP remains a separate review under the [approved protocol](adr/ADR-W17-r2.md#gates).
 
 Require exact normalized facade → macros, fresh packaged consumer, two
@@ -108,10 +137,11 @@ sanitizer fuzz and interactive WebView2 evidence. Any missing or failed
 row blocks acceptance. Preserve each SHA's evidence separately. No tag,
 registry write or release is authorized by these checks.
 
-Both modes build all eight platform packages without publication. Only
+Both modes target all eight platform packages without publication. Only
 `linux-x64-gnu` runs the example matrices and historical 0.2.3 check.
-Platform receipts distinguish build, install, load and execute. The musl rows
-are built on GNU runners, so execution requires matching musl hosts. See
+Platform receipts distinguish build, install, load and execute. Staging
+builds musl on matching Ubuntu architectures and runs installed checks in
+native musl containers. Intel Mac staging uses `macos-15-intel`. See
 [local acceptance](../scripts/distribution/README.md) for native v2, pinned
 downstream examples, relocation and the interactive Windows WebView2 check.
 A missing runner leaves the affected claim unverified.
@@ -208,15 +238,14 @@ This section applies only to a future owner-approved stable release.
    network fails; rerun the same tagged workflow to fill missing
    versions rather than changing the released tag.
 
-Configure `CRATES_TOKEN`, `NPM_TOKEN` and optionally
-`EXAMPLES_DISPATCH_TOKEN` under repository Actions secrets. Never put
-these credentials in files. Manual artifact-only native builds remain
-available without publication. No workflow should publish from a PR.
+Configure `CRATES_TOKEN` and `NPM_TOKEN` under repository Actions secrets.
+Never put these credentials in files. Manual artifact-only native builds
+remain available without publication. No workflow should publish from a PR.
 
 ## Declaration smoke check
 
-The JS job runs `bun run check:library` on Bun 1.5.0. It checks the six
-public entries, declarations, AOT sources and a shared disposal registry
+The JS job runs `bun run check:library` on Bun 1.5.0. It checks eight
+TypeScript entries (root, runtime, loader, pipeline, codegen, inspect, legacy and plugin), declarations, AOT sources and a shared disposal registry
 in a temporary build. Changing `scripts/check-library.ts` alone selects JS.
 This step needs no Rust build and has no publication side effects.
 `bun run check:aot` is a local CLI compatibility probe.

@@ -7,61 +7,64 @@ any minor).
 
 ## [Unreleased]
 
-### Added
+### Changed
 
-- Add a separate artifact-only staging branch for 0.3.0. Both candidate
-  branches check the exact packaged macros dependency and run the historical
-  0.2.3 consumer on Linux x64 GNU.
+- Align checkout examples, translations and registry guides with the
+  profile selection, generation and shutdown contracts. Centralize
+  [candidate evidence](docs/CI-CD.md#candidate-evidence).
 
 ### Fixed
 
-- Check typed error variants and named payloads in the staged full-1
-  errors example. Keep the legacy name and positional payload checks.
-
-- Check all three native methods on the published 0.2.3 binding without
-  requiring a disposer. Keep disposal mandatory for the staged ABI 1 loader.
-- Pump the owner during staged full-1 push stream tests and verify early
-  release with `return()`. Keep the legacy `Symbol.dispose` check.
-
-- Check the full-1 argument path and reason for an unknown enum variant
-  in the staged records example. Keep the legacy Axis message check.
-
-- Preserve string panic messages when full-1 async tasks reject during
-  polling. Use the generic panic message when the payload is not a string
-  or the compact error frame would exceed 4 KiB.
-
-- Keep legacy bindings available when checking nested records and record
-  streams in the full-1 projection of the pinned downstream examples. Expose
-  SQLite connection close as `sqlite_close` to avoid the session method,
-  and write raw ABI 1 descriptors separately from full-1 bindings.
-
-- Resolve the staged consumer's crate path from the generated project root
-  and use the build plugin’s named `open()` export to load the binding.
+- Inspect the installed full-1 manifest and contract, require both loaders
+  to close, and pin temporary downstream examples to the candidate with
+  explicit ABI 1 configuration and generation.
+- Correct CLI help for profile selection, pack targets and fetch digests.
+  Remove the scaffold's claim that doctor checks Cargo panic settings.
+- Compile the Apple silicon CLI with Bun's `bun-darwin-arm64` target while
+  keeping the `bffi-darwin-aarch64` filename. Reject unsupported host
+  architectures instead of treating them as ARM64.
 
 ## [0.3.0] (unpublished stable candidate)
 
-This candidate carries forward the unpublished 0.3.0-rc.1 changes.
-[RC staging](docs/CI-CD.md#candidate-evidence) did not complete packaging.
-The stable version number does not certify acceptance or publication.
+Includes the unpublished 0.3.0-rc.1 work. [Acceptance remains open](docs/CI-CD.md#candidate-evidence).
 
-- Default to full-1 in the loader, renderer, pipeline, CLI, plugin and reference package.
-  Existing v1 projects must select ABI 1. Historical generated helpers remain available.
-- Add typed containers, E2 errors, owner close acknowledgement, callback modes,
-  synchronous iteration, class sharing, weak tickets, exclusive receivers, direct calls,
-  batching and bounded pools. See [availability](docs/TYPE-SUPPORT.md#full-1-availability).
-- Declare Rust 1.88.0 with resolver 3 and retain 1.98.0 for development.
-  Linux source and packaged consumer checks passed for PR head `fb24baf`.
-  Platform package acceptance and performance gates remain open.
-- Keep [fast-1](docs/FAST-1.md) opt-in. Build a separate image and match
-  the profile in the emitter, loader and project configuration.
-- Use the [inspector](docs/ABI-INSPECTOR.md) to compare contracts before
-  loading code. The [Bun plugin](docs/BUN-PLUGIN.md) builds explicitly
-  trusted crates. The [profiler](scripts/profiling/README.md) reports
-  fixture measurements. No performance improvement is established.
+### Added
+
+- Full-1 (ABI 2, schema and wire 3) supports typed containers, E2 errors,
+  tasks, streams, callback modes and acknowledged owner shutdown. Resources
+  support explicit clone, retain, weak references and consuming receivers.
+- [Fast-1](docs/FAST-1.md) is an opt-in ABI 2 image with schema and wire 4
+  and error version 3. Both profiles support declared direct calls,
+  batches and bounded pools.
+- Compare contracts with the [inspector](docs/ABI-INSPECTOR.md), build trusted
+  projects with the [Bun plugin](docs/BUN-PLUGIN.md), inspect diagnostics
+  and [profile fixtures](scripts/profiling/README.md).
+- Add artifact-only stable staging, exact packaged macros dependency checks
+  and a historical 0.2.3 Linux consumer alongside RC staging.
+
+### Changed
+
+- Default to full-1 across the loader, generator, pipeline, CLI, plugin
+  and reference native package. Select ABI 1 explicitly for older bindings.
+- Mark raw Rust callback, resolver and wake-address APIs unsafe.
+  Review pointer, thread and lifetime requirements before updating callers.
+- Retain the Bun runtime floor at 1.4.2. Set the Rust MSRV to 1.88.0 with
+  resolver 3. Development pins Bun 1.5.0 and Rust 1.98.0.
+
+### Fixed
+
+- Preserve callback lifetimes and transient buffer ownership on failure.
+  Retain bounded string panic messages when polling full-1 tasks.
+- Correct staged checks for E2 variants and payloads, enum argument paths,
+  push pumping and early release. Keep legacy descriptors and disposal
+  checks separate from full-1 and the historical 0.2.3 consumer.
+- Resolve staged crate paths from the project root, load the plugin's named
+  `open()` export and avoid the SQLite close name collision.
 
 ### Migrating from 0.2.3
 
 Keep `bffi: 1` in project configuration. Set `abi: 1` for legacy projects
+and `--abi 1` for CLI commands. Keep `createApiFromJson` wrappers
 and use `load(source, path, { abi: 1 })` with the original JSON text.
 For full-1, rebuild and regenerate the descriptor, wrapper and library
 together. Review [type contracts](docs/TYPE-SUPPORT.md) and handle E2

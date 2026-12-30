@@ -2,8 +2,7 @@
 
 **0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. Linux source and packaged consumer checks
-passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+is the declared source minimum. See [release gates](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/CI-CD.md#candidate-evidence).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
@@ -16,14 +15,14 @@ libraries. Their initializers run before a probe can reject them.
 
 Bun-only CLI for [bffi-rs](https://github.com/z2net/bffi-rs):
 scaffold, inspect, build, validate, generate, package and fetch native modules
-through the [`@z2net/bffi`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi)
+through the [`@z2net/bffi`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/bffi/README.md)
 pipeline. **The CLI is a thin wrapper** - every command delegates to
 the library; this document describes what each command actually does,
 the flags, and the exit-code contract.
 
 - **Bun only** (>= 1.4.2, enforced as the FIRST thing the binary does)
 - single runtime dependency: `@z2net/bffi`
-- License: MIT ([LICENSE](./LICENSE))
+- License: MIT ([LICENSE](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/bffi-cli/LICENSE))
 
 Use the checkout CLI or its staged tarball for this candidate. For a
 separate fast-1 project run `bffi init --profile fast-1`. Inspect a legacy
@@ -57,10 +56,15 @@ the same numeric check `@z2net/bffi` enforces at import.
 
 ## Command reference
 
+Use `--abi 1` without a profile for legacy commands. For ABI 2, init,
+build, check, doctor, codegen, inspect and pack accept `--profile full-1`
+or `--profile fast-1`. Fast-1 requires a separate image with schema and
+wire 4 and error version 3. Keep flags consistent with project settings.
+
 ### `bffi init` - scaffold a project
 
 ```
-bffi init [--abi 1|2] [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>]
+bffi init [--root <dir>] [--module <m>] [--crate-dir <d>] [--crate-name <n>] [--binary <b>] [--abi 1|2] [--profile full-1|fast-1]
 ```
 
 Creates `.bffi/bffi.json` (defaults: `module = "native"`,
@@ -84,7 +88,7 @@ Refuses to overwrite an existing config or Rust source (`2`). Run
 ### `bffi build` - compile the crate
 
 ```
-bffi build [--config <p>] [--skip-build] [--debug]
+bffi build [--config <p>] [--skip-build] [--debug] [--abi 1|2] [--profile full-1|fast-1]
 ```
 
 Spawns `cargo build --release --manifest-path <crate.dir>/Cargo.toml
@@ -101,6 +105,10 @@ module and probes the library via the runtime ABI handshake.
 Non-zero cargo exit => `2`.
 
 ### bffi inspect
+
+```
+bffi inspect <manifest.json> [--compare <other.json>] [--library <trusted-cdylib>] [--json] [--abi 1|2] [--profile full-1|fast-1]
+```
 
 ```sh
 bffi inspect .bffi/bffi.api.json
@@ -131,14 +139,14 @@ or abi-and-hash), `manifest`, `declarations`, `expected`, `features` and
 and adds `structuredChanges` with paths, values and review classifications.
 `verification` mirrors `libraryCheck` on success. Failures have `stage`,
 `verification` and `error`. Schema v1 has `rustSignatures: null`.
-See the [inspector contract](https://github.com/z2net/bffi-rs/blob/dev/main/docs/ABI-INSPECTOR.md).
+See the [inspector contract](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/ABI-INSPECTOR.md).
 Classifications cannot establish binary compatibility. Exit 0 means success, 1 means usage and 2 means a
 difference or failure. Reports can include user-supplied documentation.
 
 ### `bffi check` - validate WITHOUT building
 
 ```
-bffi check [--config <p>] [--root <d>] [--json] [--diff]
+bffi check [--config <p>] [--root <d>] [--json] [--diff] [--abi 1|2] [--profile full-1|fast-1]
 ```
 
 Runs up to four checks, one line each (`ok   name - detail` / `FAIL ...`):
@@ -158,10 +166,12 @@ dimension printed.
 ### `bffi doctor` - check + environment
 
 ```
-bffi doctor [--config <p>] [--root <d>] [--json] [--diff]
+bffi doctor [--config <p>] [--root <d>] [--json] [--diff] [--abi 1|2] [--profile full-1|fast-1]
 ```
 
-For source builds doctor checks the project rustc against 1.88.0. It also checks the following.
+Doctor checks Bun and runs the project checks. With a valid config and
+no `libraryPath`, it also probes Cargo and `RUSTC` (default `rustc`) in
+the project root. The minimum Rust version is 1.88.0.
 
 - **bun runtime** - the numeric `>= 1.4.2` comparison;
 - **cargo** - `Bun.which` FIRST (a missing binary fails fast with
@@ -172,17 +182,18 @@ For source builds doctor checks the project rustc against 1.88.0. It also checks
 ### `bffi codegen` - loader JSON to typed TS
 
 ```
-bffi codegen [--config <p>] [--root <d>] [--json] [--diff]
+bffi codegen <input.json> -o <out.ts> [--runtime <module>] [--abi 1|2] [--profile full-1|fast-1]
 ```
 
-Renders `.bffi/api.gen.ts` from the selected descriptor. Full-1 exports
+Reads the positional descriptor and writes the requested `-o` or `--out`
+path. `--runtime` overrides the generated import from `generate.runtime`. Full-1 exports
 contract, Api, Types and load. The explicit v1 renderer retains its old
 factory. Review drift before replacing any binding.
 
 ### `bffi pack` - assemble one platform package (napi-rs style)
 
 ```
-bffi pack --src <binary> --triple <t> [--name <base>] [--binary <b>] [--out <dir>]
+bffi pack --src <binary> --triple <t> [--name <base>] [--binary <b>] [--out <dir>] [--abi 1|2] [--profile full-1|fast-1]
 ```
 
 Turns a built cdylib into an npm platform package:
@@ -194,37 +205,38 @@ Turns a built cdylib into an npm platform package:
    `[lib]<binary>.<ext>` (`--binary bffi_mylib`, default: the
    package base with dashes replaced) - this exact name is what
    `resolvePlatformBinary` looks up in `@z2net/bffi`;
-4. writes `package.json` carrying `os` / `cpu` / (`libc`) so npm/Bun
+4. records the binary SHA-256 digest and fast-1 profile when selected,
+   then writes `package.json` carrying `os` / `cpu` / (`libc`) so npm/Bun
    install it ONLY on matching platforms;
 5. writes the CJS entry shim `index.js` exporting
    `{ path: __dirname + "/<file>" }` - plain string concat, no
    `node:` imports (the bun-only contract holds even in generated
    code).
 
-Triples: `win32-x64-msvc`, `linux-x64-gnu`, `linux-arm64-gnu`,
+Triples: `win32-x64-msvc`, `win32-arm64-msvc`, `linux-x64-gnu`, `linux-arm64-gnu`,
 `linux-x64-musl`, `linux-arm64-musl`, `darwin-aarch64`,
 `darwin-x64`; anything else exits `2` with the shipped list. Missing
 `--src` is a usage error (`1`).
 
 A main package then pins every platform package EXACTLY in
 `optionalDependencies` (one shared version; publish platform-first).
-See [packages/native](https://github.com/z2net/bffi-rs/blob/main/packages/native)
+See [packages/native](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/native/README.md)
 for the reference package layout and
-[`resolvePlatformBinary`](https://github.com/z2net/bffi-rs/blob/main/packages/bffi/README.md)
+[`resolvePlatformBinary`](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/bffi/README.md)
 for the consumer side.
 
 ### `bffi fetch` - download a prebuilt binary
 
 ```
-bffi fetch --repo <owner/repo> --tag <v> --asset <file> [--out <dir>]
+bffi fetch --repo <owner/repo> --tag <v> --asset <file> [--sha256 <hex>] [--allow-unsigned] [--out <dir>]
 ```
 
 Downloads `https://github.com/<repo>/releases/download/<tag>/<asset>`
-through the global `fetch`; when a `<asset>.sha256` sidecar exists,
-the digest is verified with `Bun.CryptoHasher` (mismatch => `2`,
-nothing is written). Default output directory: `target/bffi`.
-The handler is named `fetchCmd` so it never shadows the global
-`fetch` it uses.
+to `target/bffi` by default. A trusted `--sha256` digest takes precedence.
+Otherwise the CLI requires an `<asset>.sha256` sidecar unless you explicitly
+disable verification with `--allow-unsigned`, which ignores the sidecar.
+Missing required digests, malformed values and mismatches fail with exit
+code 2 before writing the asset.
 
 ## Standalone executable
 
@@ -247,21 +259,15 @@ Bun >= 1.4.2; older local runtimes print a SKIP message and build
 nothing (bytecode cross-compilation needs 1.4.1+, the repo floor is
 1.4.2).
 
-Bytecode note: `--bytecode` requires bun 1.4.1+, and the bytecode
-formats are identical across platforms - a cross-compiled executable
-carries the same bytecode cache as a native build, so cross
-compilation costs nothing at first run.
+Build release artifacts with Bun 1.5.0. The embedded runtime runs the
+CLI itself. Source builds still need Cargo, rustc and a native toolchain.
 
-CI: the `release-compiled` workflow (manual, `workflow_dispatch`)
-compiles every target on one ubuntu runner and uploads the
-executables as build artifacts. Attaching them to the `v`-tag GitHub
-release is a maintainer step (or future automation).
-
-Smoke caveat: only the host-target executable can be executed where
-it is built. The CI job compiles all targets but runs none of them;
-locally, `bun run compile:cli` (host-only) plus a quick
-`target/compiled/bffi-<host-triple> --help` is the smoke test -
-cross targets stay unverified until they are run on their platform.
+The `release-compiled` workflow builds all targets and invokes the Linux
+x64 host executable with `--help`. The release workflow requests attachment
+after npm publication. Artifact-only staging separately schedules a Linux
+x64 help smoke and checksums. These steps do not verify execution on
+other hosts. See [candidate evidence](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/CI-CD.md#candidate-evidence)
+before relying on a standalone artifact.
 
 ## Architecture notes
 
@@ -277,7 +283,7 @@ cross targets stay unverified until they are run on their platform.
 
 ## License
 
-MIT - see [LICENSE](./LICENSE).
+MIT - see [LICENSE](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/bffi-cli/LICENSE).
 
 ## Diagnostic contract
 
@@ -286,7 +292,7 @@ Run `bffi check --root . --json --diff` for a static check. An explicit
 build. Check reads files, verifies schema, ABI declarations, feature settings
 and artifact presence. Actual symbol and hash comparison requires loading
 a trusted library during build or import. Doctor executes the configured
-Cargo version command. Run it only on trusted projects.
+Cargo version command and probes rustc for source builds. Run it only on trusted projects.
 
 For check and doctor, `--json` writes one object to stdout on completed
 diagnostics, including failed checks. Version 1 has this shape.
@@ -297,7 +303,7 @@ type Report = {
   command: "check" | "doctor"
   ok: boolean
   checks: {
-    id: "bun" | "cargo" | "config" | "manifest" | "generated" | "artifact" | "project"
+    id: "bun" | "cargo" | "rustc" | "config" | "manifest" | "generated" | "artifact" | "project"
     name: string
     ok: boolean
     detail: string
@@ -323,4 +329,4 @@ messages. Never put credentials in project names or paths.
 
 ## Optional fast-1 profile
 
-Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](../../docs/FAST-1.md).
+Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/FAST-1.md).

@@ -12,30 +12,13 @@
 
 </div>
 
-bffi designates Bun 1.5.x as its LTS line for active development.
-Bun 1.5.0 is pinned for development, required CI and releases. Bun 1.4.x
-from 1.4.2 is best effort (BE). Keep existing fallbacks without a separate
-legacy implementation or dependencies. These labels describe bffi policy
-and imply no upstream LTS designation or guarantee for untested versions.
+bffi connects Rust libraries to [Bun](https://bun.sh) through `bun:ffi`
+and a thin C ABI. Define exports in Rust and generate a typed Bun client.
 
-**0.3.0 is an unpublished candidate for stable release.** Rust 1.88.0
-is the declared source minimum. Linux source and packaged consumer checks
-passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
-Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
-
-New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
-Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
-`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
-`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
-descriptors and generated `createApiFromJson` imports intact. Conflicting
-selections fail. There is no automatic downgrade. Only open trusted local
-libraries. Their initializers run before a probe can reject them.
-
-See the [availability table](docs/TYPE-SUPPORT.md#full-1-availability) and [W17 decision](docs/adr/ADR-W17-r2.md).
-
-Binding framework for Bun - a napi-rs-equivalent for [Bun](https://bun.sh), built on `bun:ffi` and a thin C ABI. Written in Rust, bottom-up from small focused crates.
-
-See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md) for the project's engineering rules.
+**0.3.0 is an unpublished stable candidate.** Use the checkout for the
+[quick start](#getting-started). See [migration](#migrating-an-existing-binding)
+for 0.2.3 projects and [candidate evidence](docs/CI-CD.md#candidate-evidence)
+for results by commit.
 
 ## Documentation
 
@@ -47,7 +30,6 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 - [packages/bffi](packages/bffi) - `@z2net/bffi`: the typed loader + build pipeline (see its README)
 - [packages/bffi-cli](packages/bffi-cli) - `@z2net/bffi-cli`: the `bffi` CLI (init, inspect, build, check, doctor, codegen, pack, fetch)
 - [packages/native](packages/native) - `@z2net/bffi-native`: the reference native module (platform npm package family)
-- [bffi-examples](https://github.com/z2net/bffi-examples) - example modules, each doubling as an e2e suite (sqlite, records, streams, errors, async, event-loop, callbacks, workers, wry)
 - [LLM index](llm.txt) and [agent guide](llm.md) - entrypoints and links to the supported contracts
 - [SECURITY.md](SECURITY.md) - security policy
 - [CONTACT.md](CONTACT.md) - contacts
@@ -56,7 +38,8 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 
 | Surface | Current contract |
 | --- | --- |
-| full-1 | Default ABI 2. Native execution and [package acceptance](docs/CI-CD.md#candidate-evidence) are pending for this candidate. |
+| full-1 | Default ABI 2. Schema and wire 3, E2. See [available types](docs/TYPE-SUPPORT.md#full-1-availability). |
+| [fast-1](docs/FAST-1.md) | Explicit ABI 2 profile, schema and wire 4, error version 3. Separate image. |
 | ABI and manifest v1 | Explicit legacy only. See the [type evidence](docs/TYPE-SUPPORT.md). |
 | Static schema v2, bounded-1, owner-v1 and E1 | Experimental. See [runtime negotiation](docs/RUNTIME-V2.md). |
 | Bun 1.5.x | Primary project line. CI pins 1.5.0. |
@@ -67,7 +50,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture and [AGENTS.md](AGENTS.md)
 ## Requirements
 
 - [Bun](https://bun.sh) >= 1.4.2 (runtime floor; development, CI and release builds use **Bun 1.5.0**).
-- Rust 1.98.0 (pinned via `rust-toolchain.toml`; rustup installs it automatically)
+- Rust 1.88.0 minimum for source builds. Development pins 1.98.0 via `rust-toolchain.toml`. Prebuilt packages require no Rust.
 - bash (for the commit-msg hook; preinstalled on macOS/Linux, Git Bash on Windows)
 
 `bun:ffi` is experimental in Bun itself. Load only native libraries you trust; a native ABI violation can terminate the host process. See [CI & releases](docs/CI-CD.md) and [the Bun 1.5 release notes](https://bun.com/blog/bun-v1.5).
@@ -115,7 +98,10 @@ for a checkout. Public registries do not supply this candidate.
 ## Migrating an existing binding
 
 Use the candidate loader from a local checkout or a matching staged package.
-Choose one path for each trusted descriptor and native image.
+Keep the config version `bffi: 1`. Omit `abi` for full-1. To retain v1,
+set `abi: 1`, pass `--abi 1` to standalone CLI commands and keep the
+original `createApiFromJson` wrapper. Conflicts fail without automatic
+downgrade. Native initializers can run before the probe rejects a library.
 
 ```ts
 import { load } from "@z2net/bffi";
@@ -207,23 +193,11 @@ try {
 }
 ```
 
-The pipeline, its config (`.bffi/bffi.json`) and every subtlety are
-documented in
-[`packages/bffi`](packages/bffi);
-full worked examples live in
-[bffi-examples](https://github.com/z2net/bffi-examples).
-
 ## Examples
 
-The example modules live in their own repository,
-[bffi-examples](https://github.com/z2net/bffi-examples) - each one is
-a standalone crate there and doubles as an e2e suite against the
-published packages (the repo's CI runs the suites): sqlite (the full
-pipeline over rusqlite, the entry example), records, streams, errors,
-async, event-loop, callbacks, workers and wry.
-
-For explicit shutdown of a trusted module, see [session ownership](docs/SESSION-LIFECYCLE.md).
-Use `manageSession` to stop new calls and drain tracked deliveries on the owner thread.
+See the [pipeline and config](packages/bffi/README.md) and the standalone
+[bffi-examples](https://github.com/z2net/bffi-examples) suites. Check the
+example's dependency versions before following it with the candidate.
 
 ## Inspect, build and profile
 
@@ -276,7 +250,7 @@ Use `manageSession` to stop new calls and drain tracked deliveries on the owner 
   directory. Stop all readers before offline retirement. See the
   [standalone lab](docs/BUN-STANDALONE-LAB.md) for the Bun 1.5.0 run.
 - [Rehearse package installation](scripts/distribution/README.md) against
-  pinned examples. The two W17 console suites still need Linux x64 GNU evidence.
+  pinned examples. See [Linux results by commit](docs/CI-CD.md#candidate-evidence).
   Wry requires a separate interactive Windows run.
 - [Build the profiling fixture](scripts/profiling/README.md) and run
   `bun run profile --json` for schema 2 measurements. Use `--mode aot`
@@ -297,14 +271,14 @@ covers direct versus framed calls, pooling and batching. No speedup is establish
 - Pre-push runs the workspace tests.
 - CI selects jobs by changed paths. See [CI and releases](docs/CI-CD.md).
 
-## License
-
-[MIT](LICENSE)
-
 ## Diagnostics
 
-Run `bffi check --json --diff` to locate stale bindings without loading native code. In a trusted project, `bffi doctor` also checks Bun and Cargo. See [diagnostics](packages/bffi-cli/README.md#diagnostic-contract).
+Run `bffi check --json --diff` to locate stale bindings without loading native code. In a trusted project, `bffi doctor` also checks Bun, Cargo and the source toolchain’s rustc. See [diagnostics](packages/bffi-cli/README.md#diagnostic-contract).
 
 ## Optional fast-1 profile
 
 Select `profile = "fast-1"` in the Rust aggregate and `profile: "fast-1"` in the ABI 2 client or project. The CLI accepts `--profile fast-1`. Keep full-1 as the default. See [binding, shutdown and rollback](docs/FAST-1.md).
+
+## License
+
+[MIT](LICENSE)

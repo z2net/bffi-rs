@@ -1,5 +1,8 @@
 # Local package and downstream acceptance
 
+The updated local runner is **NOT RUN** on this revision. Keep its report
+separate from [staging and Linux results](../../docs/CI-CD.md#candidate-evidence).
+
 Use a clean Git checkout of the candidate with Bun 1.5.0, Rust 1.98.0,
 Git, tar and a native C/C++ toolchain. Use the host architecture throughout.
 Keep the input archive and JSON output outside the checkout. The runner
@@ -63,13 +66,18 @@ Bun platform, architecture and libc with the installed package set.
 
 For musl use native musl builds of Bun and Rust with
 `RUSTFLAGS="-C target-feature=-crt-static"` for dynamic cdylibs. Linux needs
-readable `/proc/self/maps` to compare Bun libc with the Rust host. The runner
-uses explicit musl resolution and passes the verified path to createNative.
-Default Linux resolution still selects GNU. The existing
-[build-platform matrix](../../.github/workflows/release-platform.yml) builds
-musl on GNU and Intel macOS on Apple silicon. Record those as build evidence.
+readable `/proc/self/maps` to compare Bun libc with the Rust host. For ABI 2, `createNative()` detects glibc or musl from process maps.
+If detection fails, pass `createNative(undefined, { libc: "musl" })` on
+musl or specify `"glibc"` on GNU. Explicit paths bypass package resolution.
+Legacy resolution defaults to GNU. The [platform workflow](../../.github/workflows/release-platform.yml)
+uses matching musl containers and an Intel Mac for staging execution.
+Cross-builds alone establish only build evidence.
 
-## What the command measures
+## Acceptance criteria
+
+The runner checks full-1 in the installed native package and ABI 1 in
+the temporary downstream projects. Run the full-1 downstream projection
+separately and keep a distinct report for each profile.
 
 1. Build the reference library into a fresh output directory and use
    `bffi pack` with the host triple. Record SHA256 for the binary and four
@@ -80,23 +88,32 @@ musl on GNU and Intel macOS on Apple silicon. Record those as build evidence.
    install into a new directory with a fresh cache. Optional packages for
    other platforms intentionally return 404. Confirm all four downloads,
    the platform pin, installed package metadata and installed binary bytes.
-3. Run the installed CLI with `inspect --library`, verify ABI and exports
-   hash, and invoke both loaders from a different working directory.
+3. Match the installed native manifest byte for byte against
+   `packages/native/src/bffi.api.json`. Run installed `inspect` with
+   `--abi 2 --profile full-1 --library` and require `probe-and-contract`.
+   Invoke `createNative` and `load` from another working directory. Check
+   each contract hash against the inspection result, verify the calls and
+   pump each owner until `close` returns `closed`.
 4. Build the fixed ABI v2 fixture into its own fresh Cargo target. Verify
    the consumer resolves `@z2net/bffi` inside the clean installation. Load
    the emitter's manifest and fixture library through that package and
    require both the synchronous call and native async completion to return 42.
 5. Move a `bun build --compile --bytecode` executable and its sidecar, verify
    the sidecar digest and invoke both loaders again.
-6. In the temporary copy only, patch Cargo to the local bffi crate, update
-   its lock entry and verify both Rust crate paths. Build with `--locked`.
-   Each emitter refreshes its manifest and the installed CLI generates TS.
+6. In the temporary copy only, pin each selected example to `bffi = "=0.3.0"`
+   and set `abi: 1` in its config. Patch Cargo to the local bffi crate,
+   update the lock entry and verify both Rust crate versions and paths.
+   Build with `--locked` and generate bindings with `--abi 1`.
+   Each emitter refreshes its manifest before installed CLI generation.
    The pinned tests consume the enclosing installation without installing
    the examples' published dependency ranges. Each suite runs in its own
    process. Require the exact JUnit counts and zero skips and failures.
    The report includes the downstream emitters' and libraries' SHA256 digests.
 
-The downstream suites cover SQLite (5), async (13), event loop (6),
+Record the full-1 projection and explicit ABI 1 suites separately.
+Keep their descriptors, wrappers and library paths paired. Use `--abi 1`
+for legacy generation and `createApiFromJson` for the old wrapper.
+Each 67-case matrix covers SQLite (5), async (13), event loop (6),
 callbacks (5), Workers (3), records (12), streams (15) and errors (8).
 Keep the workspace ABI v2 report and the short two-Worker result alongside
 the distribution JSON. The Worker script checks fixed sync, async, callback

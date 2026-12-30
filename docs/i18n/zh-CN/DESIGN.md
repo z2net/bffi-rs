@@ -1,10 +1,19 @@
 # bffi-rs - 设计文档
 
-[V11–V15](../../TYPE-SUPPORT.md#full-1-availability) 列出精确类型和类能力。clone 按 Rust 语义复制，retain 共享状态。transferTo 导出成功后关闭源票据，take/box 在准入时消耗票据。弱引用过期返回 null，失效票据报错。iter 同步，push/pull 异步。在原线程持续 pump 并重复 close 直至 closed。尚无有效的 A/B 配对数据，GP 仍待验证。下文保留 v1 示例。
+0.3.0 是尚未发布的候选版本。默认使用 full-1（ABI 2、模式 3、wire 3、E2）。
+源码构建最低要求 Rust 1.88.0。参阅[各提交的验证结果](../../CI-CD.md#candidate-evidence)。
 
-0.3.0 尚未发布。默认选择 full-1（ABI 2、模式 3、wire 3、E2）。旧项目保留 `bffi: 1`，添加 `abi: 1`，读取旧 JSON 时显式使用 `--abi 1`。没有自动回退。只加载可信库。`fb24baf` 已通过 Linux 上的 Rust 1.88.0 源码和软件包使用方检查。开发固定 Rust 1.98.0 和 Bun 1.5.0。预编译包无需 Rust。Bun 1.4.x 从 1.4.2 起尽力支持。
+配置版本保持 `bffi: 1`。旧项目保留 `createApiFromJson`，添加 `abi: 1`，
+使用 `--abi 1` 并将原始 JSON 文本传给 `load(source, path, { abi: 1 })`。
+迁移到 full-1 时一起重新生成库、描述文件和包装器。[Fast-1](../../FAST-1.md)
+需要单独构建 ABI 2 库（模式和 wire 4、错误版本 3），并指定 `--profile fast-1`。
+不会自动切换。只加载可信库。
 
-[English](https://github.com/z2net/bffi-rs/blob/main/docs/DESIGN.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/DESIGN.md) | **简体中文**
+[W17](../../adr/ADR-W17-r2.md) 由同一所有者管理交付与关闭。
+持续调用 `pump` 并重试 `close`，直到返回 `closed`。下文保留 2026-09-10 的原始设计，
+其中每个函数单独生成 C 包装器的示例属于 ABI 1。
+
+[English](../../DESIGN.md) | [Русский](../ru/DESIGN.md) | **简体中文**
 
 **状态:** 已接受  
 **日期:** 2026-09-10  
@@ -104,7 +113,7 @@ JavaScript 只运行在一个线程上。三个角色围绕它协作:
 - [records](https://github.com/z2net/bffi-examples/tree/main/records) - 复合类型矩阵:record、enum、序列、`Option` 字段与返回值。
 - [streams](https://github.com/z2net/bffi-examples/tree/main/streams) - pull 与 push 生产者、背压、`Result` 项、wake 驱动投递。
 - [errors](https://github.com/z2net/bffi-examples/tree/main/errors) - `#[derive(BffiError)]`:用户码、`e.name` / `e.payload`。
-- [wry](https://github.com/z2net/bffi-examples/tree/main/wry) - 由 Bun 驱动的 webview 窗口(GUI 绑定参考;见 [docs/BINDING-GUI.md](https://github.com/z2net/bffi-rs/blob/main/docs/BINDING-GUI.md))。
+- [wry](https://github.com/z2net/bffi-examples/tree/main/wry) - 由 Bun 驱动的 webview 窗口(GUI 绑定参考;见 [docs/BINDING-GUI.md](../../BINDING-GUI.md))。
 
 ## 9. 决策日志
 

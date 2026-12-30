@@ -2,12 +2,18 @@
 
 ## Full-1 availability
 
-These are candidate interfaces, pending integrated native and TypeScript checks.
+Full-1 defaults to ABI 2, schema 3, wire 3 and E2. Keep `bffi: 1`.
+Select legacy explicitly with `abi: 1`. [Fast-1](FAST-1.md) requires a
+separate ABI 2 image (schema and wire 4, error version 3). Profiles never
+switch automatically. See [results by commit](CI-CD.md#candidate-evidence).
 See the [mapped declarations](../packages/bffi/src/loader/full-types.ts)
 and [compile-only examples](../packages/bffi/test/testdata/enum-types.ts).
-Capabilities apply only to the rows that declare them.
+Capabilities apply only to the rows that declare them. Direct calls,
+batches and bounded pools are available in full-1 when declared. A ticket
+belongs to its owner and image. Keep pumping on the owning JS thread until
+`close` returns `closed`. A timeout leaves cleanup outstanding.
 
-| Area | Candidate surface | Evidence still required |
+| Area | Candidate surface | What to verify |
 | --- | --- | --- |
 | V1–V5 | Framed values, E2 errors, classes, callbacks and transient copy-release | Native round trips and negative cases |
 | V6–V8 | Tasks, streams, per-owner delivery and acknowledged close | Cancellation, backpressure and Worker isolation |
@@ -15,8 +21,8 @@ Capabilities apply only to the rows that declare them.
 | V11 | Fixed arrays, tuples, Map, Set, NonZero and Duration | Rust and Bun boundary agreement |
 | V12 | Explicit clone, shared tickets, Weak, borrow and consume | Two owners, conflict and cleanup |
 | V13 | once, mut, fn and immediate iter | Reentry, revoke and terminal delivery |
-| V14 | Direct scalar entry, bounded batch and pool | ABI prototypes, preflight and reset |
-| V15 | [Paired comparisons](CI-CD.md#w17-performance) | No valid A/B pairs yet. GP open |
+| V14 | Declared direct scalar entry, bounded batch and pool | ABI prototypes, preflight and reset |
+| V15 | [Paired comparisons](CI-CD.md#w17-performance) | Balanced pairs and noise limits |
 
 ### Exact values
 

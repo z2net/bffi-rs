@@ -2,29 +2,18 @@
 
 **0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
 (pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum. Linux source and packaged consumer checks
-passed on `fb24baf` in [PR CI 52497102260](https://github.com/z2net/bffi-rs/actions/runs/52497102260).
+is the declared source minimum. See [release gates](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/docs/CI-CD.md#candidate-evidence).
 Development pins Rust 1.98.0. Prebuilt users need no Rust toolchain.
 
-New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
-Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add
-`abi: 1` to its config, use `--abi 1` for standalone CLI commands and
-`load(oldSource, oldPath, { abi: 1 })` for legacy JSON text. Leave old
-descriptors and generated `createApiFromJson` imports intact. Conflicting
-selections fail. There is no automatic downgrade. Only open trusted local
-libraries. Their initializers run before a probe can reject them.
+`createNative` loads the full-1 reference binding (ABI 2, schema and wire
+3, E2). Use a trusted local build or matching staged wrapper, loader and
+platform tarball. Native initializers run before a probe can reject an image.
 
 The [bffi-rs](https://github.com/z2net/bffi-rs) reference native
 module, distributed with the napi-rs-style platform-package
 layout: this main package is pure TypeScript; every platform
 ships as its own npm package carrying the prebuilt cdylib.
 The package manager selects host binaries through `optionalDependencies`.
-
-**Bun only** (runtime >= 1.4.2; release toolchain is Bun 1.5.0).
-
-The reference binding targets full-1. For local acceptance install the
-staged wrapper and matching host tarball from one build. Each target
-still needs install, load and execution evidence for this candidate.
 
 ## The package family
 
@@ -54,7 +43,7 @@ The reference cdylib in `crates/bffi-native` exposes direct u32 add,
 framed shout and version, plus roundtrip with a declared reusable JS
 string handler. Its legacy symbols serve a separate ABI 1 aggregation.
 
-The [platform workflow](https://github.com/z2net/bffi-rs/blob/main/.github/workflows/release-platform.yml)
+The [platform workflow](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/.github/workflows/release-platform.yml)
 targets all eight triples and uses `bffi pack` to assemble each binary,
 its platform constraints and an integrity digest. The musl jobs use
 musl-tools and dynamic linking. Build coverage alone does not establish
@@ -91,7 +80,13 @@ digest. ABI 2 Linux detection checks mapped libc in /proc/self/maps.
 On ambiguity use `createNative(undefined, { libc: "musl" })` or specify
 `"glibc"` for a known GNU host. The loader never tries both. Passing
 a trusted explicit library path bypasses package selection and integrity.
-The expected version is 0.3.0. Execution on all eight hosts is pending.
+The expected version is 0.3.0. Eight-host acceptance remains open.
+
+For a checkout build on Linux, run `bun run build:native` at the root,
+import `createNative` from `"./packages/native/src/index.ts"` in a root
+script and pass `"./target/release/libbffi_native.so"`. The source entry
+uses the committed full-1 wrapper. With no path, it resolves the optional
+platform package relative to that entry, even inside a checkout.
 
 ## Missing platform dependency
 
@@ -122,4 +117,4 @@ and its generated sibling api.gen.ts. Preserve the crate's v1 goldens.
 
 ## License
 
-MIT - see [LICENSE](./LICENSE).
+MIT - see [LICENSE](https://github.com/z2net/bffi-rs/blob/02f6372b3a0536d661f98ecdef9a6225e6f3298b/packages/native/LICENSE).

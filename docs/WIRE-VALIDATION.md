@@ -1,4 +1,7 @@
-# Loader schema v1 validation
+# Loader schema and wire validation
+
+The default is full-1 (ABI 2). [Fast-1](FAST-1.md) requires an explicit
+matching ABI 2 image with schema and wire 4 and error version 3.
 
 ## Full-1 validation before native entry
 

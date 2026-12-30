@@ -1,15 +1,13 @@
 # Security Policy
 
-[English](https://github.com/z2net/bffi-rs/blob/main/SECURITY.md) | [Русский](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/ru/SECURITY.md) | [简体中文](https://github.com/z2net/bffi-rs/blob/main/docs/i18n/zh-CN/SECURITY.md)
+[English](SECURITY.md) | [Русский](docs/i18n/ru/SECURITY.md) | [简体中文](docs/i18n/zh-CN/SECURITY.md)
 
 ## Supported versions
 
-| Version | Supported |
-| --- | --- |
-| 0.1.x | security fixes on the latest `0.1.x` release |
-
-`0.0.x` releases and older `0.1.x` minors do not receive fixes -
-upgrade to the latest patch.
+0.2.3 is published. 0.3.0 is an unpublished stable candidate. The previous
+policy covered the latest 0.1.x patch. The owner still needs to confirm
+the updated security support matrix. Include the exact release or commit
+in reports.
 
 ## Reporting a Vulnerability
 
@@ -41,8 +39,9 @@ not disclose publicly until a fix ships. Credit is given on request.
   declared lengths, unbounded nesting
 - Race conditions, use-after-free, callback deadlocks (including
   re-entrant `invoke_wait`)
-- Supply chain of the release pipeline (release-npm.yml /
-  release-native.yml): artifact substitution, provenance gaps
+- Artifact substitution or provenance gaps in the release pipeline.
+  `release.yml` coordinates publication via `release-crates.yml` and
+  `release-npm.yml`. `release-native.yml` only builds artifacts.
 
 Out of scope:
 - Bugs in Bun itself (report to oven-sh/bun)
@@ -67,8 +66,8 @@ Out of scope:
   production (it leaks paths and code structure).
 - The release `panic = "unwind"` profile is REQUIRED: `panic =
   "abort"` in a module's `[profile.release]` breaks the
-  containment policy and aborts the host (`bffi doctor` checks
-  this).
+  containment policy and aborts the host. Verify the effective Cargo profile manually.
+  `bffi doctor` does not check panic strategy.
 
 ## Runtime hardening
 

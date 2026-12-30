@@ -2,10 +2,9 @@
 
 Bun-only Rust bindings, unpublished 0.3.0. New calls select full-1
 (ABI 2, schema 3, wire 3, E2). Set abi: 1 for legacy projects.
-Rust 1.88.0 passed Linux source and packaged consumer CI for PR head `fb24baf`.
-Use local sources pending publication. RC packaging was incomplete.
-GP is inconclusive. G4 and G5 are NOT RUN. Recheck the exact stable SHA.
+Use trusted local sources. Rust MSRV is 1.88.0. Bun starts at 1.4.2.
 
+- [Candidate evidence by commit](docs/CI-CD.md#candidate-evidence)
 - [Migration and loader examples](README.md#migrating-an-existing-binding)
 - [Explicit fast-1](docs/FAST-1.md)
 - [Inspector](docs/ABI-INSPECTOR.md)

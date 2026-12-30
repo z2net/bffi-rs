@@ -1,10 +1,7 @@
 # Working on bffi-rs
 
-**0.3.0 is an unpublished candidate for stable release.** Bun 1.5.x is primary
-(pin 1.5.0), with best-effort 1.4.x support from 1.4.2. Rust 1.88.0
-is the declared source minimum, verified on Linux for 0.2.3 and at `fb24baf`.
-Recheck the exact candidate. Development pins Rust 1.98.0. Prebuilt users
-need no Rust toolchain.
+0.3.0 is an unpublished stable candidate. Rust 1.88.0 is the source minimum.
+Prebuilt users need no Rust. Check [evidence by commit](docs/CI-CD.md#candidate-evidence).
 
 New bindings select **full-1** (ABI 2, schema 3, wire 3, E2).
 Keep config `bffi: 1`. Omitted `abi` selects 2. For a v1 project add

@@ -142,10 +142,8 @@ path = "src/bin/emit_json.rs"
 [dependencies]
 bffi = "=${STACK_VERSION}"
 ${abi === 2 ? 'sha2 = "0.10"\n' : ""}
-# REQUIRED by the bffi boundary policy: release shims wrap every
-# export in catch_unwind, which only works with unwinding panics.
-# panic = "abort" here would abort the whole Bun host process on
-# the first Rust panic. bffi doctor checks this.
+# Keep panic = "unwind" so release shims can catch Rust panics.
+# With panic = "abort", a panic terminates the Bun host process.
 [profile.release]
 panic = "unwind"
 `;

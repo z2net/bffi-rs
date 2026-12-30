@@ -13,8 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6.0.2
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -23,6 +24,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$GITHUB_REF_TYPE" = tag
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 .github/scripts/check-release.py --tag "$GITHUB_REF_NAME"
           test "$(gh release view "$GITHUB_REF_NAME" --json isDraft,tagName --jq 'if .isDraft then "" else .tagName end')" = "$GITHUB_REF_NAME"
 

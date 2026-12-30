@@ -196,12 +196,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6.0.2
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify exact release checkout
-        run: python3 .github/scripts/check-release.py --tag "$GITHUB_REF_NAME"
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 .github/scripts/check-release.py --tag "$GITHUB_REF_NAME"
       - uses: actions/download-artifact@v4
         with:
           name: npm-bffi-native-linux-x64-gnu
